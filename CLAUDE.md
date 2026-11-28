@@ -12,6 +12,8 @@ Design rationale lives in `ARCHITECTURE.md` (keep it in sync when an architectur
 
 Related projects (separate repos, read them when integrating):
 - `D:\GoProjs\dsstalker-api-gate` — Go API gateway the search talks to (its `CLAUDE.md` documents the job model, throttle, error codes).
+- `D:\PyProjs\dsStalker-bot` — the site's own Telegram bot (polling, Python): `/webauth` login link and user
+  notifications from the `bot_notifications` queue of the site DB; replaces the site part of pyruleaks-bot.
 - `D:\PyProjs\pyruleaks-bot` — Python Telegram bot; owns `users`/`tokens`/subscriptions (`app/db/tokens_repository.py`, `app/api/endpoints.py`, `app/api/client.py`).
 - `D:\HtmlProjs\ruleaks-link` — landing page the visual style is taken from.
 

@@ -580,7 +580,9 @@ Separation from the bot (ARCHITECTURE.md §4.3): users and tokens move into the 
 disabled, `valid_to` NULL or ≥ today UTC (inclusive). Transitional phase (`[bot-db]` + `[project-db]`):
 `TransitionBridge` (`adapters/botdb/transition.ts`) copies the bot's user row (`botadmin`, `tester_level`) and
 token (`token`, `descr`, `disabled`, `valid_to`) into the site DB on every access refresh (login = `loadAccess(fresh)`,
-then every 60 s; only changed values are written) and reads access and the API token from the site DB; the bot's
+then every 60 s; only changed values are written) and reads access and the API token from the site DB. A token bound in
+the site DB (by the new bot) wins: the old bot's token replaces it only when the site has none, it is the same one, or
+the old bot has disabled the site's token; a missing user/token there never unsets it. The bot's
 `subscribed_to`, `unlimited` and `forcefoottracker` are not copied. Bot DB down or user missing
 there → what was copied stays in force. Later only the site DB remains, maintained by a new bot. Production login is the signed link the bot sends
 (ARCHITECTURE.md §4.0; nothing in the bot DB). Planned (§4.1): the bot adds `site_login_requests` +

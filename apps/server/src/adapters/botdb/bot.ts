@@ -143,6 +143,15 @@ export class BotDbBridge implements BotBridge {
     };
   }
 
+  /** Отключён ли этот токен в базе бота; false — действует или бот о нём не знает. */
+  async isTokenDisabled(token: string): Promise<boolean> {
+    const r = await this.pool.query<{ disabled: boolean | null }>(
+      `select disabled from tokens where lower(token::text) = $1 limit 1`,
+      [token.toLowerCase()],
+    );
+    return !!r.rows[0]?.disabled;
+  }
+
   /** UUID-токен шлюза. Отключённый токен не отдаём — шлюз всё равно откажет. */
   async getApiToken(tgId: string) {
     const r = await this.row(tgId);

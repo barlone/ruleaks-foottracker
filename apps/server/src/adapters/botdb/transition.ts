@@ -8,8 +8,9 @@ import type { BotDbBridge } from './bot.ts';
 // Пользователи и токены уже живут в базе сайта (users / tokens), доступ и токен шлюза читаются оттуда.
 // База бота остаётся источником: при каждом обновлении доступа (вход по ссылке бота — loadAccess(fresh),
 // дальше раз в accessCacheMs на пользователя) запись пользователя бота и его токен переносятся в базу сайта.
-// Так продление подписки в боте доходит до сайта. Если база бота недоступна или пользователя там нет,
-// действует то, что уже перенесено.
+// Так изменения токена в прежнем боте доходят до сайта. Если база бота недоступна или пользователя там нет,
+// действует то, что уже записано в базе сайта. Токен, привязанный на сайте новым ботом, главнее токена из базы
+// прежнего: он заменяется, только если прежний бот сам отключил этот токен (см. PgUserAccess.importFromBot).
 //
 // Вход по ссылке и dev-вход — как у BotDbBridge. Когда бот отключат, вместо этого моста будет мост только к базе
 // сайта, а пользователей и токены будет вести новый бот.
@@ -22,15 +23,20 @@ export class TransitionBridge implements BotBridge {
   }
 
   private async sync(tgId: string) {
+    const siteToken = await this.local.getSiteToken(tgId);
     let rec;
+    let retired: string | null = null;
     try {
       rec = await this.bot.exportUser(tgId);
+      if (siteToken && rec?.token && rec.token.token !== siteToken && (await this.bot.isTokenDisabled(siteToken))) {
+        retired = siteToken;
+      }
     } catch (e) {
       this.log(`[bot-db] перенос пользователя ${tgId}: ${(e as Error).message}`);
       alert('bot-db:sync', `БД бота: не удалось прочитать пользователя для переноса: ${(e as Error).message}`);
       return;
     }
-    if (rec) await this.local.importFromBot(tgId, rec);
+    if (rec) await this.local.importFromBot(tgId, rec, retired);
   }
 
   async getAccess(tgId: string): Promise<Access> {

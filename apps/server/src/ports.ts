@@ -57,7 +57,9 @@ export interface UserAccessRepo {
   getAccess(tgId: string): Promise<Access>;
   getApiToken(tgId: string): Promise<string | null>;
   /** Перезаписывает поля пользователя и его токен данными бота; пользователя, которого нет в базе сайта, не создаёт. */
-  importFromBot(tgId: string, rec: BotUserRecord): Promise<void>;
+  /** Токен пользователя в базе сайта (в том числе отключённый или истёкший). */
+  getSiteToken(tgId: string): Promise<string | null>;
+  importFromBot(tgId: string, rec: BotUserRecord, retired?: string | null): Promise<void>;
 }
 
 // ---------- Поисковый шлюз ----------

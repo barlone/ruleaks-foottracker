@@ -35,9 +35,9 @@ const en: Record<string, string> = {
   'Тёмная': 'Dark',
   'Светлая': 'Light',
   'Язык интерфейса · Language': 'Interface language',
-  'Подписка неактивна': 'Subscription inactive',
+  'Нет доступа': 'No access',
   'Режим только для чтения: поиск и правки недоступны.': 'Read-only mode: search and editing are unavailable.',
-  'Продлить в боте': 'Renew in the bot',
+  'Открыть бота': 'Open the bot',
   'Проверить снова': 'Check again',
   'Прокрутить в начало': 'Scroll to top',
 

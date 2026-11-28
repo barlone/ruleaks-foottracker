@@ -349,11 +349,11 @@ function SubscriptionBanner() {
     <div className="flex items-center gap-3 border-b border-warn/30 bg-warn/10 px-5 py-2.5 text-sm text-warn">
       <ShieldAlert size={16} />
       <span className="flex-1">
-        {me.data.access.reason ? tx(me.data.access.reason) : t('Подписка неактивна')}. {t('Режим только для чтения: поиск и правки недоступны.')}
+        {me.data.access.reason ? tx(me.data.access.reason) : t('Нет доступа')}. {t('Режим только для чтения: поиск и правки недоступны.')}
       </span>
       {bot.data && (
-        <a href={`https://t.me/${bot.data}?start=subscribe`} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-4">
-          {t('Продлить в боте')}
+        <a href={`https://t.me/${bot.data}`} target="_blank" rel="noreferrer" className="font-semibold underline underline-offset-4">
+          {t('Открыть бота')}
         </a>
       )}
       <Button variant="ghost" size="sm" onClick={() => refresh.mutate()} disabled={refresh.isPending} title={t('Проверить снова')}>

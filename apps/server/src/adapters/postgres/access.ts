@@ -53,11 +53,28 @@ export class PgUserAccess implements UserAccessRepo {
     return r?.token && !r.disabled ? r.token : null;
   }
 
-  async importFromBot(tgId: string, rec: BotUserRecord) {
+  async getSiteToken(tgId: string) {
+    return (await this.row(tgId))?.token ?? null;
+  }
+
+  /**
+   * Перенос из базы бота не перетирает токен, привязанный уже на сайте (новым ботом): токен бота берётся, только если
+   * на сайте токена нет, он тот же самый (тогда обновляются disabled / valid_to) или это `retired` — токен, который
+   * прежний бот отключил. Отсутствие токена в базе бота токен сайта не снимает.
+   */
+  async importFromBot(tgId: string, rec: BotUserRecord, retired: string | null = null) {
     if (!TG_ID.test(tgId)) return;
     await tx(this.db, async (c) => {
-      let tokenId: number | null = null;
+      // Строка пользователя запирается: привязка токена ботом в это же время не потеряется.
+      const user = await c.query<{ token_id: number | null }>(`SELECT token_id FROM users WHERE tg_id = $1 FOR UPDATE`, [tgId]);
+      if (!user.rows[0]) return;
+      const tokenRef = user.rows[0].token_id;
+      const current = tokenRef === null
+        ? null
+        : (await c.query<{ token: string }>(`SELECT token::text FROM tokens WHERE row_id = $1`, [tokenRef])).rows[0]?.token ?? null;
       const t = rec.token;
+      if (current && t?.token !== current && !(t && current === retired)) return;
+      let tokenId: number | null = tokenRef;
       if (t) {
         // Обновляем только изменившееся: синхронизация идёт при каждом обновлении доступа (раз в минуту на пользователя).
         const up = await c.query<{ row_id: number }>(

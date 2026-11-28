@@ -28,7 +28,7 @@ const en: Record<string, string> = {
   '● персональный режим': '● personal mode',
   '● полный доступ': '● full access',
   '● безлимитный доступ': '● unlimited access',
-  '● подписка до {date}': '● subscription until {date}',
+  '● доступ до {date}': '● access until {date}',
   '○ подписка неактивна': '○ subscription inactive',
   'Выйти': 'Log out',
   'Тема оформления': 'Theme',

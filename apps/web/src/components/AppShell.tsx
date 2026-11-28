@@ -301,7 +301,7 @@ function Sidebar() {
           {solo
             ? t('● персональный режим')
             : user.access.active
-            ? user.access.forced ? t('● полный доступ') : user.access.unlimited ? t('● безлимитный доступ') : t('● подписка до {date}', { date: fmtDate(user.access.until) })
+            ? user.access.forced ? t('● полный доступ') : user.access.unlimited ? t('● безлимитный доступ') : t('● доступ до {date}', { date: fmtDate(user.access.until) })
             : t('○ подписка неактивна')}
         </div>
         <UserSettingsFields />

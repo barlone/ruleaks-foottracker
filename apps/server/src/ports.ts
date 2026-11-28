@@ -37,6 +37,29 @@ export interface BotBridge {
   getApiToken(tgId: string): Promise<string | null>;
 }
 
+/** Пользователь бота и его токен в виде, в котором они переносятся в базу сайта (users / tokens). */
+export interface BotUserRecord {
+  botadmin: boolean;
+  testerLevel: number | null;
+  /** null — у пользователя бота нет токена (или он не UUID). */
+  token: {
+    token: string;
+    descr: string | null;
+    disabled: boolean;
+    createdAt: Date;
+    /** tokens.valid_to бота: последний день доступа (YYYY-MM-DD, включительно); null — бессрочно. */
+    validTo: string | null;
+  } | null;
+}
+
+/** Доступ и токен пользователей по базе сайта (users.token_id → tokens). */
+export interface UserAccessRepo {
+  getAccess(tgId: string): Promise<Access>;
+  getApiToken(tgId: string): Promise<string | null>;
+  /** Перезаписывает поля пользователя и его токен данными бота; пользователя, которого нет в базе сайта, не создаёт. */
+  importFromBot(tgId: string, rec: BotUserRecord): Promise<void>;
+}
+
 // ---------- Поисковый шлюз ----------
 
 export type GatewayAnswer =

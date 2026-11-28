@@ -1,12 +1,14 @@
 import type { AppConfig } from '@ft/config';
 import { alert } from './alerting.ts';
-import type { Deps } from './ports.ts';
+import type { Deps, UserAccessRepo } from './ports.ts';
 import { MemoryBotBridge } from './adapters/memory/bot.ts';
 import { MemoryGateway } from './adapters/memory/gateway.ts';
 import {
   MemoryDossiers, MemoryInvestigations, MemoryRelations, MemorySearches, MemorySessions, MemoryTags, MemoryUsers,
 } from './adapters/memory/store.ts';
 import { BotDbBridge } from './adapters/botdb/bot.ts';
+import { TransitionBridge } from './adapters/botdb/transition.ts';
+import { PgUserAccess } from './adapters/postgres/access.ts';
 import { SoloBridge, soloApiToken } from './adapters/solo.ts';
 import { HttpGateway } from './adapters/http/gateway.ts';
 import { HttpScanStore } from './adapters/http/scanstore.ts';
@@ -29,6 +31,8 @@ import { PgRelations } from './adapters/postgres/relations.ts';
 //   [config]     auth = none | password-sha256 → SoloBridge: один пользователь, без бота и проверки подписки,
 //                токен API из [api] token; [bot-db] при этом не подключается;
 //   [bot-db]     enabled → BotDbBridge (подписка и токен из БД бота), иначе имитация бота с демо-учётками;
+//                вместе с [project-db] — TransitionBridge: пользователь и токен переносятся из БД бота в users/tokens
+//                сайта, доступ и токен читаются уже оттуда (промежуточный этап отделения от бота);
 //   [api]        enabled → HttpGateway (реальный поиск), иначе имитация шлюза с вымышленными данными;
 //   [scanstore-api] enabled → HttpScanStore (картинки сканов документов из результатов поиска), иначе сканов нет;
 //   [config]     site-archive → HttpSiteArchiver (служба RuLeaks.ArchiveBox; без [site-archive] api-key —
@@ -36,7 +40,8 @@ import { PgRelations } from './adapters/postgres/relations.ts';
 //   [project-db] enabled → PostgreSQL: пользователи, сессии, история поиска, досье, расследования;
 //                         иначе — память с демо-данными (сбрасывается при перезапуске).
 export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Promise<Deps> {
-  const store = cfg.projectDb.enabled ? await openProjectStore(cfg, log) : memoryStore();
+  const project = cfg.projectDb.enabled ? await openProjectStore(cfg, log) : null;
+  const store = project?.store ?? memoryStore();
 
   if (cfg.auth.mode !== 'bot-db') {
     const { tgId, displayName } = cfg.auth.user;
@@ -56,7 +61,9 @@ export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Pr
       alert('db:bot', `БД бота: ошибка соединения: ${e.message}`);
     });
     log(`[bot-db] подключено${tls ? ' (TLS)' : ' (без TLS)'}, только чтение`);
-    bot = new BotDbBridge(pool, { devLogin, log });
+    const botDb = new BotDbBridge(pool, { devLogin, log });
+    if (project) log('[bot-db] пользователи и токены переносятся в базу сайта при входе и обновлении доступа');
+    bot = project ? new TransitionBridge(botDb, project.userAccess, log) : botDb;
   }
 
   return { bot, soloUserId: null, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), ...store };
@@ -89,7 +96,7 @@ function memoryStore(): Store {
   };
 }
 
-async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Promise<Store> {
+async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Promise<{ store: Store; userAccess: UserAccessRepo }> {
   const d = cfg.projectDb;
   const { pool, tls } = await openPool(d, { readOnly: false }).catch((e: Error) => {
     throw new Error(`[project-db] не удалось подключиться к ${d.user}@${d.host}:${d.port}/${d.database}: ${e.message}`);
@@ -105,7 +112,7 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     throw new Error(`[project-db] не применены миграции: ${st.pending.join(', ')} — npm run db -- up (или вручную, см. packages/db/README.md)`);
   }
   log(`[project-db] подключено${tls ? ' (TLS)' : ' (без TLS)'}, миграций: ${st.applied.size}`);
-  return {
+  const store: Store = {
     users: new PgUsers(pool),
     sessions: new PgSessions(pool),
     searches: new PgSearches(pool),
@@ -115,4 +122,5 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     relations: new PgRelations(pool),
     driveAccounts: new PgDriveAccounts(pool),
   };
+  return { store, userAccess: new PgUserAccess(pool) };
 }

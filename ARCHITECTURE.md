@@ -187,7 +187,27 @@ Nonce виден всем, кто видит экран или ссылку (QR-
   без проверки подписки, если токен не отключён. Пока колонки в базе бота нет, флаг не учитывается
   (наличие перепроверяется раз в 5 минут, запрос без колонки не падает).
 - **Токен шлюза** пользователя (`tokens.token` по `users.tokenid`) сервер читает из БД бота при каждом поиске
-  и никогда не отдаёт в браузер. Копию у себя не хранит.
+  и никогда не отдаёт в браузер. Копию у себя не хранит (кроме промежуточного этапа, см. 4.3).
+
+### 4.3. Отделение от бота: пользователи и токены в базе сайта
+
+Решено поэтапно отделить сайт от `pyruleaks-bot`: пользователи и токены переезжают в базу сайта
+(миграция `20261128120000_users-tokens`). Существующая `users` расширена (`tg_id` — Telegram ID, плюс `botadmin`,
+`tester_level`, `token_id` → `tokens.row_id`), новая таблица `tokens` (`token` uuid UNIQUE, `descr`,
+`disabled`, `valid_to` date). Подписок нет: действующий токен — полный доступ. Действующий = есть, не `disabled`,
+`valid_to` пуст (бессрочно) или не раньше сегодняшнего дня по UTC (включительно); `subscribed_to`, `unlimited` и
+`forcefoottracker` бота в базу сайта не переносятся
+(`adapters/postgres/access.ts`, `PgUserAccess`).
+
+1. **Промежуточный этап** — включены и `[bot-db]`, и `[project-db]`: `TransitionBridge` (`adapters/botdb/transition.ts`).
+   Вход — по ссылке бота, как в 4.0. При каждом обновлении доступа (вход — `loadAccess(fresh)`, затем раз в 60 с на
+   пользователя) запись пользователя бота (`users.provider_id` = `tg_id`) и его токен переносятся в базу сайта
+   (`BotDbBridge.exportUser` → `importFromBot`, пишется только изменившееся), доступ и токен шлюза читаются уже из базы
+   сайта. Из токена бота переносятся `descr`, `disabled`, `valid_to`. Недоступна база
+   бота или в ней нет пользователя — действует уже перенесённое. Токены сопоставляются по значению (`tokens.token`).
+   Без `[project-db]` (хранилище в памяти) остаётся `BotDbBridge` — чтение из базы бота, как раньше.
+2. **Дальше** — только база сайта: вход через другой бот, который работает с её `users` / `tokens`; `[bot-db]` и
+   `TransitionBridge` убираются, мост читает только `PgUserAccess`.
 
 ### 4.2. Соло-режимы без бота
 
@@ -806,7 +826,8 @@ RuLeaks.ArchiveBox (форк ArchiveBox в том же LXC, `D:\PyProjs\RuLeaksA
 `20261005120000_tags-dictionary.sql`:
 
 ```
-users(id, tg_id, display_name, username, settings jsonb)     sessions(id_hash sha256, user_id, expires_at)
+users(id, tg_id, display_name, username, settings jsonb, token_id, botadmin, tester_level)
+sessions(id_hash sha256, user_id, expires_at)                tokens(row_id, token uuid, descr, disabled, valid_to date)
 dossiers(id, uid, owner_id, kind, title, summary_md, visibility, cover_media_id, version, deleted_at, search_tsv)
 dossier_members(group_id, member_id, role_label)             dossier_items(id, dossier_id, type, data jsonb, source jsonb, position, media_id)
 dossier_shares(dossier_id, user_id, role)                    media(id, owner_id, storage_key, sha256, exif)

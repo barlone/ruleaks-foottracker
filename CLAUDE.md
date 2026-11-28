@@ -69,7 +69,7 @@ Each data source is switched independently by its `enabled` flag:
 | Section | `enabled = true` | `enabled = false` |
 |---|---|---|
 | `[project-db]` | `adapters/postgres/*`: users, sessions, search history, dossiers, investigations in PostgreSQL; startup fails if any migration is unapplied | in-memory store with demo seed data |
-| `[bot-db]` | `BotDbBridge`: subscription + API token read from the bot's DB (read-only pool) | `MemoryBotBridge` with three demo profiles |
+| `[bot-db]` | `BotDbBridge`: subscription + API token read from the bot's DB (read-only pool); with `[project-db]` wrapped in `TransitionBridge` (see «Bot DB access») | `MemoryBotBridge` with three demo profiles |
 | `[api]` | `HttpGateway`: real dsstalker-api-gate | `MemoryGateway`: fake deterministic results |
 | `[scanstore-api]` | `HttpScanStore`: document scans from scanstore-api-gate | `deps.scans = null`, scans are not shown |
 
@@ -570,7 +570,17 @@ thumbnail re-fetches its URL and shows the HTTP status/type. The startup log and
 `tokens.forcefoottracker = true` (bot migration 033) gives full site access regardless of the subscription unless the
 token is disabled (`Access.forced`, sidebar «● полный доступ»); the column is probed via `information_schema` and
 rechecked every 5 min while absent, so the query works on a bot DB without the migration. Users are matched by
-`users.provider = 'tg' AND provider_id = <chat id>`. Production login is the signed link the bot sends
+`users.provider = 'tg' AND provider_id = <chat id>`.
+
+Separation from the bot (ARCHITECTURE.md §4.3): users and tokens move into the site DB — migration
+`20261128120000_users-tokens` extends `users` (`botadmin`, `tester_level`, `token_id` → `tokens.row_id`) and adds
+`tokens` (`token` uuid, `descr`, `disabled`, `valid_to` date). No subscriptions: a valid token is full access (`PgUserAccess`, `adapters/postgres/access.ts`) — a token, not
+disabled, `valid_to` NULL or ≥ today UTC (inclusive). Transitional phase (`[bot-db]` + `[project-db]`):
+`TransitionBridge` (`adapters/botdb/transition.ts`) copies the bot's user row (`botadmin`, `tester_level`) and
+token (`token`, `descr`, `disabled`, `valid_to`) into the site DB on every access refresh (login = `loadAccess(fresh)`,
+then every 60 s; only changed values are written) and reads access and the API token from the site DB; the bot's
+`subscribed_to`, `unlimited` and `forcefoottracker` are not copied. Bot DB down or user missing
+there → what was copied stays in force. Later only the site DB remains, maintained by a new bot. Production login is the signed link the bot sends
 (ARCHITECTURE.md §4.0; nothing in the bot DB). Planned (§4.1): the bot adds `site_login_requests` +
 `site_user_access()` and confirms `/start login_<nonce>`, replacing dev-login and the duplicated rules.
 

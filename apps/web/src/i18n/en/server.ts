@@ -28,6 +28,7 @@ const en: Record<string, string> = {
   'Токен отключен администратором': 'Token disabled by the administrator',
   'Подписка не оформлена': 'No subscription',
   'Подписка истекла {date}': 'Subscription expired on {date}',
+  'Срок действия токена истёк {date}': 'Token expired on {date}',
   'Вход без бота выключен ([server] dev-login)': 'Login without the bot is disabled ([server] dev-login)',
   'Укажите Telegram ID пользователя бота': 'Enter the bot user’s Telegram ID',
   'Пользователь с Telegram ID {tgId} не найден в базе бота': 'No user with Telegram ID {tgId} in the bot database',

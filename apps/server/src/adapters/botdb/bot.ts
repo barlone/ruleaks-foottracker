@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import type { Access } from '@ft/shared';
-import type { BotBridge, DevLoginTarget, LoginRequestStatus } from '../../ports.ts';
+import { isUuid } from '@ft/shared';
+import type { BotBridge, BotUserRecord, DevLoginTarget, LoginRequestStatus } from '../../ports.ts';
 import { LoginRequestStore } from '../login-requests.ts';
 
 // Мост к боту через его базу ([bot-db] в config.ini), только чтение: users и tokens.
@@ -33,6 +34,16 @@ const sql = (force: boolean) => `
   left join tokens t on t.id = u.tokenid
   where u.provider = 'tg' and u.provider_id = $1
   limit 1`;
+
+interface ExportRow {
+  botadmin: boolean | null;
+  tester_level: number | null;
+  token: string | null;
+  descr: string | null;
+  disabled: boolean | null;
+  created_at: Date | null;
+  valid_to: string | null;
+}
 
 /** Пока миграция 033 не применена к базе бота, колонки нет; наличие перепроверяется раз в это время. */
 const FORCE_COLUMN_RECHECK_MS = 5 * 60_000;
@@ -97,6 +108,39 @@ export class BotDbBridge implements BotBridge {
       return deny(`Подписка истекла ${r.subscribed_to.toLocaleDateString('ru-RU', { timeZone: 'UTC' })}`, false, r.subscribed_to);
     }
     return { active: true, unlimited: false, until: r.subscribed_to.toISOString(), reason: null };
+  }
+
+  /**
+   * Пользователь и его токен для переноса в базу сайта (TransitionBridge); null — в базе бота такого нет.
+   * Подписок на сайте нет: действующий токен (не disabled, valid_to пуст или не прошёл) — полный доступ.
+   * Переносятся только disabled и valid_to токена; subscribed_to, unlimited и forcefoottracker бота — нет.
+   */
+  async exportUser(tgId: string): Promise<BotUserRecord | null> {
+    if (!/^\d{1,20}$/.test(tgId)) return null;
+    const r = await this.pool.query<ExportRow>(
+      `select u.botadmin, u.tester_level, t.token, t.descr, t.disabled, t.created_at,
+         to_char(t.valid_to, 'YYYY-MM-DD') as valid_to
+       from users u
+       left join tokens t on t.id = u.tokenid
+       where u.provider = 'tg' and u.provider_id = $1
+       limit 1`,
+      [tgId],
+    );
+    const x = r.rows[0];
+    if (!x) return null;
+    const token = x.token?.trim().toLowerCase() ?? null;
+    if (token && !isUuid(token)) this.log(`[bot-db] токен пользователя ${tgId} не UUID — не переносится`);
+    return {
+      botadmin: !!x.botadmin,
+      testerLevel: x.tester_level,
+      token: token && isUuid(token) ? {
+        token,
+        descr: x.descr,
+        disabled: !!x.disabled,
+        createdAt: x.created_at ?? new Date(),
+        validTo: x.valid_to,
+      } : null,
+    };
   }
 
   /** UUID-токен шлюза. Отключённый токен не отдаём — шлюз всё равно откажет. */

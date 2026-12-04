@@ -59,8 +59,11 @@ const DbSection = z.object({
   'connect-timeout-sec': int(3, 1, 60),
 });
 
-/** Способ входа: bot-db — через бота (подписка и токен из его базы), none — без входа, password-sha256 — по паролю. */
-export const AUTH_MODES = ['none', 'password-sha256', 'bot-db'] as const;
+/**
+ * Способ входа: internal — пользователи и токены в базе сайта, вход по ссылке из бота dsStalker-bot;
+ * none — без входа, password-sha256 — по паролю.
+ */
+export const AUTH_MODES = ['none', 'password-sha256', 'internal'] as const;
 export type AuthMode = (typeof AUTH_MODES)[number];
 
 /** Публичный Nominatim (OpenStreetMap) — адрес точки Wi-Fi по умолчанию; для продакшена лучше свой экземпляр. */
@@ -72,14 +75,14 @@ export const GEO_TILES = ['raster', 'pmtiles'] as const;
 /** Секции файла. Отдельно от Schema — по ним проверяются неизвестные ключи и env-переопределения. */
 const SECTIONS = {
   config: z.object({
-    auth: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(AUTH_MODES).default('bot-db')),
+    auth: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(AUTH_MODES).default('internal')),
     /** sha256 пароля в hex (auth = password-sha256). */
     'password-sha256': str(),
     /** Соло-режим (none / password-sha256): Telegram ID и имя единственного пользователя сайта. */
     'user-tg-id': str('0'),
     'user-name': str('Следопыт'),
-    /** dev-вход (auth = bot-db, [server] dev-login на localhost): кнопка «Войти как …» с этим Telegram ID. */
-    'bot-db-dev-quick-login-tg-id': str(),
+    /** dev-вход (auth = internal, [server] dev-login на localhost): кнопка «Войти как …» с этим Telegram ID. */
+    'dev-quick-login-tg-id': str(),
     /** Раздел «Поиск по геоданным» (карта — секция [geo-search]). */
     'geo-search': bool(false),
     /** Раздел «Поиск личных страниц» (сервер опрашивает сайты из манифеста Sherlock; секция [pages-search]). */
@@ -114,7 +117,6 @@ const SECTIONS = {
     'login-link-ttl-sec': int(180, 30, 3600),
   }),
   'project-db': DbSection.extend({ database: str('ruleaksfoottracker'), user: str('ruleaksfoottracker') }),
-  'bot-db': DbSection.extend({ 'pool-max': int(5, 1, 50) }),
   api: z.object({
     /** false — имитация шлюза с вымышленными данными. */
     enabled: bool(false),
@@ -124,7 +126,7 @@ const SECTIONS = {
     'timeout-sec': int(30, 1, 600),
     'poll-interval-ms': int(1500, 200, 60_000),
     'job-timeout-sec': int(300, 10, 3600),
-    /** UUID-токен шлюза для соло-режима (auth = none / password-sha256); при bot-db токен берётся из базы бота. */
+    /** UUID-токен шлюза для соло-режима (auth = none / password-sha256); при internal у каждого пользователя свой токен из базы сайта. */
     token: str(),
   }),
   'geo-search': z.object({
@@ -249,7 +251,6 @@ const Schema = z.object({
   server: SECTIONS.server.prefault({}),
   telegram: SECTIONS.telegram.prefault({}),
   'project-db': SECTIONS['project-db'].prefault({}),
-  'bot-db': SECTIONS['bot-db'].prefault({}),
   api: SECTIONS.api.prefault({}),
   'geo-search': SECTIONS['geo-search'].prefault({}),
   'scanstore-api': SECTIONS['scanstore-api'].prefault({}),
@@ -285,7 +286,7 @@ export interface AppConfig {
     /** sha256 пароля, hex в нижнем регистре (только password-sha256). */
     passwordSha256: string;
     user: { tgId: string; displayName: string };
-    /** Telegram ID для кнопки быстрого dev-входа (bot-db + dev-login); '' — кнопки нет. В бандл не попадает: отдаётся сервером. */
+    /** Telegram ID для кнопки быстрого dev-входа (internal + dev-login); '' — кнопки нет. В бандл не попадает: отдаётся сервером. */
     devQuickLoginTgId: string;
   };
   server: {
@@ -303,10 +304,8 @@ export interface AppConfig {
   };
   /** Бот: имя для ссылок, секрет подписи ссылок входа (общий с ботом) и срок их жизни. */
   telegram: { botUsername: string; loginSecret: string; loginLinkTtlMs: number };
-  /** База сайта: досье, расследования, медиа, сессии. */
+  /** База сайта: пользователи, токены, досье, расследования, медиа, сессии. */
   projectDb: DbConfig;
-  /** База бота pyruleaks-bot: users, tokens, подписки (только чтение). */
-  botDb: DbConfig;
   /** dsstalker-api-gate. */
   api: { enabled: boolean; baseUrl: string; token: string; timeoutMs: number; minIntervalMs: number; pollIntervalMs: number; jobTimeoutMs: number };
   /** Поиск по геоданным и подложка его карты. pmtiles / assets — путь на сервере или https-адрес. */
@@ -414,10 +413,21 @@ export function loadConfig(): AppConfig {
   for (const [section, body] of Object.entries(raw)) {
     const sec = sections[section];
     if (!sec) {
-      warnings.push(`неизвестная секция [${section}]`);
+      warnings.push(section === 'bot-db'
+        ? 'секция [bot-db] больше не используется (пользователи и токены — в базе сайта) — удалите её'
+        : `неизвестная секция [${section}]`);
       continue;
     }
-    for (const k of Object.keys(body)) if (!(k in sec.shape)) warnings.push(`неизвестный ключ [${section}] ${k}`);
+    for (const k of Object.keys(body)) {
+      if (k in sec.shape) continue;
+      warnings.push(section === 'config' && k === 'bot-db-dev-quick-login-tg-id'
+        ? '[config] bot-db-dev-quick-login-tg-id переименован в dev-quick-login-tg-id — старое имя не читается'
+        : `неизвестный ключ [${section}] ${k}`);
+    }
+  }
+  // Прежнее имя режима: базы бота больше нет, молча считать его internal нельзя — конфиг надо поправить.
+  if (String(process.env.FT_CONFIG_AUTH ?? raw.config?.auth ?? '').trim().toLowerCase() === 'bot-db') {
+    throw new ConfigError(`Ошибка в конфигурации${file ? ` (${file})` : ''}: [config] auth = bot-db больше не поддерживается — пользователи и токены теперь в базе сайта. Укажите auth = internal и удалите секцию [bot-db]`);
   }
 
   // Переопределения из окружения: FT_PROJECT_DB_PASSWORD → [project-db] password.
@@ -460,7 +470,7 @@ export function loadConfig(): AppConfig {
       mode: c.config.auth,
       passwordSha256: c.config['password-sha256'].toLowerCase(),
       user: { tgId: c.config['user-tg-id'], displayName: c.config['user-name'] || 'Следопыт' },
-      devQuickLoginTgId: c.config['bot-db-dev-quick-login-tg-id'],
+      devQuickLoginTgId: c.config['dev-quick-login-tg-id'],
     },
     server: {
       host: c.server.host,
@@ -478,7 +488,6 @@ export function loadConfig(): AppConfig {
       loginLinkTtlMs: c.telegram['login-link-ttl-sec'] * 1000,
     },
     projectDb: db(c['project-db']),
-    botDb: db(c['bot-db']),
     api: {
       enabled: c.api.enabled,
       baseUrl: c.api['base-url'].replace(/\/+$/, ''),
@@ -587,16 +596,14 @@ export function loadConfig(): AppConfig {
     }
   }
 
-  // Без бота его база и dev-вход не нужны, а токен API задаётся в конфиге.
-  if (cfg.auth.mode === 'bot-db') {
-    if (cfg.api.token) warnings.push('[api] token не используется при [config] auth = bot-db — токен берётся из базы бота');
-    // Вход по ссылке из настоящего бота при имитации бота: подписка, токен и forcefoottracker не читаются.
-    if (cfg.telegram.loginSecret && !cfg.botDb.enabled) {
-      warnings.push('[telegram] login-secret задан, а [bot-db] enabled = false: пользователи бота входят, но подписка и флаг forcefoottracker не читаются — у всех «Подписка не оформлена» (только чтение)');
+  // В соло-режиме dev-вход не нужен, а токен API задаётся в конфиге.
+  if (cfg.auth.mode === 'internal') {
+    if (cfg.api.token) warnings.push('[api] token не используется при [config] auth = internal — у каждого пользователя свой токен из базы сайта');
+    // Вход по ссылке из настоящего бота без базы сайта: пользователей и токенов нет, доступ только у демо-учёток.
+    if (cfg.telegram.loginSecret && !cfg.projectDb.enabled) {
+      warnings.push('[telegram] login-secret задан, а [project-db] enabled = false: пользователи бота входят, но их токены не читаются — у всех «Токен не установлен» (только чтение)');
     }
   } else {
-    if (cfg.botDb.enabled) warnings.push(`[bot-db] не используется при [config] auth = ${cfg.auth.mode}`);
-    cfg.botDb.enabled = false;
     cfg.server.devLogin = false;
   }
 
@@ -607,7 +614,7 @@ export function loadConfig(): AppConfig {
 /** Включённое подключение должно быть заполнено; наружу (не localhost) — только с настоящим секретом и без dev-login. */
 function validate(cfg: AppConfig) {
   const missing: string[] = [];
-  for (const [name, d] of [['project-db', cfg.projectDb], ['bot-db', cfg.botDb]] as const) {
+  for (const [name, d] of [['project-db', cfg.projectDb]] as const) {
     if (!d.enabled) continue;
     for (const k of ['host', 'database', 'user', 'password'] as const) if (!d[k]) missing.push(`[${name}] ${k}`);
   }
@@ -636,13 +643,13 @@ function validate(cfg: AppConfig) {
   }
   if (cfg.email.enabled && cfg.email.keys.intelx && !isUrl(cfg.email.intelxUrl)) missing.push('[email-search] intelx-url (https://free.intelx.io или https://2.intelx.io)');
   const { mode } = cfg.auth;
-  if (mode !== 'bot-db') {
+  if (mode !== 'internal') {
     if (!/^\d{1,19}$/.test(cfg.auth.user.tgId)) missing.push('[config] user-tg-id (только цифры)');
     if (cfg.api.enabled && !cfg.api.token) missing.push(`[api] token (без бота токен API задаётся в конфиге: auth = ${mode})`);
   }
-  if (cfg.auth.devQuickLoginTgId && !/^\d{1,19}$/.test(cfg.auth.devQuickLoginTgId)) missing.push('[config] bot-db-dev-quick-login-tg-id (только цифры)');
+  if (cfg.auth.devQuickLoginTgId && !/^\d{1,19}$/.test(cfg.auth.devQuickLoginTgId)) missing.push('[config] dev-quick-login-tg-id (только цифры)');
   if (cfg.telegram.loginSecret && cfg.telegram.loginSecret.length < 32) missing.push('[telegram] login-secret (не короче 32 символов)');
-  if (mode === 'bot-db' && !cfg.telegram.loginSecret && !cfg.server.loopback) {
+  if (mode === 'internal' && !cfg.telegram.loginSecret && !cfg.server.loopback) {
     cfg.warnings.push('[telegram] login-secret не задан: вход по ссылке из бота выключен, а dev-вход вне localhost запрещён — войти на сайт нельзя');
   }
   if (mode === 'password-sha256' && !/^[0-9a-f]{64}$/.test(cfg.auth.passwordSha256)) {
@@ -679,7 +686,7 @@ export function describeConfig(cfg: AppConfig): string[] {
   const dbLine = (d: DbConfig) =>
     d.enabled ? `${d.user}@${d.host}:${d.port}/${d.database} (ssl ${d.sslmode}, pool ${d.poolMax})` : 'выключено — демо-данные в памяти';
   const auth = {
-    'bot-db': 'через Telegram-бота',
+    internal: 'по ссылке из Telegram-бота, пользователи и токены — в базе сайта',
     none: `без входа, соло-пользователь ${cfg.auth.user.displayName} (tg ${cfg.auth.user.tgId})`,
     'password-sha256': `по паролю, соло-пользователь ${cfg.auth.user.displayName} (tg ${cfg.auth.user.tgId})`,
   }[cfg.auth.mode];
@@ -687,7 +694,6 @@ export function describeConfig(cfg: AppConfig): string[] {
     `конфиг: ${cfg.file ?? 'по умолчанию'}; слушает ${cfg.server.host}:${cfg.server.port}`,
     `вход:      ${auth}`,
     `БД сайта:  ${dbLine(cfg.projectDb)}`,
-    `БД бота:   ${cfg.auth.mode === 'bot-db' ? dbLine(cfg.botDb) : 'не используется (вход без бота)'}`,
     `API:       ${cfg.api.enabled ? `${cfg.api.baseUrl} (таймаут ${cfg.api.timeoutMs / 1000} с, интервал ${cfg.api.minIntervalMs} мс)` : 'выключено — имитация шлюза'}`,
     `сканы:     ${cfg.scanstore.enabled ? `${cfg.scanstore.url} (таймаут ${cfg.scanstore.timeoutMs / 1000} с)` : 'выключены'}`,
     `геопоиск:  ${!cfg.geo.enabled ? 'выключен' : cfg.geo.tiles === 'raster' ? `растровые тайлы ${new URL(cfg.geo.rasterUrl.replace(/[{}]/g, '')).host}` : `PMTiles ${cfg.geo.pmtiles}`}`,

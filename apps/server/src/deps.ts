@@ -6,8 +6,7 @@ import { MemoryGateway } from './adapters/memory/gateway.ts';
 import {
   MemoryDossiers, MemoryInvestigations, MemoryRelations, MemorySearches, MemorySessions, MemoryTags, MemoryUsers,
 } from './adapters/memory/store.ts';
-import { BotDbBridge } from './adapters/botdb/bot.ts';
-import { TransitionBridge } from './adapters/botdb/transition.ts';
+import { InternalBridge } from './adapters/internal.ts';
 import { PgUserAccess } from './adapters/postgres/access.ts';
 import { SoloBridge, soloApiToken } from './adapters/solo.ts';
 import { HttpGateway } from './adapters/http/gateway.ts';
@@ -28,11 +27,10 @@ import { PgTags } from './adapters/postgres/tags.ts';
 import { PgRelations } from './adapters/postgres/relations.ts';
 
 // Сборка зависимостей по флагам enabled в config.ini. Каждый источник включается отдельно:
-//   [config]     auth = none | password-sha256 → SoloBridge: один пользователь, без бота и проверки подписки,
-//                токен API из [api] token; [bot-db] при этом не подключается;
-//   [bot-db]     enabled → BotDbBridge (подписка и токен из БД бота), иначе имитация бота с демо-учётками;
-//                вместе с [project-db] — TransitionBridge: пользователь и токен переносятся из БД бота в users/tokens
-//                сайта, доступ и токен читаются уже оттуда (промежуточный этап отделения от бота);
+//   [config]     auth = none | password-sha256 → SoloBridge: один пользователь, без бота и проверки доступа,
+//                токен API из [api] token;
+//                auth = internal → InternalBridge: доступ и токен API из users / tokens базы сайта ([project-db]);
+//                без [project-db] — имитация с демо-учётками (MemoryBotBridge);
 //   [api]        enabled → HttpGateway (реальный поиск), иначе имитация шлюза с вымышленными данными;
 //   [scanstore-api] enabled → HttpScanStore (картинки сканов документов из результатов поиска), иначе сканов нет;
 //   [config]     site-archive → HttpSiteArchiver (служба RuLeaks.ArchiveBox; без [site-archive] api-key —
@@ -43,28 +41,14 @@ export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Pr
   const project = cfg.projectDb.enabled ? await openProjectStore(cfg, log) : null;
   const store = project?.store ?? memoryStore();
 
-  if (cfg.auth.mode !== 'bot-db') {
+  if (cfg.auth.mode !== 'internal') {
     const { tgId, displayName } = cfg.auth.user;
     const { id } = await store.users.upsertByTgId({ tgId, displayName, username: null });
     return { bot: new SoloBridge(soloApiToken(cfg.api)), soloUserId: id, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), ...store };
   }
 
   const devLogin = cfg.server.devLogin && cfg.server.loopback;
-  let bot: Deps['bot'] = new MemoryBotBridge({ devLogin });
-  if (cfg.botDb.enabled) {
-    const d = cfg.botDb;
-    const { pool, tls } = await openPool(d, { readOnly: true }).catch((e: Error) => {
-      throw new Error(`[bot-db] не удалось подключиться к ${d.user}@${d.host}:${d.port}/${d.database}: ${e.message}`);
-    });
-    pool.on('error', (e) => {
-      log(`[bot-db] ошибка соединения: ${e.message}`);
-      alert('db:bot', `БД бота: ошибка соединения: ${e.message}`);
-    });
-    log(`[bot-db] подключено${tls ? ' (TLS)' : ' (без TLS)'}, только чтение`);
-    const botDb = new BotDbBridge(pool, { devLogin, log });
-    if (project) log('[bot-db] пользователи и токены переносятся в базу сайта при входе и обновлении доступа');
-    bot = project ? new TransitionBridge(botDb, project.userAccess, log) : botDb;
-  }
+  const bot: Deps['bot'] = project ? new InternalBridge(project.userAccess, { devLogin }) : new MemoryBotBridge({ devLogin });
 
   return { bot, soloUserId: null, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), ...store };
 }

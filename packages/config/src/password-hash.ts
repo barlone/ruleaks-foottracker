@@ -66,7 +66,7 @@ if (!existsSync(file)) {
 
 let src = readFileSync(file, 'utf8');
 src = setIniValue(src, 'config', 'password-sha256', hash);
-const auth = String((parse(src).config as Record<string, unknown> | undefined)?.auth ?? 'bot-db').trim().toLowerCase();
+const auth = String((parse(src).config as Record<string, unknown> | undefined)?.auth ?? 'internal').trim().toLowerCase();
 let enabled = auth === 'password-sha256';
 if (!enabled && rl) {
   const a = (await ask(`Сейчас [config] auth = ${auth}. Включить вход по паролю (auth = password-sha256)? [Д/н] `)).trim().toLowerCase();

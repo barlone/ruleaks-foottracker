@@ -5,16 +5,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 **d.s. Stalker** (formerly RuLeaks.Следопыт; repo, packages and comments still use the old name) — a Russian-language HUMINT/OSINT web workbench: search through the RuLeaks API, dossiers on
-persons/groups, and investigations (relationship graph, facts, hypotheses). Login is only via the RuLeaks Telegram
-bot and access follows the bot's subscription. User-facing strings are written in Russian (the default
+persons/groups, and investigations (relationship graph, facts, hypotheses). Login is by a signed link from the site's
+Telegram bot (dsStalker-bot); users and tokens live in the site DB and a valid token is full access. User-facing strings are written in Russian (the default
 interface language) and translated to Ukrainian and English by dictionaries (see «Interface language» below); code comments are mostly Russian.
 Design rationale lives in `ARCHITECTURE.md` (keep it in sync when an architectural decision changes).
 
 Related projects (separate repos, read them when integrating):
 - `D:\GoProjs\dsstalker-api-gate` — Go API gateway the search talks to (its `CLAUDE.md` documents the job model, throttle, error codes).
-- `D:\PyProjs\dsStalker-bot` — the site's own Telegram bot (polling, Python): `/webauth` login link and user
-  notifications from the `bot_notifications` queue of the site DB; replaces the site part of pyruleaks-bot.
-- `D:\PyProjs\pyruleaks-bot` — Python Telegram bot; owns `users`/`tokens`/subscriptions (`app/db/tokens_repository.py`, `app/api/endpoints.py`, `app/api/client.py`).
+- `D:\PyProjs\dsStalker-bot` — the site's own Telegram bot (polling, Python), works on the site DB: creates tokens
+  (`/iamadmin`), binds one to a user (`/set_token`), `/webauth` login link, user notifications from the
+  `bot_notifications` queue.
+- `D:\PyProjs\pyruleaks-bot` — the old Python Telegram bot. The site no longer reads its DB; still the reference for
+  the search menu and gateway client (`app/api/endpoints.py`, `app/api/client.py`).
 - `D:\HtmlProjs\ruleaks-link` — landing page the visual style is taken from.
 
 ## Commands
@@ -50,17 +52,18 @@ hold live credentials (all three are gitignored; `.mcp.json` was purged from his
 
 One `config.ini` at the repo root (template with comments: `config.example.ini`), loaded by `packages/config`
 (`loadConfig()`), which both the server and `vite.config.ts` use. It walks up from cwd to find the file; `FT_CONFIG`
-overrides the path, and any key can be overridden by `FT_<SECTION>_<KEY>` env vars (`[bot-db] password` →
-`FT_BOT_DB_PASSWORD`). Values are Zod-validated (ini turns `true/false` into booleans — `str()`/`bool()` coerce);
+overrides the path, and any key can be overridden by `FT_<SECTION>_<KEY>` env vars (`[project-db] password` →
+`FT_PROJECT_DB_PASSWORD`). Values are Zod-validated (ini turns `true/false` into booleans — `str()`/`bool()` coerce);
 unknown keys are logged as warnings.
 
-`[config] auth` picks the login mode: `bot-db` (default — login via the bot, subscription and API token from `[bot-db]`),
+`[config] auth` picks the login mode: `internal` (default — the site's own users/tokens tables in `[project-db]`, login
+by the bot's link; the old name `bot-db` is a startup error, a leftover `[bot-db]` section a warning),
 `none` (solo, no login — every request runs as the single solo user; loopback only) or `password-sha256` (one user,
 `auth.password` checks sha256 against `password-sha256`, fail limit per IP (5/min) and per process (60/min, so rotating
 or spoofed addresses don't help; it also bounds the `fails` map, swept by a timer); the hash is mixed into the cookie-signing
 secret so a password change ends all sessions, and only the solo user's sessions are accepted). In both solo modes
 `SoloBridge` (`adapters/solo.ts`) replaces the bot: access is always active/unlimited, the API token is `[api] token`,
-`[bot-db]`/`dev-login` are forced off, and `deps.soloUserId` is upserted at startup from `user-tg-id`/`user-name`.
+`dev-login` is forced off, and `deps.soloUserId` is upserted at startup from `user-tg-id`/`user-name`.
 Bot-only procedures (`start`/`status`/`devConfirm`) answer `NOT_FOUND`; the web reads `auth.mode`.
 `npm run password-hash` asks for the password and writes the hash into `config.ini` line by line (comments kept;
 offers to switch `auth`; creates the file from the template if missing; `-- --print` only prints). The line-by-line
@@ -70,8 +73,7 @@ Each data source is switched independently by its `enabled` flag:
 
 | Section | `enabled = true` | `enabled = false` |
 |---|---|---|
-| `[project-db]` | `adapters/postgres/*`: users, sessions, search history, dossiers, investigations in PostgreSQL; startup fails if any migration is unapplied | in-memory store with demo seed data |
-| `[bot-db]` | `BotDbBridge`: subscription + API token read from the bot's DB (read-only pool); with `[project-db]` wrapped in `TransitionBridge` (see «Bot DB access») | `MemoryBotBridge` with three demo profiles |
+| `[project-db]` | `adapters/postgres/*`: users, tokens, sessions, search history, dossiers, investigations in PostgreSQL; startup fails if any migration is unapplied | in-memory store with demo seed data; `auth = internal` then uses `MemoryBotBridge` with three demo profiles |
 | `[api]` | `HttpGateway`: real dsstalker-api-gate | `MemoryGateway`: fake deterministic results |
 | `[scanstore-api]` | `HttpScanStore`: document scans from scanstore-api-gate | `deps.scans = null`, scans are not shown |
 
@@ -131,8 +133,8 @@ searched value or dossier content; keys come from a fixed set, never from a requ
 valid `login-link-ttl-sec` (180 s), single use (`adapters/login-link.ts`, `auth.loginWithLink`, web `/login`).
 Exact format and a Python reference are in ARCHITECTURE.md §4.0; `npm run login-link -- <tgId>` makes a test link.
 
-`[server] dev-login` (allowed only when `host` is loopback; bot-db mode only) enables login without the bot: demo-profile buttons, or a
-Telegram-ID field when `[bot-db]` is real, plus a «Войти как …» button when `[config] bot-db-dev-quick-login-tg-id` is
+`[server] dev-login` (allowed only when `host` is loopback; internal mode only) enables login without the bot: demo-profile buttons, or a
+Telegram-ID field when `[project-db]` is on (the user must already be in `users`), plus a «Войти как …» button when `[config] dev-quick-login-tg-id` is
 set (the ID comes from the server via `auth.devLogin`, never from the bundle).
 
 ## Architecture
@@ -156,16 +158,16 @@ npm workspaces, all TypeScript ESM consumed as source (no build step for package
 
 Routers (`src/routers/*`) depend only on interfaces in `src/ports.ts` (`BotBridge`, `SearchGateway`, `*Repo`). Concrete
 adapters are chosen in `src/deps.ts` from the config flags: `adapters/memory/*` (stores + `seed.ts` demo data, fake bot,
-fake gateway), `adapters/botdb/bot.ts`, `adapters/http/gateway.ts`, `adapters/pg.ts` (pool with libpq-like `sslmode`,
-`prefer` falls back to plain TCP), `adapters/login-requests.ts` (in-memory login nonces — will move to the bot DB).
+fake gateway), `adapters/internal.ts`, `adapters/http/gateway.ts`, `adapters/pg.ts` (pool with libpq-like `sslmode`,
+`prefer` falls back to plain TCP), `adapters/login-requests.ts` (in-memory login nonces of the dev login).
 Adding PostgreSQL storage means new repo adapters + a branch in `deps.ts`; routers and web stay unchanged.
 
 - **Procedures** (`src/trpc.ts`): `publicProcedure` → `authedProcedure` (session cookie `__Host-ft_sid`, signed) →
-  `activeProcedure` (subscription active). Expired subscription = read-only site: reads work, search and every
+  `activeProcedure` (access active, i.e. a valid token). No access = read-only site: reads work, search and every
   mutation throw `FORBIDDEN SUBSCRIPTION_INACTIVE`. Machine-readable error codes travel in the error `message`
   (`NO_SESSION`, `VERSION_CONFLICT`, `NO_RIGHTS`, …) and are mapped to Russian text in `apps/web/src/lib/errors.ts`.
   Unhandled errors leave the server as `INTERNAL` with no stack (`errorFormatter` in `trpc.ts`); details go to the log.
-  The bot's subscription answer is cached 60 s (`loadAccess`).
+  The access answer is cached 60 s (`loadAccess`).
 - **Authorization** happens only in `src/authz.ts` (`can()`/`roleOf()`: owner/editor/viewer from `ownerId`,
   `visibility`, `shares`). Routers load objects through a local `load(ctx, id, action)`; an object the user may not read
   is reported as `NOT_FOUND`. When only the right to read plus title/cover is needed (group members, graph nodes,
@@ -565,28 +567,18 @@ Vite proxies `/scans`; the production proxy must too. Every `/scans` request is 
 thumbnail re-fetches its URL and shows the HTTP status/type. The startup log and `/health` carry the version and commit (`version.ts`); the version is `APP_VERSION` in
 `packages/shared/src/version.ts` (bumped by hand on release, also shown on the login screen), not the package.json versions.
 
-### Bot DB access
+### Users and tokens (auth = internal)
 
-`BotDbBridge` opens the pool with `default_transaction_read_only=on` and duplicates the bot's `access_error()` rules
-(no token → «Токен не установлен», disabled token, unlimited, `users.subscribed_to`). On top of them
-`tokens.forcefoottracker = true` (bot migration 033) gives full site access regardless of the subscription unless the
-token is disabled (`Access.forced`, sidebar «● полный доступ»); the column is probed via `information_schema` and
-rechecked every 5 min while absent, so the query works on a bot DB without the migration. Users are matched by
-`users.provider = 'tg' AND provider_id = <chat id>`.
-
-Separation from the bot (ARCHITECTURE.md §4.3): users and tokens move into the site DB — migration
-`20261128120000_users-tokens` extends `users` (`botadmin`, `tester_level`, `token_id` → `tokens.row_id`) and adds
-`tokens` (`token` uuid, `descr`, `disabled`, `valid_to` date). No subscriptions: a valid token is full access (`PgUserAccess`, `adapters/postgres/access.ts`) — a token, not
-disabled, `valid_to` NULL or ≥ today UTC (inclusive). Transitional phase (`[bot-db]` + `[project-db]`):
-`TransitionBridge` (`adapters/botdb/transition.ts`) copies the bot's user row (`botadmin`, `tester_level`) and
-token (`token`, `descr`, `disabled`, `valid_to`) into the site DB on every access refresh (login = `loadAccess(fresh)`,
-then every 60 s; only changed values are written) and reads access and the API token from the site DB. A token bound in
-the site DB (by the new bot) wins: the old bot's token replaces it only when the site has none, it is the same one, or
-the old bot has disabled the site's token; a missing user/token there never unsets it. The bot's
-`subscribed_to`, `unlimited` and `forcefoottracker` are not copied. Bot DB down or user missing
-there → what was copied stays in force. Later only the site DB remains, maintained by a new bot. Production login is the signed link the bot sends
-(ARCHITECTURE.md §4.0; nothing in the bot DB). Planned (§4.1): the bot adds `site_login_requests` +
-`site_user_access()` and confirms `/start login_<nonce>`, replacing dev-login and the duplicated rules.
+Users and tokens live in the site DB (ARCHITECTURE.md §4.3): migration `20261128120000_users-tokens` — `users`
+(`tg_id`, `botadmin`, `tester_level`, `token_id` → `tokens.row_id`) and `tokens` (`token` uuid, `descr`, `disabled`,
+`valid_to` date). No subscriptions: a valid token is full access (`PgUserAccess`, `adapters/postgres/access.ts`) — a
+token, not disabled, `valid_to` NULL or ≥ today UTC (inclusive); reasons «Токен не установлен», «Токен отключен
+администратором», «Срок действия токена истёк …». `InternalBridge` (`adapters/internal.ts`, the `BotBridge` port — the
+name is historical) reads access and the gateway token from there and holds the dev-login nonces. The site only reads
+these tables (it writes a user's name, nick and settings); tokens are created and bound by dsStalker-bot, which also
+sends the login link (ARCHITECTURE.md §4.0) only to a user with a valid token. The gateway checks tokens against its
+own `[tokens-db]`, not the site DB. The bot-DB bridge (`[bot-db]`, `BotDbBridge`, `TransitionBridge`, `Access.forced`)
+is gone.
 
 ### Web conventions
 

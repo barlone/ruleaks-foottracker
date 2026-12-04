@@ -21,7 +21,7 @@ const { auth } = appConfig;
 export const config = {
   port: appConfig.server.port,
   host: appConfig.server.host,
-  /** none | password-sha256 | bot-db ([config] auth). */
+  /** none | password-sha256 | internal ([config] auth). */
   authMode: auth.mode,
   passwordSha256: auth.passwordSha256,
   devQuickLoginTgId: auth.devQuickLoginTgId,

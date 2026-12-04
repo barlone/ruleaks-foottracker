@@ -14,7 +14,7 @@ export interface Ctx {
   user: User | null;
 }
 
-// Ответ бота о подписке кэшируется: каждый запрос сайта не должен ходить в бота.
+// Доступ пользователя кэшируется: каждый запрос сайта не должен читать его из базы.
 const accessCache = new Map<string, { access: Access; at: number }>();
 
 export async function loadAccess(deps: Deps, tgId: string, fresh = false): Promise<Access> {

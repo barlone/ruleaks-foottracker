@@ -82,9 +82,9 @@ const en: Record<string, string> = {
   'Следопыт (подписка)': 'Foottracker (subscription)',
   'Коллега (безлимит)': 'Colleague (unlimited)',
   'Без подписки': 'No subscription',
-  'dev · вход по Telegram ID пользователя бота': 'dev · log in by a bot user’s Telegram ID',
-  'Подписка и токен API берутся из базы бота. Доступно только при запуске на localhost.':
-    'The subscription and API token are taken from the bot database. Available only when running on localhost.',
+  'dev · вход по Telegram ID пользователя': 'dev · log in by a user’s Telegram ID',
+  'Доступ и токен API берутся из базы сайта. Доступно только при запуске на localhost.':
+    'Access and the API token are taken from the site database. Available only when running on localhost.',
   'Войти как {id}': 'Log in as {id}',
 
   // process.ts

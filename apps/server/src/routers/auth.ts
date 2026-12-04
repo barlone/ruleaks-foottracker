@@ -6,7 +6,7 @@ import { config } from '../config.ts';
 import { authedProcedure, loadAccess, publicProcedure, router, type Ctx } from '../trpc.ts';
 
 // Способ входа — [config] auth:
-// bot-db — через бота: кнопка и QR-код ведут на t.me/<bot>?start=command_auth_foottracker (botLink), бот в ответ
+// internal — через бота: кнопка и QR-код ведут на t.me/<bot>?start=command_auth_foottracker (botLink), бот в ответ
 //   присылает кнопку с подписанной одноразовой ссылкой /login?… → loginWithLink создаёт сессию.
 //   dev-вход без бота:
 //   1) start → nonce;
@@ -30,7 +30,7 @@ const clearOpts = { path: '/', httpOnly: true, sameSite: 'lax' as const, secure:
 
 /** Процедуры входа через бота недоступны в других режимах. */
 const botProcedure = publicProcedure.use(({ next }) => {
-  if (config.authMode !== 'bot-db') throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
+  if (config.authMode !== 'internal') throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
   return next();
 });
 
@@ -131,7 +131,7 @@ export const authRouter = router({
 
   /** Ссылка в бота: по параметру command_auth_foottracker бот сам присылает одноразовую ссылку входа. */
   botLink: publicProcedure.query(() =>
-    config.authMode === 'bot-db' ? `https://t.me/${config.botUsername}?start=command_auth_foottracker` : null,
+    config.authMode === 'internal' ? `https://t.me/${config.botUsername}?start=command_auth_foottracker` : null,
   ),
 
   start: botProcedure.mutation(async ({ ctx }) => {
@@ -170,7 +170,7 @@ export const authRouter = router({
     return true;
   }),
 
-  /** Повторно спросить бота о подписке (после продления в боте). */
+  /** Заново прочитать доступ, минуя кэш (после привязки токена в боте). */
   refreshAccess: authedProcedure.mutation(({ ctx }) => loadAccess(ctx.deps, ctx.user.tgId, true)),
 
   logout: publicProcedure.mutation(async ({ ctx }) => {
@@ -187,15 +187,15 @@ export const authRouter = router({
   }),
 
   /**
-   * Какой вход без бота доступен: profiles — демо-учётки, tgid — по Telegram ID пользователя бота, null — никакого.
-   * quickTgId — ID для кнопки «Войти как …» ([config] bot-db-dev-quick-login-tg-id), только когда dev-вход по ID включён.
+   * Какой вход без бота доступен: profiles — демо-учётки, tgid — по Telegram ID пользователя сайта, null — никакого.
+   * quickTgId — ID для кнопки «Войти как …» ([config] dev-quick-login-tg-id), только когда dev-вход по ID включён.
    */
   devLogin: publicProcedure.query(({ ctx }) => ({
     mode: ctx.deps.bot.devLogin,
     quickTgId: ctx.deps.bot.devLogin === 'tgid' && config.devQuickLoginTgId ? config.devQuickLoginTgId : null,
   })),
 
-  /** dev: подтверждает вход вместо бота (демо-учётка или реальный пользователь бота по Telegram ID). */
+  /** dev: подтверждает вход вместо бота (демо-учётка или пользователь сайта по Telegram ID). */
   devConfirm: botProcedure
     .input(z.union([
       z.object({ nonce: z.string(), profile: z.enum(['active', 'expired', 'colleague']) }),

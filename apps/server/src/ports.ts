@@ -1,5 +1,5 @@
 // Порты (интерфейсы) сервера. Роутеры зависят только от них; реализации выбирает src/deps.ts
-// по флагам enabled в config.ini: adapters/memory (демо), adapters/postgres, adapters/botdb, adapters/http.
+// по флагам enabled в config.ini: adapters/memory (демо), adapters/postgres, adapters/http.
 // actorId — кто выполняет действие (created_by / granted_by в БД).
 
 import type {
@@ -7,7 +7,7 @@ import type {
   Investigation, InvestigationSummary, DossierRelation, RelationType, SearchJob, SearchSection, Share, Tag, User, UserSettings,
 } from '@ft/shared';
 
-// ---------- Бот (владелец пользователей и подписок) ----------
+// ---------- Вход и доступ пользователей ----------
 
 export type LoginRequestStatus =
   | { status: 'pending' }
@@ -15,13 +15,13 @@ export type LoginRequestStatus =
   /** displayName / username = null — бот их не сообщил: у существующего пользователя остаются прежние. */
   | { status: 'confirmed'; tgId: string; displayName: string | null; username: string | null };
 
-/**
- * Мост к боту pyruleaks-bot. В проде — SQL к его базе ([bot-db]): site_login_requests, site_user_access(), users/tokens;
- * бот владеет таблицами users/tokens и сам решает, активна ли подписка (access_error).
- */
-/** Кого подтвердить при dev-входе: демо-учётку (имитация бота) или реального пользователя бота по Telegram ID. */
+/** Кого подтвердить при dev-входе: демо-учётку (имитация) или пользователя сайта по Telegram ID. */
 export type DevLoginTarget = { profile: 'active' | 'expired' | 'colleague' } | { tgId: string };
 
+/**
+ * Вход и доступ: InternalBridge (auth = internal, база сайта), MemoryBotBridge (демо-учётки без [project-db]),
+ * SoloBridge (соло-режимы). Имя историческое: раньше это был мост к базе бота pyruleaks-bot.
+ */
 export interface BotBridge {
   /** Какой dev-вход поддерживает реализация: profiles — демо-учётки, tgid — по Telegram ID, null — только через бота. */
   readonly devLogin: 'profiles' | 'tgid' | null;
@@ -37,29 +37,12 @@ export interface BotBridge {
   getApiToken(tgId: string): Promise<string | null>;
 }
 
-/** Пользователь бота и его токен в виде, в котором они переносятся в базу сайта (users / tokens). */
-export interface BotUserRecord {
-  botadmin: boolean;
-  testerLevel: number | null;
-  /** null — у пользователя бота нет токена (или он не UUID). */
-  token: {
-    token: string;
-    descr: string | null;
-    disabled: boolean;
-    createdAt: Date;
-    /** tokens.valid_to бота: последний день доступа (YYYY-MM-DD, включительно); null — бессрочно. */
-    validTo: string | null;
-  } | null;
-}
-
 /** Доступ и токен пользователей по базе сайта (users.token_id → tokens). */
 export interface UserAccessRepo {
   getAccess(tgId: string): Promise<Access>;
   getApiToken(tgId: string): Promise<string | null>;
-  /** Перезаписывает поля пользователя и его токен данными бота; пользователя, которого нет в базе сайта, не создаёт. */
-  /** Токен пользователя в базе сайта (в том числе отключённый или истёкший). */
-  getSiteToken(tgId: string): Promise<string | null>;
-  importFromBot(tgId: string, rec: BotUserRecord, retired?: string | null): Promise<void>;
+  /** Есть ли пользователь с таким Telegram ID (dev-вход). */
+  hasUser(tgId: string): Promise<boolean>;
 }
 
 // ---------- Поисковый шлюз ----------

@@ -23,15 +23,15 @@ const en: Record<string, string> = {
   'Неизвестный путь {path}': 'Unknown path {path}',
   'Результат устарел, повторите запрос': 'The result has expired, run the search again',
 
-  // apps/server/src/adapters/botdb/bot.ts, adapters/memory/bot.ts — причины отказа в доступе, dev-вход
+  // apps/server/src/adapters/internal.ts, adapters/postgres/access.ts, adapters/memory/bot.ts — причины отказа в доступе, dev-вход
   'Токен не установлен': 'Token not set',
   'Токен отключен администратором': 'Token disabled by the administrator',
   'Подписка не оформлена': 'No subscription',
   'Подписка истекла {date}': 'Subscription expired on {date}',
   'Срок действия токена истёк {date}': 'Token expired on {date}',
   'Вход без бота выключен ([server] dev-login)': 'Login without the bot is disabled ([server] dev-login)',
-  'Укажите Telegram ID пользователя бота': 'Enter the bot user’s Telegram ID',
-  'Пользователь с Telegram ID {tgId} не найден в базе бота': 'No user with Telegram ID {tgId} in the bot database',
+  'Укажите Telegram ID пользователя': 'Enter the user’s Telegram ID',
+  'Пользователь с Telegram ID {tgId} не найден в базе сайта': 'No user with Telegram ID {tgId} in the site database',
   'Ссылка входа устарела, обновите страницу': 'The login link has expired, reload the page',
   'Ссылка входа устарела': 'The login link has expired',
   'В демо-режиме вход по демо-учётке': 'In demo mode, log in with a demo account',

@@ -9,10 +9,10 @@ import { t } from '../lib/i18n.ts';
 import { Button, Input, Spinner } from './ui.tsx';
 
 // Вход зависит от [config] auth на сервере:
-// bot-db — одноразовая deep-link ссылка в бота; страница опрашивает статус,
-//          после подтверждения в боте сервер ставит httpOnly-cookie сессии;
+// internal — ссылка в бота, который присылает подписанную одноразовую ссылку входа (/login?…);
+//            dev-вход на localhost — по Telegram ID пользователя из базы сайта или демо-учётке;
 // password-sha256 — пароль единственного пользователя; none — страница входа не показывается.
-// Кнопка быстрого dev-входа «Войти как …» берёт Telegram ID с сервера ([config] bot-db-dev-quick-login-tg-id):
+// Кнопка быстрого dev-входа «Войти как …» берёт Telegram ID с сервера ([config] dev-quick-login-tg-id):
 // в сборке сайта чужого ID нет.
 
 export function LoginPage() {
@@ -174,7 +174,7 @@ function BotLogin() {
         </div>
       )}
 
-      {/* Реальная БД бота, но бот ещё не подтверждает вход: входим как существующий пользователь бота. */}
+      {/* dev-вход без бота: как существующий пользователь из базы сайта. */}
       {devLogin.data?.mode === 'tgid' && nonce && (
         <form
           className="mt-8 border-t border-dashed border-line pt-5"
@@ -183,8 +183,8 @@ function BotLogin() {
             if (tgId.trim()) devConfirm.mutate({ nonce, tgId: tgId.trim() });
           }}
         >
-          <div className="mb-1 font-mono text-[11px] uppercase tracking-widest text-warn">{t('dev · вход по Telegram ID пользователя бота')}</div>
-          <p className="mb-3 text-xs text-mute">{t('Подписка и токен API берутся из базы бота. Доступно только при запуске на localhost.')}</p>
+          <div className="mb-1 font-mono text-[11px] uppercase tracking-widest text-warn">{t('dev · вход по Telegram ID пользователя')}</div>
+          <p className="mb-3 text-xs text-mute">{t('Доступ и токен API берутся из базы сайта. Доступно только при запуске на localhost.')}</p>
           <div className="flex gap-2">
             <Input value={tgId} onChange={(e) => setTgId(e.target.value)} placeholder="Telegram ID (chat_id)" inputMode="numeric" className="max-w-xs font-mono" />
             <Button type="submit" disabled={!tgId.trim() || devConfirm.isPending}>{t('Войти')}</Button>

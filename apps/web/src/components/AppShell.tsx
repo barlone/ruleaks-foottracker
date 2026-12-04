@@ -168,7 +168,7 @@ function TopBar() {
     <header className="relative z-10 flex h-14 items-center justify-between border-b border-line px-5">
       <Brand />
       <Link to="/search">
-        <Button variant="primary" size="sm">{mode.data === 'bot-db' ? t('Войти через Telegram') : t('Войти')}</Button>
+        <Button variant="primary" size="sm">{mode.data === 'internal' ? t('Войти через Telegram') : t('Войти')}</Button>
       </Link>
     </header>
   );
@@ -221,7 +221,7 @@ function Sidebar() {
   const logout = trpc.auth.logout.useMutation({ onSuccess: () => utils.invalidate() });
   // Без бота (auth = none | password-sha256) пользователь один и подписки нет.
   const mode = trpc.auth.mode.useQuery();
-  const solo = mode.data !== undefined && mode.data !== 'bot-db';
+  const solo = mode.data !== undefined && mode.data !== 'internal';
   // Разделы, которые включаются в config.ini: пункт меню есть, только пока сервер отвечает не null.
   const geo = trpc.geo.config.useQuery(undefined, { staleTime: Infinity });
   const pages = trpc.pages.config.useQuery(undefined, { staleTime: Infinity });
@@ -301,8 +301,8 @@ function Sidebar() {
           {solo
             ? t('● персональный режим')
             : user.access.active
-            ? user.access.forced ? t('● полный доступ') : user.access.unlimited ? t('● безлимитный доступ') : t('● доступ до {date}', { date: fmtDate(user.access.until) })
-            : t('○ подписка неактивна')}
+            ? user.access.unlimited ? t('● безлимитный доступ') : t('● доступ до {date}', { date: fmtDate(user.access.until) })
+            : t('○ нет доступа')}
         </div>
         <UserSettingsFields />
         {mode.data !== 'none' && (

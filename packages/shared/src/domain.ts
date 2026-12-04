@@ -53,16 +53,14 @@ export const Source = z.object({
   capturedAt: z.string(), // ISO
 });
 
-// ---------- Пользователь и доступ к подписке ----------
+// ---------- Пользователь и его доступ ----------
 
 export const Access = z.object({
   active: z.boolean(),
   unlimited: z.boolean(),
   until: z.string().nullable(),
-  /** Причина отказа словами бота (access_error), если active=false. */
+  /** Причина отказа словами для пользователя, если active=false. */
   reason: z.string().nullable(),
-  /** Полный доступ к сайту без подписки: tokens.forcefoottracker в базе бота. */
-  forced: z.boolean().optional(),
 });
 
 // В users.settings (jsonb) лежат только ключи со значением не по умолчанию: новая настройка не требует миграции,

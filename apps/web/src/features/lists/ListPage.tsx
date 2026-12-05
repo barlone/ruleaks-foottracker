@@ -11,6 +11,7 @@ import { trpc } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { fmtDate } from '../../lib/format.ts';
 import { toast } from '../../lib/toast.ts';
+import { download } from '../../lib/download.ts';
 import { t } from '../../lib/i18n.ts';
 import { DataTab } from './DataTab.tsx';
 import { StructureTab } from './StructureTab.tsx';
@@ -44,6 +45,13 @@ export function ListPage() {
   const share = trpc.lists.share.useMutation(onDone);
   const unshare = trpc.lists.unshare.useMutation(onDone);
   const remove = trpc.lists.remove.useMutation({ onSuccess: () => navigate({ to: '/lists' }) });
+  const exportXlsx = trpc.lists.exportXlsx.useMutation({
+    onSuccess: (r) => {
+      download(r.fileName, r.data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      toast(t('Файл «{name}» сохранён', { name: r.fileName }));
+    },
+    onError: (e) => toast(errorText(e), 'error'),
+  });
   const [sharing, setSharing] = useState(false);
   const [editTitle, setEditTitle] = useState<string | null>(null);
   const [editDesc, setEditDesc] = useState<string | null>(null);
@@ -63,7 +71,16 @@ export function ListPage() {
           <Link to="/lists" className="inline-flex items-center gap-1.5 font-mono text-xs text-mute hover:text-mint">
             <ArrowLeft size={13} /> {t('все списки')}
           </Link>
-          <ObjectActions kind="list" size="sm" title={list.title} isOwner={list.role === 'owner'} onShare={() => setSharing(true)} onDelete={() => remove.mutate({ id })} />
+          <ObjectActions
+            kind="list"
+            size="sm"
+            title={list.title}
+            isOwner={list.role === 'owner'}
+            onShare={() => setSharing(true)}
+            onDelete={() => remove.mutate({ id })}
+            onExportXlsx={() => exportXlsx.mutate({ id, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })}
+            exporting={exportXlsx.isPending}
+          />
         </div>
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-2">

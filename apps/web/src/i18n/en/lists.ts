@@ -5,6 +5,7 @@ const en: Record<string, string> = {
   // ObjectActions.tsx
   'Удалить список': 'Delete list',
   'Вы действительно хотите удалить список «{title}»? Это действие необратимо.': 'Do you really want to delete the list “{title}”? This cannot be undone.',
+  'Экспорт в Excel': 'Export to Excel',
   // ListsPage.tsx
   'Таблицы из одной или нескольких колонок — ФИО, ИНН, телефоны и другие атрибуты — для пакетной обработки.': 'Tables of one or more columns — full names, INNs, phones and other attributes — for batch processing.',
   'Новый список': 'New list',

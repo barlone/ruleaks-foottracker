@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { DossierVisibility, LIST_MAX_COLUMNS, LIST_MAX_ROWS, ListCellEdit, ListColumn, ListRow, ShareRole, type DataList, type Tag } from '@ft/shared';
 import { can, roleOf, type Action } from '../authz.ts';
 import type { DataListHead } from '../ports.ts';
+import { listXlsx } from '../xlsx/listBook.ts';
 import { activeProcedure, authedProcedure, router, type Ctx } from '../trpc.ts';
 import { TagIds, checkTagIds } from './tags.ts';
 
@@ -101,6 +102,14 @@ export const listsRouter = router({
       await loadHead(ctx, input.id, 'edit');
       return ctx.deps.lists.removeRows(input.id, input.rowIds);
     }),
+
+  /** Excel (base64) по списку целиком — всем, кто может его читать. */
+  exportXlsx: authedProcedure.input(z.object({ id: z.string(), timeZone: z.string().max(64) })).mutation(async ({ ctx, input }) => {
+    await loadHead(ctx, input.id, 'read');
+    const l = await ctx.deps.lists.get(input.id);
+    if (!l) throw new TRPCError({ code: 'NOT_FOUND' });
+    return listXlsx(l, input);
+  }),
 
   setVisibility: activeProcedure
     .input(z.object({ id: z.string(), version: z.number().int(), visibility: DossierVisibility }))

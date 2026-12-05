@@ -569,7 +569,9 @@ tables yet): lists are lost on a server restart and each user gets a fictional d
 `DataListRepo` port takes tags as objects, not ids. Web: `features/lists/` — `ListsPage` (like the investigations
 list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a button, warns about erased values),
 `DataTab` (Excel-like grid: one active cell, keyboard, paste of a TSV table from the clipboard, windowed rows),
-`lists.ts` (`useListOps`: optimistic cache update + sequential requests). ARCHITECTURE.md §7.4.
+`lists.ts` (`useListOps`: optimistic cache update + sequential requests). `lists.exportXlsx` (authed, read access;
+«Excel» button in the list header) → `xlsx/listBook.ts`: the whole list as a sheet (text cells, flag = «да», colour
+mark = cell fill) plus an «О списке» sheet. ARCHITECTURE.md §7.4.
 
 ### Document scans
 

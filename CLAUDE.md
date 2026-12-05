@@ -571,7 +571,14 @@ list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a 
 `DataTab` (Excel-like grid: one active cell, keyboard, paste of a TSV table from the clipboard, windowed rows),
 `lists.ts` (`useListOps`: optimistic cache update + sequential requests). `lists.exportXlsx` (authed, read access;
 «Excel» button in the list header) → `xlsx/listBook.ts`: the whole list as a sheet (text cells, flag = «да», colour
-mark = cell fill) plus an «О списке» sheet. ARCHITECTURE.md §7.4.
+mark = cell fill) plus an «О списке» sheet. Import («Импорт» button, editors only → `ImportXlsxDialog.tsx`) is
+browser-only, no new procedures and no library: `xlsxRead.ts` reads the `.xlsx` (own ZIP reader +
+`DecompressionStream('deflate-raw')` + `DOMParser`; shared/inline strings, numbers, dates by cell format, booleans,
+solid cell fills), `importXlsx.ts` maps file columns to list columns (`defaultTargets` by header = column title, a
+list without columns gets new columns typed by header/content; `planImport`), the dialog lets the user pick per file
+column an existing column, a new column of a type, or skip; then `saveColumns` (new columns) + `addRows` in chunks
+of 1000 inside `useProcess`. Rows are only appended; an exported file imports back without manual mapping.
+ARCHITECTURE.md §7.4.
 
 ### Document scans
 

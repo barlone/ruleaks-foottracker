@@ -14,6 +14,7 @@ import { toast } from '../../lib/toast.ts';
 import { download } from '../../lib/download.ts';
 import { t } from '../../lib/i18n.ts';
 import { DataTab } from './DataTab.tsx';
+import { ImportXlsxDialog } from './ImportXlsxDialog.tsx';
 import { StructureTab } from './StructureTab.tsx';
 import type { ListData } from './lists.ts';
 
@@ -53,6 +54,7 @@ export function ListPage() {
     onError: (e) => toast(errorText(e), 'error'),
   });
   const [sharing, setSharing] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [editTitle, setEditTitle] = useState<string | null>(null);
   const [editDesc, setEditDesc] = useState<string | null>(null);
   const [showDesc, setShowDesc] = useState(false);
@@ -80,6 +82,7 @@ export function ListPage() {
             onDelete={() => remove.mutate({ id })}
             onExportXlsx={() => exportXlsx.mutate({ id, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })}
             exporting={exportXlsx.isPending}
+            onImport={editable ? () => setImporting(true) : undefined}
           />
         </div>
         <div className="min-w-0 space-y-2">
@@ -160,6 +163,17 @@ export function ListPage() {
         {tab === 'structure' && <StructureTab list={list} editable={editable} onOpenData={() => void navigate({ search: { tab: 'data' } })} />}
         {tab === 'data' && <DataTab list={list} editable={editable} onOpenStructure={() => void navigate({ search: { tab: 'structure' } })} />}
       </div>
+
+      {importing && (
+        <ImportXlsxDialog
+          list={list}
+          onClose={() => setImporting(false)}
+          onDone={() => {
+            setImporting(false);
+            void navigate({ search: { tab: 'data' } });
+          }}
+        />
+      )}
 
       <ShareDialog
         open={sharing}

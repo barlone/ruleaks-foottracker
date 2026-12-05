@@ -1,0 +1,215 @@
+import { useMemo, useState } from 'react';
+import { ArrowRight } from 'lucide-react';
+import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_COLUMNS, LIST_MAX_ROWS, newId } from '@ft/shared';
+import { ProcessDialog } from '../../components/ProgressDialog.tsx';
+import { isCancelled, useProcess } from '../../components/process.ts';
+import { Button, Dialog, Field, FilePicker, Select, Spinner, WarnNote } from '../../components/ui.tsx';
+import { trpc } from '../../lib/trpc.ts';
+import { errorText } from '../../lib/errors.ts';
+import { toast } from '../../lib/toast.ts';
+import { t, tn } from '../../lib/i18n.ts';
+import { defaultTargets, fileColumns, guessHeader, planImport, type ImportTarget } from './importXlsx.ts';
+import { columnTitle, columnTypeLabel, type ListData } from './lists.ts';
+import { BadXlsx, readXlsx, type XlsxSheet } from './xlsxRead.ts';
+
+// Импорт строк в список из книги Excel. Файл читается в браузере (xlsxRead.ts), на сервер уходят только строки
+// списка. Колонки файла сопоставляются колонкам списка: по совпавшему заголовку — сами, остальные выбирает
+// пользователь; колонку файла можно не брать или завести под неё новую колонку списка нужного типа.
+
+const MAX_FILE = 30 * 1024 * 1024;
+/** Строк в одном запросе. */
+const CHUNK = 1000;
+
+export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; onClose: () => void; onDone: () => void }) {
+  const utils = trpc.useUtils();
+  const process = useProcess();
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sheets, setSheets] = useState<XlsxSheet[] | null>(null);
+  const [sheetAt, setSheetAt] = useState(0);
+  /** null — как угадано по первой строке листа. */
+  const [header, setHeader] = useState<boolean | null>(null);
+  /** null — сопоставление по умолчанию (по заголовкам). */
+  const [chosen, setChosen] = useState<ImportTarget[] | null>(null);
+
+  const sheet = sheets?.[sheetAt];
+  const hasHeader = sheet ? header ?? guessHeader(sheet) : false;
+  const cols = useMemo(() => (sheet ? fileColumns(sheet, hasHeader) : []), [sheet, hasHeader]);
+  const targets = useMemo(() => chosen ?? defaultTargets(cols, list.columns), [chosen, cols, list.columns]);
+  const plan = useMemo(() => (sheet ? planImport(sheet, hasHeader, cols, targets, list.columns) : null), [sheet, hasHeader, cols, targets, list.columns]);
+
+  const onFile = async (file: File | undefined) => {
+    setSheets(null);
+    setSheetAt(0);
+    setHeader(null);
+    setChosen(null);
+    setError(null);
+    if (!file) return;
+    if (file.size > MAX_FILE) return setError(t('Файл больше 30 МБ'));
+    setReading(true);
+    try {
+      const found = await readXlsx(file);
+      if (found.length) setSheets(found);
+      else setError(t('В книге нет данных'));
+    } catch (e) {
+      setError(e instanceof BadXlsx ? t('Файл не читается как книга Excel. Нужен формат .xlsx (старый .xls откройте в Excel и сохраните как .xlsx)') : errorText(e));
+    } finally {
+      setReading(false);
+    }
+  };
+
+  const tooManyRows = !!plan && list.rows.length + plan.rows.length > LIST_MAX_ROWS;
+  const tooManyColumns = !!plan && list.columns.length + plan.created.length > LIST_MAX_COLUMNS;
+  const ready = !!plan && plan.rows.length > 0 && !plan.clashes.length && !tooManyRows && !tooManyColumns;
+
+  const run = async () => {
+    if (!plan || !ready) return;
+    const { id } = list;
+    const total = plan.rows.length;
+    try {
+      await process.run(
+        t('Импорт из Excel'),
+        async (p) => {
+          if (plan.created.length) {
+            p.set({ status: t('Добавляю колонки в список…') });
+            const saved = await utils.client.lists.saveColumns.mutate({ id, version: list.version, columns: [...list.columns, ...plan.created.map((c) => c.column)] }, { signal: p.signal });
+            utils.lists.get.setData({ id }, saved);
+            // Колонки уже в списке: повтор после ошибки или отмены не заведёт их второй раз.
+            setChosen(targets.map((target, i): ImportTarget => {
+              const made = plan.created.find((c) => c.index === cols[i]!.index);
+              return made ? `col:${made.column.id}` : target;
+            }));
+          }
+          for (let i = 0; i < total; i += CHUNK) {
+            p.set({ value: i / total, status: t('Добавлено строк: {n} из {total}', { n: i, total }) });
+            const rows = plan.rows.slice(i, i + CHUNK).map((cells) => ({ id: newId(), cells }));
+            await utils.client.lists.addRows.mutate({ id, rows }, { signal: p.signal });
+          }
+        },
+        { cancellable: true },
+      );
+      toast(tn(total, 'Импортирована {n} строка|Импортированы {n} строки|Импортировано {n} строк'));
+      onDone();
+    } catch (e) {
+      toast(isCancelled(e) ? t('Импорт прерван: уже добавленные строки остались в списке') : errorText(e), 'error');
+    } finally {
+      void utils.lists.get.invalidate({ id });
+      void utils.lists.list.invalidate();
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(v) => !v && !process.state && onClose()} title={t('Импорт из Excel')} width="max-w-4xl">
+      <div className="space-y-4">
+        <Field label={t('Книга Excel (.xlsx)')}>
+          <FilePicker accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={reading} onFiles={(files) => void onFile(files[0])} />
+        </Field>
+        {reading && <div className="flex items-center gap-2 font-mono text-xs text-dim"><Spinner /> {t('Читаю файл…')}</div>}
+        {error && <div className="font-mono text-xs text-danger">{error}</div>}
+
+        {sheet && plan && (
+          <>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              {sheets!.length > 1 && (
+                <label className="flex items-center gap-2 text-sm">
+                  <span className="text-dim">{t('Лист')}</span>
+                  <Select
+                    value={sheetAt}
+                    onChange={(e) => {
+                      setSheetAt(Number(e.target.value));
+                      setHeader(null);
+                      setChosen(null);
+                    }}
+                    className="h-9!"
+                  >
+                    {sheets!.map((s, i) => <option key={i} value={i}>{s.name}</option>)}
+                  </Select>
+                </label>
+              )}
+              <label className="flex cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={hasHeader}
+                  onChange={(e) => {
+                    setHeader(e.target.checked);
+                    setChosen(null);
+                  }}
+                  className="accent-[var(--color-mint)]"
+                />
+                {t('Первая строка — заголовки колонок')}
+              </label>
+            </div>
+
+            <div className="max-h-[45vh] overflow-auto rounded-xl border border-line">
+              <div className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)_1.25rem_17rem] items-center gap-x-3 border-b border-line bg-panel px-3 py-2 font-mono text-[11px] uppercase tracking-wider text-mute">
+                <span>{t('Колонка файла')}</span>
+                <span>{t('Примеры значений')}</span>
+                <span />
+                <span>{t('Колонка списка')}</span>
+              </div>
+              {cols.map((c, i) => {
+                const target = targets[i] ?? 'skip';
+                const clash = target.startsWith('col:') && plan.clashes.includes(target.slice(4));
+                return (
+                  <div key={c.index} className="grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)_1.25rem_17rem] items-center gap-x-3 border-b border-line-soft px-3 py-1.5 last:border-0">
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span className="shrink-0 font-mono text-[11px] text-mute">{c.letter}</span>
+                      <span className="truncate text-sm font-semibold" title={c.header || undefined}>{c.header || t('без заголовка')}</span>
+                    </span>
+                    <span className="flex min-w-0 items-center gap-2 font-mono text-xs text-dim">
+                      {c.fills.map((f) => <span key={f} className="size-3 shrink-0 rounded-full border border-text/20" style={{ background: f }} title={f} />)}
+                      <span className="truncate" title={c.samples.join(' · ') || undefined}>{c.samples.join(' · ') || (c.fills.length ? '' : t('пусто'))}</span>
+                    </span>
+                    <ArrowRight size={14} className={target === 'skip' ? 'text-mute/40' : 'text-mint'} />
+                    <Select
+                      value={target}
+                      onChange={(e) => setChosen(targets.map((x, j) => (j === i ? (e.target.value as ImportTarget) : x)))}
+                      className={`h-9! w-full ${clash ? 'border-danger!' : ''} ${target === 'skip' ? 'text-mute!' : ''}`}
+                    >
+                      <option value="skip">{t('— не импортировать —')}</option>
+                      {list.columns.length > 0 && (
+                        <optgroup label={t('Колонки списка')}>
+                          {list.columns.map((lc) => (
+                            <option key={lc.id} value={`col:${lc.id}`}>{lc.title ? `${lc.title} (${columnTypeLabel(lc.type)})` : columnTitle(lc)}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <optgroup label={t('Новая колонка: вспомогательная')}>
+                        {LIST_AUX_TYPES.map((x) => <option key={x.key} value={`new:${x.key}`}>{t(x.label)}</option>)}
+                      </optgroup>
+                      <optgroup label={t('Новая колонка: атрибут')}>
+                        {ATTR_TYPES.map((x) => <option key={x.key} value={`new:${x.key}`}>{t(x.label)}</option>)}
+                      </optgroup>
+                    </Select>
+                  </div>
+                );
+              })}
+            </div>
+
+            {plan.clashes.length > 0 && <WarnNote>{t('В одну колонку списка назначено несколько колонок файла — оставьте одну')}</WarnNote>}
+            {tooManyRows && <WarnNote>{t('В списке не может быть больше 20 000 строк')}</WarnNote>}
+            {tooManyColumns && <WarnNote>{t('В списке не может быть больше {n} колонок', { n: LIST_MAX_COLUMNS })}</WarnNote>}
+            {sheet.truncated && <WarnNote>{t('Лист прочитан не полностью: в нём слишком много строк или колонок')}</WarnNote>}
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className="font-mono text-xs text-dim">
+                {targets.every((x) => x === 'skip') ? t('Выберите, в какие колонки списка попадут колонки файла') : (
+                  <>
+                    {tn(plan.rows.length, 'будет добавлена {n} строка|будут добавлены {n} строки|будет добавлено {n} строк')}
+                    {plan.created.length > 0 && ` · ${tn(plan.created.length, '{n} новая колонка|{n} новые колонки|{n} новых колонок')}`}
+                    {plan.empty > 0 && ` · ${tn(plan.empty, '{n} пустая строка пропущена|{n} пустые строки пропущены|{n} пустых строк пропущено')}`}
+                  </>
+                )}
+              </span>
+              <div className="ml-auto flex gap-2">
+                <Button variant="ghost" onClick={onClose}>{t('Отмена')}</Button>
+                <Button variant="primary" disabled={!ready} onClick={() => void run()}>{t('Импортировать')}</Button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+      <ProcessDialog process={process} />
+    </Dialog>
+  );
+}

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { FileDown, FileSpreadsheet, FileText, Share2, Trash2 } from 'lucide-react';
+import { FileDown, FileSpreadsheet, FileText, FileUp, Share2, Trash2 } from 'lucide-react';
 import { Button, Dialog } from './ui.tsx';
 import { t, tj } from '../lib/i18n.ts';
 
@@ -12,7 +12,7 @@ type Kind = 'dossier' | 'investigation' | 'list';
 const DELETE_TITLE: Record<Kind, string> = { dossier: 'Удалить досье', investigation: 'Удалить расследование', list: 'Удалить список' };
 
 export function ObjectActions({
-  kind, title, isOwner, size = 'md', onShare, onDelete, onExportFile, onExportPdf, onExportXlsx, exporting,
+  kind, title, isOwner, size = 'md', onShare, onDelete, onExportFile, onExportPdf, onExportXlsx, exporting, onImport,
 }: {
   kind: Kind;
   title: string;
@@ -26,6 +26,8 @@ export function ObjectActions({
   onExportXlsx?: () => void;
   /** Файл сейчас собирается — кнопки экспорта ждут. */
   exporting?: boolean;
+  /** Список: импорт строк из Excel (кнопки нет у того, кто не может править). */
+  onImport?: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const icon = size === 'sm' ? 14 : 15;
@@ -36,6 +38,9 @@ export function ObjectActions({
           <Button size={size} onClick={onExportFile} disabled={!onExportFile} title={t('Экспорт в файл')}><FileDown size={icon} /> {t('Файл')}</Button>
           <Button size={size} onClick={onExportPdf} disabled={!onExportPdf} title={t('Экспорт в PDF')}><FileText size={icon} /> PDF</Button>
         </>
+      )}
+      {onImport && (
+        <Button size={size} onClick={onImport} title={t('Добавить в список строки из книги Excel')}><FileUp size={icon} /> {t('Импорт')}</Button>
       )}
       {onExportXlsx && (
         <Button size={size} onClick={onExportXlsx} disabled={exporting} title={t('Экспорт в Excel')}><FileSpreadsheet size={icon} /> Excel</Button>

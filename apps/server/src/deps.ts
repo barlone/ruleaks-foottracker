@@ -6,6 +6,7 @@ import { MemoryGateway } from './adapters/memory/gateway.ts';
 import {
   MemoryDossiers, MemoryInvestigations, MemoryRelations, MemorySearches, MemorySessions, MemoryTags, MemoryUsers,
 } from './adapters/memory/store.ts';
+import { MemoryLists } from './adapters/memory/lists.ts';
 import { InternalBridge } from './adapters/internal.ts';
 import { PgUserAccess } from './adapters/postgres/access.ts';
 import { SoloBridge, soloApiToken } from './adapters/solo.ts';
@@ -64,7 +65,7 @@ const drive = (cfg: AppConfig, store: Store) =>
   !cfg.siteArchive.enabled ? null
     : cfg.drive.clientId ? new HttpDriveStorage(cfg.drive, store.driveAccounts) : new DemoDriveStorage(store.driveAccounts, cfg.drive.folderName, DRIVE_CALLBACK_PATH);
 
-type Store = Pick<Deps, 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts'>;
+type Store = Pick<Deps, 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'lists'>;
 
 function memoryStore(): Store {
   const tags = new MemoryTags();
@@ -77,6 +78,7 @@ function memoryStore(): Store {
     dossiers: new MemoryDossiers(tags),
     investigations: new MemoryInvestigations(tags),
     driveAccounts: new MemoryDriveAccounts(),
+    lists: new MemoryLists(),
   };
 }
 
@@ -105,6 +107,8 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     tags: new PgTags(pool),
     relations: new PgRelations(pool),
     driveAccounts: new PgDriveAccounts(pool),
+    // Прототип раздела «Списки»: таблиц в базе ещё нет — списки живут в памяти до перезапуска сервера.
+    lists: new MemoryLists(),
   };
   return { store, userAccess: new PgUserAccess(pool) };
 }

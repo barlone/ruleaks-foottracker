@@ -1,0 +1,419 @@
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import clsx from 'clsx';
+import { Check, ClipboardPaste, Copy, Plus, Trash2 } from 'lucide-react';
+import { LIST_MAX_ROWS, newId, normalizeListCell, parseClipboardTable, parseListCell, type ListCellEdit, type ListRow } from '@ft/shared';
+import { ColorMark } from '../../components/ColorMark.tsx';
+import { Button, Empty, Input, Spinner } from '../../components/ui.tsx';
+import { copyText } from '../../lib/clipboard.ts';
+import { toast } from '../../lib/toast.ts';
+import { t, tn } from '../../lib/i18n.ts';
+import { cellText, columnTitle, columnTypeLabel, columnWidth, toClipboardTable, useListOps, type ListData } from './lists.ts';
+
+// Вкладка «Данные»: таблица списка в духе Excel. Одна активная ячейка (стрелки, Tab, Enter), правка по двойному
+// щелчку / Enter / набору текста, Delete — очистить, Ctrl+C — значение ячейки, Ctrl+V — таблица из буфера обмена
+// от активной ячейки (строк не хватает — добавляются). Строк могут быть тысячи: рисуются только видимые.
+
+const ROW_H = 34;
+const HEAD_H = 46;
+/** Ширина первой колонки: отметка строки и её номер. */
+const NUM_W = 84;
+const OVERSCAN = 12;
+
+type Cell = { row: string; col: string };
+
+export function DataTab({ list, editable, onOpenStructure }: { list: ListData; editable: boolean; onOpenStructure: () => void }) {
+  const ops = useListOps(list.id);
+  const { columns, rows } = list;
+  const [query, setQuery] = useState('');
+  const [sel, setSel] = useState<Cell | null>(null);
+  const [edit, setEdit] = useState<(Cell & { value: string }) | null>(null);
+  /** Правка, которую ещё не записали: по ней commit() понимает, что уже отработал (Enter, затем blur поля). */
+  const editRef = useRef(edit);
+  editRef.current = edit;
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [boxH, setBoxH] = useState(600);
+
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const ro = new ResizeObserver(() => setBoxH(box.clientHeight));
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [columns.length > 0]);
+
+  /** Строки, проходящие фильтр, со своими номерами в списке. */
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const all = rows.map((row, i) => ({ row, n: i + 1 }));
+    if (!q) return all;
+    const textCols = columns.filter((c) => c.type !== 'flag' && c.type !== 'color').map((c) => c.id);
+    return all.filter(({ row }) => textCols.some((id) => row.cells[id]?.toLowerCase().includes(q)));
+  }, [rows, columns, query]);
+  const indexOf = useMemo(() => new Map(visible.map((v, i) => [v.row.id, i])), [visible]);
+
+  const widths = columns.map((c) => columnWidth(c.type));
+  const total = NUM_W + widths.reduce((a, b) => a + b, 0);
+
+  // Активная ячейка всегда на виду (шапка и колонка номеров закреплены и её не закрывают).
+  const selRow = sel ? indexOf.get(sel.row) : undefined;
+  const selCol = sel ? columns.findIndex((c) => c.id === sel.col) : -1;
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box || selRow === undefined || selCol < 0) return;
+    const top = selRow * ROW_H;
+    const bodyH = box.clientHeight - HEAD_H;
+    if (top < box.scrollTop) box.scrollTop = top;
+    else if (top + ROW_H > box.scrollTop + bodyH) box.scrollTop = top + ROW_H - bodyH;
+    const left = widths.slice(0, selCol).reduce((a, b) => a + b, 0);
+    const bodyW = box.clientWidth - NUM_W;
+    if (left < box.scrollLeft) box.scrollLeft = left;
+    else if (left + widths[selCol]! > box.scrollLeft + bodyW) box.scrollLeft = left + widths[selCol]! - bodyW;
+    // Только при смене активной ячейки: прокрутка колесом её не возвращает.
+  }, [selRow, selCol]);
+
+  const focusBox = () => boxRef.current?.focus({ preventScroll: true });
+  const valueOf = (c: Cell) => rows.find((r) => r.id === c.row)?.cells[c.col] ?? '';
+  const typeOf = (colId: string) => columns.find((c) => c.id === colId)?.type ?? 'text';
+  const isMark = (colId: string) => typeOf(colId) === 'flag' || typeOf(colId) === 'color';
+
+  const commit = () => {
+    const e = editRef.current;
+    if (!e) return;
+    editRef.current = null;
+    setEdit(null);
+    if (normalizeListCell(typeOf(e.col), e.value) !== valueOf(e)) ops.setCells([{ rowId: e.row, columnId: e.col, value: e.value }]);
+  };
+  const cancel = () => {
+    editRef.current = null;
+    setEdit(null);
+  };
+  const startEdit = (c: Cell, initial?: string) => {
+    if (!editable || isMark(c.col)) return;
+    setSel(c);
+    setEdit({ ...c, value: initial ?? valueOf(c) });
+  };
+  const toggleFlag = (c: Cell) => editable && ops.setCells([{ rowId: c.row, columnId: c.col, value: valueOf(c) ? '' : '1' }]);
+
+  const move = (dr: number, dc: number) => {
+    if (selRow === undefined || selCol < 0) return;
+    const r = Math.max(0, Math.min(visible.length - 1, selRow + dr));
+    const c = Math.max(0, Math.min(columns.length - 1, selCol + dc));
+    setSel({ row: visible[r]!.row.id, col: columns[c]!.id });
+  };
+
+  /** Пустая строка в конец списка; активной становится её ячейка в колонке col (или в первой). */
+  const addRow = (col?: string) => {
+    if (rows.length >= LIST_MAX_ROWS) return toast(t('В списке не может быть больше 20 000 строк'), 'error');
+    const row: ListRow = { id: newId(), cells: {} };
+    // Под фильтр пустая строка не попадёт — он сбрасывается.
+    setQuery('');
+    ops.addRows([row]);
+    setSel({ row: row.id, col: col ?? columns[0]!.id });
+    focusBox();
+  };
+
+  /** Таблица из буфера: от ячейки at по видимым строкам, не хватило строк (или ячейка не выбрана) — новые в конец. */
+  const pasteTable = (text: string, at: Cell | null) => {
+    const table = parseClipboardTable(text);
+    if (!table.length) return;
+    const r0 = at ? indexOf.get(at.row) : undefined;
+    const c0 = at ? Math.max(0, columns.findIndex((c) => c.id === at.col)) : 0;
+    const edits: ListCellEdit[] = [];
+    const fresh: ListRow[] = [];
+    let cut = false;
+    table.forEach((line, i) => {
+      const target = r0 === undefined ? undefined : visible[r0 + i]?.row;
+      const cells: Record<string, string> = {};
+      line.forEach((cell, j) => {
+        const col = columns[c0 + j];
+        if (col) cells[col.id] = parseListCell(col.type, cell);
+        else if (cell.trim()) cut = true;
+      });
+      if (target) for (const [columnId, value] of Object.entries(cells)) edits.push({ rowId: target.id, columnId, value });
+      else fresh.push({ id: newId(), cells: Object.fromEntries(Object.entries(cells).filter(([, v]) => v)) });
+    });
+    if (rows.length + fresh.length > LIST_MAX_ROWS) return toast(t('В списке не может быть больше 20 000 строк'), 'error');
+    ops.setCells(edits);
+    ops.addRows(fresh);
+    const note = cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '';
+    toast(tn(table.length, 'Вставлена {n} строка|Вставлены {n} строки|Вставлено {n} строк') + note);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    // Только когда фокус на самой таблице: поле правки и палитра цвета разбирают клавиши сами.
+    if (e.target !== e.currentTarget || !sel || selRow === undefined) return;
+    const page = Math.max(1, Math.floor((boxH - HEAD_H) / ROW_H) - 1);
+    const nav: Record<string, () => void> = {
+      ArrowUp: () => move(-1, 0),
+      ArrowDown: () => move(1, 0),
+      ArrowLeft: () => move(0, -1),
+      ArrowRight: () => move(0, 1),
+      PageUp: () => move(-page, 0),
+      PageDown: () => move(page, 0),
+      Home: () => (e.ctrlKey ? move(-visible.length, -columns.length) : move(0, -columns.length)),
+      End: () => (e.ctrlKey ? move(visible.length, columns.length) : move(0, columns.length)),
+    };
+    if (e.key === 'Tab') {
+      // С крайней колонки Tab уходит из таблицы дальше по странице — как обычно.
+      if (e.shiftKey ? selCol === 0 : selCol === columns.length - 1) return;
+      e.preventDefault();
+      return move(0, e.shiftKey ? -1 : 1);
+    }
+    if (nav[e.key]) {
+      e.preventDefault();
+      return nav[e.key]!();
+    }
+    if (!editable || e.ctrlKey || e.metaKey || e.altKey) return;
+    const flag = typeOf(sel.col) === 'flag';
+    if (e.key === 'Enter' || e.key === 'F2' || (e.key === ' ' && flag)) {
+      e.preventDefault();
+      if (flag) toggleFlag(sel);
+      else startEdit(sel);
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      if (valueOf(sel)) ops.setCells([{ rowId: sel.row, columnId: sel.col, value: '' }]);
+    } else if (e.key.length === 1 && !isMark(sel.col)) {
+      // Набор текста сразу начинает правку — набранный знак заменяет прежнее значение.
+      e.preventDefault();
+      startEdit(sel, e.key);
+    }
+  };
+
+  const onEditKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      cancel();
+      focusBox();
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault();
+      const last = selRow === visible.length - 1;
+      commit();
+      focusBox();
+      if (e.key === 'Tab') move(0, e.shiftKey ? -1 : 1);
+      // Enter в последней строке продолжает список: ввод подряд, строка за строкой.
+      else if (last && !query.trim()) addRow(sel?.col);
+      else move(1, 0);
+    }
+  };
+
+  const onCopy = (e: ClipboardEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).tagName === 'INPUT' || !sel) return;
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', cellText(typeOf(sel.col), valueOf(sel)));
+  };
+  const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).tagName === 'INPUT' || !editable) return;
+    e.preventDefault();
+    pasteTable(e.clipboardData.getData('text/plain'), sel);
+  };
+
+  const marked = visible.filter((v) => checked.has(v.row.id));
+  const allMarked = visible.length > 0 && marked.length === visible.length;
+  const toggleRow = (id: string) => {
+    const next = new Set(checked);
+    if (!next.delete(id)) next.add(id);
+    setChecked(next);
+  };
+
+  const copyRows = async () => {
+    const lines = (marked.length ? marked : visible).map(({ row }) => columns.map((c) => cellText(c.type, row.cells[c.id])));
+    if (await copyText(toClipboardTable(lines))) toast(tn(lines.length, 'Скопирована {n} строка|Скопированы {n} строки|Скопировано {n} строк'));
+  };
+  const pasteRows = async () => {
+    try {
+      pasteTable(await navigator.clipboard.readText(), null);
+    } catch {
+      toast(t('Браузер не дал прочитать буфер обмена — щёлкните по таблице и нажмите Ctrl+V'), 'error');
+    }
+  };
+
+  if (!columns.length) {
+    return (
+      <div className="py-5 pl-6 pr-[30px]">
+        <Empty>
+          <div>{t('У списка ещё нет колонок.')}</div>
+          <Button className="mt-4" onClick={onOpenStructure}>{t('Задать структуру')}</Button>
+        </Empty>
+      </div>
+    );
+  }
+
+  const start = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
+  const end = Math.min(visible.length, Math.ceil((scrollTop + boxH) / ROW_H) + OVERSCAN);
+
+  return (
+    <div className="flex h-full flex-col gap-3 pb-4 pl-6 pr-[30px] pt-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Найти в списке…')} className="h-9! max-w-xs" />
+        <span className="font-mono text-xs text-mute">
+          {query.trim() ? t('{n} из {total}', { n: visible.length, total: rows.length }) : tn(rows.length, '{n} строка|{n} строки|{n} строк')}
+        </span>
+        {ops.saving && <Spinner />}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {editable && marked.length > 0 && (
+            <ConfirmButton
+              label={tn(marked.length, 'Удалить {n} строку|Удалить {n} строки|Удалить {n} строк')}
+              onConfirm={() => {
+                ops.removeRows(marked.map((v) => v.row.id));
+                setChecked(new Set());
+                setSel(null);
+              }}
+            />
+          )}
+          <Button size="sm" onClick={() => void copyRows()} disabled={!visible.length} title={t('Скопировать строки в буфер обмена — отмеченные или все показанные — таблицей, как в Excel')}>
+            <Copy size={14} /> {marked.length ? t('Копировать отмеченные') : t('Копировать все')}
+          </Button>
+          {editable && (
+            <>
+              <Button size="sm" onClick={() => void pasteRows()} title={t('Добавить в конец списка строки из буфера обмена: колонка или таблица из Excel. Ctrl+V в таблице вставляет от выбранной ячейки')}>
+                <ClipboardPaste size={14} /> {t('Вставить строки')}
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => addRow()}><Plus size={14} /> {t('Строка')}</Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div
+        ref={boxRef}
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+        onCopy={onCopy}
+        onPaste={onPaste}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        className="min-h-0 flex-1 overflow-auto rounded-xl border border-line bg-panel outline-none focus:border-mint/50"
+      >
+        <table className="table-fixed border-separate border-spacing-0 select-none text-sm" style={{ width: total }}>
+          <colgroup>
+            <col style={{ width: NUM_W }} />
+            {columns.map((c, i) => <col key={c.id} style={{ width: widths[i] }} />)}
+          </colgroup>
+          <thead>
+            <tr style={{ height: HEAD_H }}>
+              <th className="sticky left-0 top-0 z-30 border-b border-r border-line bg-panel px-2.5 text-left">
+                <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] font-normal text-mute">
+                  <input
+                    type="checkbox"
+                    checked={allMarked}
+                    onChange={() => setChecked(allMarked ? new Set() : new Set(visible.map((v) => v.row.id)))}
+                    title={t('Отметить все строки')}
+                    className="accent-[var(--color-mint)]"
+                  />
+                  №
+                </label>
+              </th>
+              {columns.map((c) => (
+                <th key={c.id} className="sticky top-0 z-20 border-b border-r border-line bg-panel px-2.5 text-left font-normal">
+                  <span className="block truncate font-semibold" title={columnTitle(c)}>{columnTitle(c)}</span>
+                  {/* Тип — второй строкой, когда у колонки своё название. */}
+                  {c.title && <span className="block truncate font-mono text-[10px] uppercase tracking-wider text-mute">{columnTypeLabel(c.type)}</span>}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {start > 0 && <tr style={{ height: start * ROW_H }}><td colSpan={columns.length + 1} /></tr>}
+            {visible.slice(start, end).map(({ row, n }) => (
+              <tr key={row.id} className={clsx('group', checked.has(row.id) && 'bg-mint/5')} style={{ height: ROW_H }}>
+                <td className="sticky left-0 z-10 border-b border-r border-line-soft bg-panel px-2.5">
+                  <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-mute">
+                    <input type="checkbox" checked={checked.has(row.id)} onChange={() => toggleRow(row.id)} className="accent-[var(--color-mint)]" />
+                    {n}
+                  </label>
+                </td>
+                {columns.map((c) => {
+                  const cell = { row: row.id, col: c.id };
+                  const value = row.cells[c.id] ?? '';
+                  const active = sel?.row === row.id && sel.col === c.id;
+                  return (
+                    <td
+                      key={c.id}
+                      onMouseDown={() => !active && (commit(), setSel(cell))}
+                      // Фокус — на таблицу (клавиши), кроме щелчка в поле правки и в выбор своего цвета.
+                      onClick={(e) => (e.target as HTMLElement).tagName !== 'INPUT' && focusBox()}
+                      onDoubleClick={() => startEdit(cell)}
+                      className={clsx(
+                        'relative border-b border-r border-line-soft px-2.5',
+                        active && 'outline outline-2 -outline-offset-2 outline-mint',
+                        editable && c.type !== 'color' && 'cursor-cell',
+                      )}
+                    >
+                      {c.type === 'flag' ? (
+                        <span
+                          role="checkbox"
+                          aria-checked={!!value}
+                          onClick={() => toggleFlag(cell)}
+                          className={clsx(
+                            'mx-auto grid size-4 place-items-center rounded-sm border transition',
+                            value ? 'border-mint bg-mint text-mint-ink' : 'border-text/30',
+                            editable && 'cursor-pointer hover:border-mint',
+                          )}
+                        >
+                          {value && <Check size={12} strokeWidth={3} />}
+                        </span>
+                      ) : c.type === 'color' ? (
+                        <ColorMark
+                          value={value || undefined}
+                          editable={editable}
+                          onChange={(color) => ops.setCells([{ rowId: row.id, columnId: c.id, value: color ?? '' }])}
+                          className="justify-center"
+                        />
+                      ) : active && edit ? (
+                        <input
+                          autoFocus
+                          value={edit.value}
+                          onChange={(e) => setEdit({ ...edit, value: e.target.value })}
+                          onKeyDown={onEditKey}
+                          onBlur={commit}
+                          className="absolute inset-0 w-full select-text bg-bg px-2.5 font-mono text-sm text-text outline-2 -outline-offset-2 outline-mint"
+                        />
+                      ) : (
+                        <span className="block truncate font-mono" title={value || undefined}>{value}</span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+            {end < visible.length && <tr style={{ height: (visible.length - end) * ROW_H }}><td colSpan={columns.length + 1} /></tr>}
+          </tbody>
+        </table>
+        {visible.length === 0 && (
+          <div className="sticky left-0 p-8 text-center font-mono text-sm text-mute">
+            {rows.length
+              ? t('Ничего не найдено')
+              : editable
+                ? t('Список пуст. Добавьте строку или вставьте данные из буфера обмена (Ctrl+V) — например, колонку из Excel.')
+                : t('Список пуст')}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Опасное действие в два нажатия: второе — в течение 3 с, иначе кнопка возвращается к обычному виду. */
+function ConfirmButton({ label, onConfirm }: { label: string; onConfirm: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setTimeout(() => setArmed(false), 3000);
+    return () => clearTimeout(timer);
+  }, [armed]);
+  return (
+    <Button
+      size="sm"
+      variant="danger"
+      className={clsx(armed && 'bg-danger/15')}
+      onClick={() => {
+        if (!armed) return setArmed(true);
+        setArmed(false);
+        onConfirm();
+      }}
+    >
+      <Trash2 size={14} /> {armed ? t('Нажмите ещё раз, чтобы удалить') : label}
+    </Button>
+  );
+}

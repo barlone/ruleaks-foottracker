@@ -3,7 +3,7 @@
 // actorId — кто выполняет действие (created_by / granted_by в БД).
 
 import type {
-  Access, ArchiveFormat, ArchivePartStatus, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
+  Access, ArchiveFormat, ArchivePartStatus, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
   Investigation, InvestigationSummary, DossierRelation, RelationType, SearchJob, SearchSection, Share, Tag, User, UserSettings,
 } from '@ft/shared';
 
@@ -347,6 +347,41 @@ export interface InvestigationRepo {
   remove(id: string): Promise<void>;
 }
 
+/** Свойства списка, которые меняет update. Теги — готовыми объектами, а не id: см. DataListRepo. */
+export type DataListPatch = Partial<Pick<DataList, 'title' | 'descriptionMd' | 'visibility' | 'tags'>>;
+
+/** Список без строк: права, структура и число строк — для проверок перед правкой (строк могут быть тысячи). */
+export type DataListHead = Omit<DataList, 'rows'> & { rowCount: number };
+
+/** Что меняется у списка после правки строк: ответ без самих строк (они уже есть у клиента). */
+export interface DataListStamp {
+  version: number;
+  updatedAt: string;
+}
+
+/**
+ * Списки («пакетные операции»). ПРОТОТИП: хранилище пока только в памяти (adapters/memory/lists.ts) при любом
+ * [project-db] — таблиц в базе сайта ещё нет, структура уточняется. Поэтому теги список хранит сам (объектами:
+ * словарь тегов может быть в PostgreSQL), а фильтр по тегам получает тексты. С появлением PostgreSQL-адаптера
+ * это станет tagIds, как у досье и расследований.
+ */
+export interface DataListRepo {
+  list(userId: string, scope: Exclude<Scope, 'public'>, filter?: { title?: string; tagTexts?: string[] }): Promise<DataListSummary[]>;
+  get(id: string): Promise<DataList | null>;
+  head(id: string): Promise<DataListHead | null>;
+  create(l: Pick<DataList, 'ownerId' | 'title' | 'descriptionMd'> & { columns?: ListColumn[]; rows?: ListRow[] }): Promise<DataList>;
+  update(id: string, version: number, patch: DataListPatch): Promise<DataList>;
+  /** Структура целиком. Значения удалённых колонок и не подходящие новому типу пропадают (rowsForColumns). */
+  saveColumns(id: string, version: number, columns: ListColumn[]): Promise<DataList>;
+  /** Новые строки с позиции at (нет — в конец). Версия растёт без проверки: правки строк не конфликтуют. */
+  addRows(id: string, rows: ListRow[], at?: number): Promise<DataListStamp>;
+  /** Правка ячеек; несуществующие строки и колонки пропускаются. */
+  setCells(id: string, edits: ListCellEdit[]): Promise<DataListStamp>;
+  removeRows(id: string, rowIds: string[]): Promise<DataListStamp>;
+  setShares(id: string, shares: Share[], actorId: string): Promise<DataList>;
+  remove(id: string): Promise<void>;
+}
+
 export interface Deps {
   /** При [config] auth = none | password-sha256 — SoloBridge (без бота, подписка не проверяется). */
   bot: BotBridge;
@@ -367,6 +402,7 @@ export interface Deps {
   investigations: InvestigationRepo;
   tags: TagRepo;
   relations: RelationRepo;
+  lists: DataListRepo;
 }
 
 /** Конфликт версий (оптимистичная блокировка) — роутер превращает в CONFLICT. */

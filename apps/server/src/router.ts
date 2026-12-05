@@ -13,6 +13,7 @@ import { googleRouter } from './routers/google.ts';
 import { emailRouter } from './routers/email.ts';
 import { settingsRouter } from './routers/settings.ts';
 import { siteArchiveRouter } from './routers/siteArchive.ts';
+import { listsRouter } from './routers/lists.ts';
 
 export const appRouter = router({
   auth: authRouter,
@@ -29,6 +30,7 @@ export const appRouter = router({
   google: googleRouter,
   email: emailRouter,
   siteArchive: siteArchiveRouter,
+  lists: listsRouter,
 });
 
 /** Тип импортирует фронтенд (только тип — код сервера в бандл не попадает). */

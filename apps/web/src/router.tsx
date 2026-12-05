@@ -6,6 +6,7 @@ import { TgSearchPage } from './features/search/TgSearchPage.tsx';
 import { FuzzySearchPage } from './features/search/FuzzySearchPage.tsx';
 import { DossiersPage } from './features/dossiers/DossiersPage.tsx';
 import { InvestigationsPage } from './features/investigations/InvestigationsPage.tsx';
+import { ListsPage } from './features/lists/ListsPage.tsx';
 
 // Маршруты описаны в коде (не file-based), чтобы структура была видна в одном месте.
 // Тяжёлые страницы (TipTap, React Flow, ELK) грузятся отдельными чанками.
@@ -117,8 +118,23 @@ export const investigationRoute = createRoute({
   component: lazyRouteComponent(() => import('./features/investigations/InvestigationPage.tsx'), 'InvestigationPage'),
 });
 
+export const listsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/lists',
+  validateSearch: z.object({ scope: z.enum(['all', 'mine', 'shared']).optional() }),
+  component: ListsPage,
+});
+
+// tab — вкладка списка: без неё открываются «Данные», а у списка без колонок — «Структура».
+export const listRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/lists/$id',
+  validateSearch: z.object({ tab: z.enum(['structure', 'data']).optional().catch(undefined) }),
+  component: lazyRouteComponent(() => import('./features/lists/ListPage.tsx'), 'ListPage'),
+});
+
 const routeTree = rootRoute.addChildren([
-  indexRoute, loginRoute, searchRoute, tgSearchRoute, geoSearchRoute, pagesSearchRoute, emailSearchRoute, googleSearchRoute, fuzzySearchRoute, dossiersRoute, dossierRoute, investigationsRoute, investigationRoute,
+  indexRoute, loginRoute, searchRoute, tgSearchRoute, geoSearchRoute, pagesSearchRoute, emailSearchRoute, googleSearchRoute, fuzzySearchRoute, dossiersRoute, dossierRoute, investigationsRoute, investigationRoute, listsRoute, listRoute,
 ]);
 
 // Значения из адреса роутер разбирает как JSON. Длинное целое (Gaia ID — 21 цифра, номер карты) стало бы числом

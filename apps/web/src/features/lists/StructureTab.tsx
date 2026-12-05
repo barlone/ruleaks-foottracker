@@ -1,0 +1,189 @@
+import { useMemo, useState } from 'react';
+import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import clsx from 'clsx';
+import { ArrowRight, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_COLUMNS, newId, retypedListColumns, type ListColumn } from '@ft/shared';
+import { Button, Empty, Input, Select, WarnNote } from '../../components/ui.tsx';
+import { trpc } from '../../lib/trpc.ts';
+import { errorText } from '../../lib/errors.ts';
+import { toast } from '../../lib/toast.ts';
+import { t, tn } from '../../lib/i18n.ts';
+import { columnTitle, columnTypeLabel, type ListData } from './lists.ts';
+
+// Вкладка «Структура»: колонки списка — название, тип, порядок. Правки копятся в черновике и уходят на сервер
+// одной кнопкой: удаление колонки и смена типа на флаг / метку (или с них) стирают её значения.
+
+export function StructureTab({ list, editable, onOpenData }: { list: ListData; editable: boolean; onOpenData: () => void }) {
+  const utils = trpc.useUtils();
+  const [draft, setDraft] = useState<ListColumn[] | null>(null);
+  /** Только что добавленная колонка: фокус — в её название. */
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const columns = draft ?? list.columns;
+  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(list.columns);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+
+  const save = trpc.lists.saveColumns.useMutation({
+    onSuccess: (l) => {
+      utils.lists.get.setData({ id: list.id }, l);
+      void utils.lists.list.invalidate();
+      setDraft(null);
+    },
+    onError: (e) => {
+      toast(errorText(e), 'error');
+      void utils.lists.get.invalidate({ id: list.id });
+    },
+  });
+
+  /** Сколько строк заполнено в каждой колонке. */
+  const filled = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const r of list.rows) for (const id of Object.keys(r.cells)) n.set(id, (n.get(id) ?? 0) + 1);
+    return n;
+  }, [list.rows]);
+
+  // Что сотрётся при сохранении: значения удалённых колонок и колонок, сменивших тип на флаг / метку или с них.
+  const lost = draft
+    ? [...list.columns.filter((c) => !draft.some((x) => x.id === c.id)), ...retypedListColumns(list.columns, draft)].filter((c) => filled.get(c.id))
+    : [];
+
+  const change = (id: string, patch: Partial<ListColumn>) => setDraft(columns.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  const add = () => {
+    const id = newId();
+    setDraft([...columns, { id, title: '', type: 'text' }]);
+    setFocusId(id);
+  };
+  const onDragEnd = (e: DragEndEvent) => {
+    if (!e.over || e.active.id === e.over.id) return;
+    const ids = columns.map((c) => c.id);
+    setDraft(arrayMove(columns, ids.indexOf(String(e.active.id)), ids.indexOf(String(e.over.id))));
+  };
+
+  return (
+    <div className="h-full overflow-auto py-5 pl-6 pr-[30px]">
+      <div className="max-w-4xl space-y-4">
+        <p className="text-sm text-dim">
+          {t('Колонка — это атрибут (ФИО, ИНН, телефон…) или вспомогательное поле: текст без типа, флаг, цветовая метка. Название можно не задавать — тогда колонка называется по типу.')}
+        </p>
+
+        {columns.length === 0 && <Empty>{editable ? t('В списке пока нет колонок — добавьте первую') : t('Структура списка не задана')}</Empty>}
+
+        {columns.length > 0 && (
+          <div className="rounded-2xl border border-line bg-panel">
+            <div className="grid grid-cols-[1.5rem_2rem_minmax(0,1fr)_16rem_6rem_1.5rem] items-center gap-3 border-b border-line px-3 py-2.5 font-mono text-[11px] uppercase tracking-wider text-mute">
+              <span />
+              <span>№</span>
+              <span>{t('Название')}</span>
+              <span>{t('Тип')}</span>
+              <span className="text-right">{t('Заполнено')}</span>
+              <span />
+            </div>
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+              <SortableContext items={columns.map((c) => c.id)} strategy={verticalListSortingStrategy}>
+                {columns.map((c, i) => (
+                  <ColumnRow
+                    key={c.id}
+                    column={c}
+                    index={i}
+                    editable={editable}
+                    filled={filled.get(c.id) ?? 0}
+                    autoFocus={c.id === focusId}
+                    onChange={(patch) => change(c.id, patch)}
+                    onRemove={() => setDraft(columns.filter((x) => x.id !== c.id))}
+                  />
+                ))}
+              </SortableContext>
+            </DndContext>
+          </div>
+        )}
+
+        {lost.length > 0 && (
+          <WarnNote>
+            {t('При сохранении будут стёрты значения колонок: {names}', { names: lost.map((c) => `«${columnTitle(c)}» (${filled.get(c.id)})`).join(', ') })}
+          </WarnNote>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          {editable && (
+            <Button onClick={add} disabled={columns.length >= LIST_MAX_COLUMNS}><Plus size={16} /> {t('Добавить колонку')}</Button>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            {dirty ? (
+              <>
+                <Button variant="ghost" onClick={() => setDraft(null)}>{t('Отмена')}</Button>
+                <Button variant="primary" disabled={save.isPending} onClick={() => save.mutate({ id: list.id, version: list.version, columns: draft! })}>
+                  {t('Сохранить структуру')}
+                </Button>
+              </>
+            ) : (
+              list.columns.length > 0 && <Button variant="ghost" onClick={onOpenData}>{t('К данным')} <ArrowRight size={15} /></Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ColumnRow({
+  column, index, editable, filled, autoFocus, onChange, onRemove,
+}: {
+  column: ListColumn;
+  index: number;
+  editable: boolean;
+  filled: number;
+  autoFocus: boolean;
+  onChange: (patch: Partial<ListColumn>) => void;
+  onRemove: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: column.id, disabled: !editable });
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={clsx(
+        'grid grid-cols-[1.5rem_2rem_minmax(0,1fr)_16rem_6rem_1.5rem] items-center gap-3 border-b border-line-soft px-3 py-2 last:border-0',
+        isDragging && 'relative z-10 bg-panel shadow-glow-sm',
+      )}
+    >
+      {editable ? (
+        <span ref={setActivatorNodeRef} {...attributes} {...listeners} title={t('Перетащить')} className="inline-flex cursor-grab items-center text-mute transition hover:text-mint active:cursor-grabbing">
+          <GripVertical size={16} />
+        </span>
+      ) : <span />}
+      <span className="font-mono text-xs text-mute">{index + 1}</span>
+      {editable ? (
+        <>
+          <Input
+            autoFocus={autoFocus}
+            value={column.title}
+            maxLength={64}
+            onChange={(e) => onChange({ title: e.target.value })}
+            placeholder={columnTypeLabel(column.type)}
+            className="h-9!"
+          />
+          <Select value={column.type} onChange={(e) => onChange({ type: e.target.value })} className="h-9! w-full">
+            <optgroup label={t('Вспомогательные')}>
+              {LIST_AUX_TYPES.map((x) => <option key={x.key} value={x.key}>{t(x.label)}</option>)}
+            </optgroup>
+            <optgroup label={t('Атрибуты')}>
+              {ATTR_TYPES.map((x) => <option key={x.key} value={x.key}>{t(x.label)}</option>)}
+            </optgroup>
+          </Select>
+        </>
+      ) : (
+        <>
+          <span className="truncate text-sm font-semibold">{columnTitle(column)}</span>
+          <span className="truncate font-mono text-xs text-dim">{columnTypeLabel(column.type)}</span>
+        </>
+      )}
+      <span className="text-right font-mono text-xs text-mute" title={tn(filled, 'заполнена {n} строка|заполнены {n} строки|заполнено {n} строк')}>{filled || '—'}</span>
+      {editable ? (
+        <button type="button" onClick={onRemove} title={t('Удалить колонку')} className="inline-flex cursor-pointer items-center text-mute transition hover:text-danger">
+          <Trash2 size={15} />
+        </button>
+      ) : <span />}
+    </div>
+  );
+}

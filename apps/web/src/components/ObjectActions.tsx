@@ -3,11 +3,13 @@ import { FileDown, FileText, Share2, Trash2 } from 'lucide-react';
 import { Button, Dialog } from './ui.tsx';
 import { t, tj } from '../lib/i18n.ts';
 
-// Кнопки в правом верхнем углу досье и расследования: экспорт (всем, кто видит объект),
-// доступ и удаление (только владельцу). Удаление отодвинуто от остальных и подтверждается диалогом.
+// Кнопки в правом верхнем углу досье, расследования и списка: экспорт (всем, кто видит объект; у списка его
+// пока нет), доступ и удаление (только владельцу). Удаление отодвинуто от остальных и подтверждается диалогом.
 
 // Заголовок и текст подтверждения — целыми фразами: в других языках слова стоят иначе.
-type Kind = 'dossier' | 'investigation';
+type Kind = 'dossier' | 'investigation' | 'list';
+
+const DELETE_TITLE: Record<Kind, string> = { dossier: 'Удалить досье', investigation: 'Удалить расследование', list: 'Удалить список' };
 
 export function ObjectActions({
   kind, title, isOwner, size = 'md', onShare, onDelete, onExportFile, onExportPdf,
@@ -25,8 +27,12 @@ export function ObjectActions({
   const icon = size === 'sm' ? 14 : 15;
   return (
     <div className="flex items-center gap-2">
-      <Button size={size} onClick={onExportFile} disabled={!onExportFile} title={t('Экспорт в файл')}><FileDown size={icon} /> {t('Файл')}</Button>
-      <Button size={size} onClick={onExportPdf} disabled={!onExportPdf} title={t('Экспорт в PDF')}><FileText size={icon} /> PDF</Button>
+      {kind !== 'list' && (
+        <>
+          <Button size={size} onClick={onExportFile} disabled={!onExportFile} title={t('Экспорт в файл')}><FileDown size={icon} /> {t('Файл')}</Button>
+          <Button size={size} onClick={onExportPdf} disabled={!onExportPdf} title={t('Экспорт в PDF')}><FileText size={icon} /> PDF</Button>
+        </>
+      )}
       {isOwner && (
         <>
           <Button size={size} onClick={onShare}><Share2 size={icon} /> {t('Доступ')}</Button>
@@ -37,7 +43,7 @@ export function ObjectActions({
           <ConfirmDialog
             open={confirming}
             onOpenChange={setConfirming}
-            title={kind === 'dossier' ? t('Удалить досье') : t('Удалить расследование')}
+            title={t(DELETE_TITLE[kind])}
             confirmLabel={t('Удалить')}
             onConfirm={() => {
               setConfirming(false);
@@ -46,7 +52,9 @@ export function ObjectActions({
           >
             {kind === 'dossier'
               ? tj('Вы действительно хотите удалить досье «{title}»? Это действие необратимо.', { title })
-              : tj('Вы действительно хотите удалить расследование «{title}»? Это действие необратимо.', { title })}
+              : kind === 'investigation'
+                ? tj('Вы действительно хотите удалить расследование «{title}»? Это действие необратимо.', { title })
+                : tj('Вы действительно хотите удалить список «{title}»? Это действие необратимо.', { title })}
           </ConfirmDialog>
         </>
       )}

@@ -555,6 +555,22 @@ point at another user's file. Routes under `/site-archive/` (already proxied): `
 «Сохранится на Google Диск …» / disconnect) under the format checkboxes, `SavedArchives` under each web link.
 Archives are not in `.ftx` export or the PDF report.
 
+### Lists (prototype)
+
+«Списки» (sidebar hint «пакетные операции», `/lists`, `/lists/$id?tab=structure|data`): named tables of typed columns
+for batch work. `@ft/shared` `lists.ts` holds the schemas and the cell rules: a column type is an `ATTR_TYPES` key or
+an auxiliary one (`LIST_AUX_TYPES`: `text`, `flag`, `color`); a cell is always a string (`'1'` for a flag, `#rrggbb`
+for a colour mark, empty ones are not stored — `normalizeListCell`, `applyListCells`, `rowsForColumns`,
+`parseClipboardTable`). Access is like dossiers (`private | shared`, never public), tags from the users' dictionaries.
+`routers/lists.ts`: properties and structure are versioned (`update`, `saveColumns`), row edits are not
+(`addRows` / `setCells` / `removeRows` answer only `{ version, updatedAt }`; rights are checked on `head()`, the list
+without rows). **Storage is memory only** (`adapters/memory/lists.ts`, also with `[project-db]` on — there are no
+tables yet): lists are lost on a server restart and each user gets a fictional demo list on first access; hence the
+`DataListRepo` port takes tags as objects, not ids. Web: `features/lists/` — `ListsPage` (like the investigations
+list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a button, warns about erased values),
+`DataTab` (Excel-like grid: one active cell, keyboard, paste of a TSV table from the clipboard, windowed rows),
+`lists.ts` (`useListOps`: optimistic cache update + sequential requests). ARCHITECTURE.md §7.4.
+
 ### Document scans
 
 Leak tuples carry `scans` — uuids in scanstore-api-gate (`D:\GoProjs\scanstore-api-gate`, API in its README; the

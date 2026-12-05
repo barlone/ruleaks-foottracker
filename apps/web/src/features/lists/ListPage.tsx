@@ -1,0 +1,160 @@
+import { useState } from 'react';
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import clsx from 'clsx';
+import { ArrowLeft, Columns3, Pencil, Rows3 } from 'lucide-react';
+import { MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
+import { ObjectActions } from '../../components/ObjectActions.tsx';
+import { ShareDialog, VisibilityTag } from '../../components/Sharing.tsx';
+import { TagsBar } from '../../components/Tags.tsx';
+import { Button, Empty, Input, Spinner, Tag } from '../../components/ui.tsx';
+import { trpc } from '../../lib/trpc.ts';
+import { errorText } from '../../lib/errors.ts';
+import { fmtDate } from '../../lib/format.ts';
+import { toast } from '../../lib/toast.ts';
+import { t } from '../../lib/i18n.ts';
+import { DataTab } from './DataTab.tsx';
+import { StructureTab } from './StructureTab.tsx';
+import type { ListData } from './lists.ts';
+
+// Страница списка: шапка, как у расследования (доступ, название, теги, описание), и вкладки
+// «Структура» (колонки и их типы) и «Данные» (таблица).
+
+const TABS = [
+  { id: 'structure', label: 'Структура', icon: Columns3 },
+  { id: 'data', label: 'Данные', icon: Rows3 },
+] as const;
+
+export function ListPage() {
+  const { id } = useParams({ from: '/lists/$id' });
+  const search = useSearch({ from: '/lists/$id' });
+  const navigate = useNavigate({ from: '/lists/$id' });
+  const me = trpc.auth.me.useQuery();
+  const utils = trpc.useUtils();
+  const q = trpc.lists.get.useQuery({ id });
+
+  const onDone = {
+    onSuccess: (l: ListData) => utils.lists.get.setData({ id }, l),
+    onError: (e: unknown) => {
+      toast(errorText(e), 'error');
+      void utils.lists.get.invalidate({ id });
+    },
+  };
+  const update = trpc.lists.update.useMutation(onDone);
+  const setVisibility = trpc.lists.setVisibility.useMutation(onDone);
+  const share = trpc.lists.share.useMutation(onDone);
+  const unshare = trpc.lists.unshare.useMutation(onDone);
+  const remove = trpc.lists.remove.useMutation({ onSuccess: () => navigate({ to: '/lists' }) });
+  const [sharing, setSharing] = useState(false);
+  const [editTitle, setEditTitle] = useState<string | null>(null);
+  const [editDesc, setEditDesc] = useState<string | null>(null);
+  const [showDesc, setShowDesc] = useState(false);
+
+  if (q.isLoading) return <div className="grid h-64 place-items-center"><Spinner /></div>;
+  if (q.error || !q.data) return <div className="p-6"><Empty>{errorText(q.error)}</Empty></div>;
+  const list = q.data;
+  const editable = list.role !== 'viewer' && !!me.data?.access.active;
+  // Без колонок показывать в «Данных» нечего — открывается «Структура».
+  const tab = search.tab ?? (list.columns.length ? 'data' : 'structure');
+
+  return (
+    <div className="text-plus-1 flex h-full flex-col">
+      <header className="border-b border-line bg-panel/60 pb-0 pl-6 pr-[30px] pt-2.5 backdrop-blur">
+        <div className="mb-2 flex items-center justify-between gap-4">
+          <Link to="/lists" className="inline-flex items-center gap-1.5 font-mono text-xs text-mute hover:text-mint">
+            <ArrowLeft size={13} /> {t('все списки')}
+          </Link>
+          <ObjectActions kind="list" size="sm" title={list.title} isOwner={list.role === 'owner'} onShare={() => setSharing(true)} onDelete={() => remove.mutate({ id })} />
+        </div>
+        <div className="min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <VisibilityTag v={list.visibility} />
+            {list.role !== 'owner' && <Tag>{list.role === 'editor' ? t('вы можете править') : t('только чтение')}</Tag>}
+            <span className="font-mono text-[11px] text-mute">{t('v{v} · изменено {date}', { v: list.version, date: fmtDate(list.updatedAt, true) })}</span>
+            <button onClick={() => setShowDesc((v) => !v)} className="cursor-pointer font-mono text-[11px] text-mute hover:text-mint">
+              {showDesc ? t('скрыть описание') : t('показать описание')}
+            </button>
+          </div>
+          {editTitle !== null ? (
+            <form
+              className="max-w-3xl"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (editTitle.trim()) update.mutate({ id, version: list.version, patch: { title: editTitle } });
+                setEditTitle(null);
+              }}
+            >
+              <Input autoFocus value={editTitle} onChange={(e) => setEditTitle(e.target.value)} onBlur={() => setEditTitle(null)} className="text-2xl! font-extrabold" />
+            </form>
+          ) : (
+            <h1 className="group flex items-center gap-2 text-2xl font-extrabold tracking-tight">
+              {list.title}
+              {editable && (
+                <button onClick={() => setEditTitle(list.title)} title={t('Изменить название')} className="cursor-pointer text-mute opacity-0 transition hover:text-mint group-hover:opacity-100">
+                  <Pencil size={16} />
+                </button>
+              )}
+            </h1>
+          )}
+          <TagsBar
+            tags={list.tags}
+            editable={editable}
+            busy={update.isPending}
+            onChange={(tagIds) => update.mutate({ id, version: list.version, patch: { tagIds } })}
+          />
+        </div>
+
+        {showDesc && (
+          <div className="mt-[0.6rem] rounded-xl border border-line-soft p-[0.8rem]">
+            {editDesc !== null ? (
+              <div className="space-y-2">
+                <MarkdownEditor value={editDesc} onChange={setEditDesc} autoFocus />
+                <div className="flex justify-end gap-2">
+                  <Button size="sm" variant="ghost" onClick={() => setEditDesc(null)}>{t('Отмена')}</Button>
+                  <Button size="sm" variant="primary" onClick={() => { update.mutate({ id, version: list.version, patch: { descriptionMd: editDesc } }); setEditDesc(null); }}>{t('Сохранить')}</Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex gap-3">
+                {list.descriptionMd ? <MarkdownView source={list.descriptionMd} className="flex-1" /> : <span className="flex-1 font-mono text-xs text-mute">{t('Описания нет')}</span>}
+                {editable && <button onClick={() => setEditDesc(list.descriptionMd)} className="cursor-pointer self-start text-mute hover:text-mint"><Pencil size={14} /></button>}
+              </div>
+            )}
+          </div>
+        )}
+
+        <nav className="mt-3 flex gap-1">
+          {TABS.map(({ id: tabId, label, icon: Icon }) => (
+            <button
+              key={tabId}
+              onClick={() => void navigate({ search: { tab: tabId } })}
+              className={clsx(
+                'flex cursor-pointer items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition',
+                tab === tabId ? 'border-mint text-mint' : 'border-transparent text-dim hover:text-text',
+              )}
+            >
+              <Icon size={15} /> {t(label)}
+              <span className="font-mono text-[10px] text-mute">{tabId === 'structure' ? list.columns.length : list.rows.length}</span>
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <div className="min-h-0 flex-1">
+        {tab === 'structure' && <StructureTab list={list} editable={editable} onOpenData={() => void navigate({ search: { tab: 'data' } })} />}
+        {tab === 'data' && <DataTab list={list} editable={editable} onOpenStructure={() => void navigate({ search: { tab: 'structure' } })} />}
+      </div>
+
+      <ShareDialog
+        open={sharing}
+        onOpenChange={setSharing}
+        visibility={list.visibility}
+        shares={list.shares}
+        allowPublic={false}
+        onVisibility={(v) => v !== 'public' && setVisibility.mutate({ id, version: list.version, visibility: v })}
+        onShare={(username, role) => share.mutate({ id, username, role })}
+        onUnshare={(userId) => unshare.mutate({ id, userId })}
+        error={share.error ? errorText(share.error) : null}
+      />
+    </div>
+  );
+}

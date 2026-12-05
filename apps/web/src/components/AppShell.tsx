@@ -1,7 +1,7 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
-import { ArrowUp, Asterisk, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, UserSearch } from 'lucide-react';
+import { ArrowUp, Asterisk, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, Table2, UserSearch } from 'lucide-react';
 import type { Lang, Theme } from '@ft/shared';
 import { trpc } from '../lib/trpc.ts';
 import { toasts } from '../lib/toast.ts';
@@ -27,6 +27,7 @@ const NAV = [
   { to: '/search/email', label: 'Исследовать Email', icon: Mail, hint: 'аккаунты · утечки · домен', feature: 'email', divider: true },
   { to: '/dossiers', label: 'Досье', icon: FolderSearch, hint: 'личности и группы', divider: true },
   { to: '/investigations', label: 'Расследования', icon: Network, hint: 'связи · факты · гипотезы' },
+  { to: '/lists', label: 'Списки', icon: Table2, hint: 'пакетные операции' },
 ] as const;
 
 /**

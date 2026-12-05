@@ -6,11 +6,12 @@ import components from './components.ts';
 import dossiers from './dossiers.ts';
 import email from './email.ts';
 import investigations from './investigations.ts';
+import lists from './lists.ts';
 import search from './search.ts';
 import searchExtra from './searchExtra.ts';
 import server from './server.ts';
 import shared from './shared.ts';
 
-export const PARTS = { shared, server, common, components, dossiers, investigations, search, searchExtra, email };
+export const PARTS = { shared, server, common, components, dossiers, investigations, lists, search, searchExtra, email };
 
 export const UK: Record<string, string> = Object.assign({}, ...Object.values(PARTS));

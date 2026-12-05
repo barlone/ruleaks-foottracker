@@ -7,7 +7,7 @@ import { Button, Empty, Input, Spinner } from '../../components/ui.tsx';
 import { copyText } from '../../lib/clipboard.ts';
 import { toast } from '../../lib/toast.ts';
 import { t, tn } from '../../lib/i18n.ts';
-import { cellText, columnTitle, columnTypeLabel, columnWidth, toClipboardTable, useListOps, type ListData } from './lists.ts';
+import { cellText, columnTitle, columnTypeLabel, columnWidth, rowsLimitText, toClipboardTable, useListOps, type ListData } from './lists.ts';
 
 // Вкладка «Данные»: таблица списка в духе Excel. Одна активная ячейка (стрелки, Tab, Enter), правка по двойному
 // щелчку / Enter / набору текста, Delete — очистить, Ctrl+C — значение ячейки, Ctrl+V — таблица из буфера обмена
@@ -105,7 +105,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
 
   /** Пустая строка в конец списка; активной становится её ячейка в колонке col (или в первой). */
   const addRow = (col?: string) => {
-    if (rows.length >= LIST_MAX_ROWS) return toast(t('В списке не может быть больше 20 000 строк'), 'error');
+    if (rows.length >= LIST_MAX_ROWS) return toast(rowsLimitText(), 'error');
     const row: ListRow = { id: newId(), cells: {} };
     // Под фильтр пустая строка не попадёт — он сбрасывается.
     setQuery('');
@@ -134,7 +134,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
       if (target) for (const [columnId, value] of Object.entries(cells)) edits.push({ rowId: target.id, columnId, value });
       else fresh.push({ id: newId(), cells: Object.fromEntries(Object.entries(cells).filter(([, v]) => v)) });
     });
-    if (rows.length + fresh.length > LIST_MAX_ROWS) return toast(t('В списке не может быть больше 20 000 строк'), 'error');
+    if (rows.length + fresh.length > LIST_MAX_ROWS) return toast(rowsLimitText(), 'error');
     ops.setCells(edits);
     ops.addRows(fresh);
     const note = cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '';
@@ -209,7 +209,8 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     pasteTable(e.clipboardData.getData('text/plain'), sel);
   };
 
-  const marked = visible.filter((v) => checked.has(v.row.id));
+  // Не на каждую перерисовку: при прокрутке списка в сто тысяч строк таблица рисуется заново десятки раз в секунду.
+  const marked = useMemo(() => (checked.size ? visible.filter((v) => checked.has(v.row.id)) : []), [visible, checked]);
   const allMarked = visible.length > 0 && marked.length === visible.length;
   const toggleRow = (id: string) => {
     const next = new Set(checked);
@@ -240,8 +241,11 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     );
   }
 
-  const start = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
-  const end = Math.min(visible.length, Math.ceil((scrollTop + boxH) / ROW_H) + OVERSCAN);
+  // Строк стало меньше (поиск, удаление), а прокрутка осталась ниже их конца: окно считается от последнего экрана,
+  // иначе таблица пуста, а распорка над ней не даёт браузеру самому вернуть прокрутку.
+  const top = Math.min(scrollTop, Math.max(0, visible.length * ROW_H + HEAD_H - boxH));
+  const start = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
+  const end = Math.min(visible.length, Math.ceil((top + boxH) / ROW_H) + OVERSCAN);
 
   return (
     <div className="flex h-full flex-col gap-3 pb-4 pl-6 pr-[30px] pt-4">

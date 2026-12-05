@@ -1,6 +1,6 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { DossierVisibility, LIST_MAX_COLUMNS, LIST_MAX_ROWS, ListCellEdit, ListColumn, ListRow, ShareRole, type DataList, type Tag } from '@ft/shared';
+import { DossierVisibility, LIST_MAX_COLUMNS, LIST_MAX_ROWS, ListCellEdit, ListColumn, ListRow, ShareRole, type DataList } from '@ft/shared';
 import { can, roleOf, type Action } from '../authz.ts';
 import type { DataListHead } from '../ports.ts';
 import { listXlsx } from '../xlsx/listBook.ts';
@@ -8,7 +8,7 @@ import { activeProcedure, authedProcedure, router, type Ctx } from '../trpc.ts';
 import { TagIds, checkTagIds } from './tags.ts';
 
 // Списки («пакетные операции»): именованные таблицы с типизированными колонками. Доступ — как у досье:
-// личный или общий (по списку доступа), публичных нет. Прототип: хранилище в памяти (см. DataListRepo).
+// личный или общий (по списку доступа), публичных нет.
 
 /** Список без строк — права и структура; чужой недоступный список — NOT_FOUND. */
 async function loadHead(ctx: Ctx, id: string, action: Action): Promise<DataListHead> {
@@ -34,12 +34,7 @@ export const listsRouter = router({
       title: z.string().max(256).optional(),
       tagIds: z.array(z.string()).max(50).optional(),
     }))
-    .query(async ({ ctx, input }) => {
-      // Фильтр — теги своего словаря; сравниваются тексты (подходит и такой же тег соавтора).
-      const ids = new Set(input.tagIds ?? []);
-      const tagTexts = ids.size ? (await ctx.deps.tags.list(ctx.user.id)).filter((t) => ids.has(t.id)).map((t) => t.text) : [];
-      return ctx.deps.lists.list(ctx.user.id, input.scope, { title: input.title, tagTexts });
-    }),
+    .query(({ ctx, input }) => ctx.deps.lists.list(ctx.user.id, input.scope, { title: input.title, tagIds: input.tagIds })),
 
   get: authedProcedure.input(z.object({ id: z.string() })).query(async ({ ctx, input }) => {
     await loadHead(ctx, input.id, 'read');
@@ -61,15 +56,9 @@ export const listsRouter = router({
     .mutation(async ({ ctx, input }) => {
       const l = await loadHead(ctx, input.id, 'edit');
       const { tagIds, ...rest } = input.patch;
-      let tags: Tag[] | undefined;
-      if (tagIds) {
-        // Новые теги — только из словаря правящего; его теги берутся из словаря свежими, чужие остаются как были.
-        const ids = await checkTagIds(ctx, l.tags, tagIds);
-        const mine = new Map((await ctx.deps.tags.list(ctx.user.id)).map((t) => [t.id, t]));
-        const had = new Map(l.tags.map((t) => [t.id, t]));
-        tags = ids.flatMap((id) => mine.get(id) ?? had.get(id) ?? []);
-      }
-      return present(ctx, await ctx.deps.lists.update(input.id, input.version, { ...rest, ...(tags ? { tags } : {}) }));
+      // Новые теги — только из словаря правящего.
+      const patch = tagIds ? { ...rest, tagIds: await checkTagIds(ctx, l.tags, tagIds) } : rest;
+      return present(ctx, await ctx.deps.lists.update(input.id, input.version, patch));
     }),
 
   /** Структура: колонки целиком, в новом порядке. Значения удалённых колонок пропадают. */

@@ -347,8 +347,8 @@ export interface InvestigationRepo {
   remove(id: string): Promise<void>;
 }
 
-/** Свойства списка, которые меняет update. Теги — готовыми объектами, а не id: см. DataListRepo. */
-export type DataListPatch = Partial<Pick<DataList, 'title' | 'descriptionMd' | 'visibility' | 'tags'>>;
+/** Свойства списка, которые меняет update; tagIds — теги целиком (id из словарей пользователей). */
+export type DataListPatch = Partial<Pick<DataList, 'title' | 'descriptionMd' | 'visibility'>> & { tagIds?: string[] };
 
 /** Список без строк: права, структура и число строк — для проверок перед правкой (строк могут быть тысячи). */
 export type DataListHead = Omit<DataList, 'rows'> & { rowCount: number };
@@ -360,13 +360,12 @@ export interface DataListStamp {
 }
 
 /**
- * Списки («пакетные операции»). ПРОТОТИП: хранилище пока только в памяти (adapters/memory/lists.ts) при любом
- * [project-db] — таблиц в базе сайта ещё нет, структура уточняется. Поэтому теги список хранит сам (объектами:
- * словарь тегов может быть в PostgreSQL), а фильтр по тегам получает тексты. С появлением PostgreSQL-адаптера
- * это станет tagIds, как у досье и расследований.
+ * Списки («пакетные операции»): adapters/postgres/lists.ts при [project-db], иначе adapters/memory/lists.ts.
+ * Свойства и структура версионируются (update, saveColumns), правки строк — нет: они не конфликтуют между собой
+ * и отвечают только новой версией списка, без строк.
  */
 export interface DataListRepo {
-  list(userId: string, scope: Exclude<Scope, 'public'>, filter?: { title?: string; tagTexts?: string[] }): Promise<DataListSummary[]>;
+  list(userId: string, scope: Exclude<Scope, 'public'>, filter?: ListFilter): Promise<DataListSummary[]>;
   get(id: string): Promise<DataList | null>;
   head(id: string): Promise<DataListHead | null>;
   create(l: Pick<DataList, 'ownerId' | 'title' | 'descriptionMd'> & { columns?: ListColumn[]; rows?: ListRow[] }): Promise<DataList>;

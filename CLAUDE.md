@@ -73,7 +73,7 @@ Each data source is switched independently by its `enabled` flag:
 
 | Section | `enabled = true` | `enabled = false` |
 |---|---|---|
-| `[project-db]` | `adapters/postgres/*`: users, tokens, sessions, search history, dossiers, investigations in PostgreSQL; startup fails if any migration is unapplied | in-memory store with demo seed data; `auth = internal` then uses `MemoryBotBridge` with three demo profiles |
+| `[project-db]` | `adapters/postgres/*`: users, tokens, sessions, search history, dossiers, investigations, lists in PostgreSQL; startup fails if any migration is unapplied | in-memory store with demo seed data; `auth = internal` then uses `MemoryBotBridge` with three demo profiles |
 | `[api]` | `HttpGateway`: real dsstalker-api-gate | `MemoryGateway`: fake deterministic results |
 | `[scanstore-api]` | `HttpScanStore`: document scans from scanstore-api-gate | `deps.scans = null`, scans are not shown |
 
@@ -555,7 +555,7 @@ point at another user's file. Routes under `/site-archive/` (already proxied): `
 «Сохранится на Google Диск …» / disconnect) under the format checkboxes, `SavedArchives` under each web link.
 Archives are not in `.ftx` export or the PDF report.
 
-### Lists (prototype)
+### Lists
 
 «Списки» (sidebar hint «пакетные операции», `/lists`, `/lists/$id?tab=structure|data`): named tables of typed columns
 for batch work. `@ft/shared` `lists.ts` holds the schemas and the cell rules: a column type is an `ATTR_TYPES` key or
@@ -564,9 +564,13 @@ for a colour mark, empty ones are not stored — `normalizeListCell`, `applyList
 `parseClipboardTable`). Access is like dossiers (`private | shared`, never public), tags from the users' dictionaries.
 `routers/lists.ts`: properties and structure are versioned (`update`, `saveColumns`), row edits are not
 (`addRows` / `setCells` / `removeRows` answer only `{ version, updatedAt }`; rights are checked on `head()`, the list
-without rows). **Storage is memory only** (`adapters/memory/lists.ts`, also with `[project-db]` on — there are no
-tables yet): lists are lost on a server restart and each user gets a fictional demo list on first access; hence the
-`DataListRepo` port takes tags as objects, not ids. Web: `features/lists/` — `ListsPage` (like the investigations
+without rows). Storage: `adapters/postgres/lists.ts` with `[project-db]` (migration `20261206120000_lists`:
+`lists` with the columns as a jsonb array, `list_rows` = jsonb `cells` + fractional `position` so a middle insert
+touches no other row (renumbered when the gap is exhausted), `list_shares`, `list_tags`; row id is the PK and inserts
+are `ON CONFLICT DO NOTHING`, so a repeated request adds nothing), otherwise `adapters/memory/lists.ts` (lost on
+restart, each user gets a fictional demo list on first access). The port takes `tagIds` like dossiers. Up to
+`LIST_MAX_ROWS` = 100 000 rows; `lists.get` still returns the whole list (no row paging — ~24 MB JSON at the limit).
+Web: `features/lists/` — `ListsPage` (like the investigations
 list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a button, warns about erased values),
 `DataTab` (Excel-like grid: one active cell, keyboard, paste of a TSV table from the clipboard, windowed rows),
 `lists.ts` (`useListOps`: optimistic cache update + sequential requests). `lists.exportXlsx` (authed, read access;

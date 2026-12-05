@@ -26,6 +26,7 @@ import { PgDossiers } from './adapters/postgres/dossiers.ts';
 import { PgInvestigations } from './adapters/postgres/investigations.ts';
 import { PgTags } from './adapters/postgres/tags.ts';
 import { PgRelations } from './adapters/postgres/relations.ts';
+import { PgLists } from './adapters/postgres/lists.ts';
 
 // Сборка зависимостей по флагам enabled в config.ini. Каждый источник включается отдельно:
 //   [config]     auth = none | password-sha256 → SoloBridge: один пользователь, без бота и проверки доступа,
@@ -36,7 +37,7 @@ import { PgRelations } from './adapters/postgres/relations.ts';
 //   [scanstore-api] enabled → HttpScanStore (картинки сканов документов из результатов поиска), иначе сканов нет;
 //   [config]     site-archive → HttpSiteArchiver (служба RuLeaks.ArchiveBox; без [site-archive] api-key —
 //                DemoSiteArchiver), иначе архивов страниц нет;
-//   [project-db] enabled → PostgreSQL: пользователи, сессии, история поиска, досье, расследования;
+//   [project-db] enabled → PostgreSQL: пользователи, сессии, история поиска, досье, расследования, списки;
 //                         иначе — память с демо-данными (сбрасывается при перезапуске).
 export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Promise<Deps> {
   const project = cfg.projectDb.enabled ? await openProjectStore(cfg, log) : null;
@@ -78,7 +79,7 @@ function memoryStore(): Store {
     dossiers: new MemoryDossiers(tags),
     investigations: new MemoryInvestigations(tags),
     driveAccounts: new MemoryDriveAccounts(),
-    lists: new MemoryLists(),
+    lists: new MemoryLists(tags),
   };
 }
 
@@ -107,8 +108,7 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     tags: new PgTags(pool),
     relations: new PgRelations(pool),
     driveAccounts: new PgDriveAccounts(pool),
-    // Прототип раздела «Списки»: таблиц в базе ещё нет — списки живут в памяти до перезапуска сервера.
-    lists: new MemoryLists(),
+    lists: new PgLists(pool),
   };
   return { store, userAccess: new PgUserAccess(pool) };
 }

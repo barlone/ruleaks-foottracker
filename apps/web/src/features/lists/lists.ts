@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
-import { applyListCells, listColumnTypeLabel, type ListCellEdit, type ListColumn, type ListRow } from '@ft/shared';
+import { LIST_MAX_ROWS, applyListCells, listColumnTypeLabel, type ListCellEdit, type ListColumn, type ListRow } from '@ft/shared';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
-import { t } from '../../lib/i18n.ts';
+import { locale, t } from '../../lib/i18n.ts';
 
 // Общее для страниц раздела «Списки»: подписи колонок, ширины, правка строк с оптимистичным обновлением.
 
@@ -98,3 +98,6 @@ export function toClipboardTable(lines: string[][]): string {
   const cell = (v: string) => (/["\t\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   return lines.map((line) => line.map(cell).join('\t')).join('\n');
 }
+
+/** Отказ: строк стало бы больше предела. */
+export const rowsLimitText = (): string => t('В списке не может быть больше {n} строк', { n: LIST_MAX_ROWS.toLocaleString(locale()) });

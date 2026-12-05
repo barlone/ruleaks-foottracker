@@ -9,7 +9,7 @@ import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
 import { t, tn } from '../../lib/i18n.ts';
 import { defaultTargets, fileColumns, guessHeader, planImport, type ImportTarget } from './importXlsx.ts';
-import { columnTitle, columnTypeLabel, type ListData } from './lists.ts';
+import { columnTitle, columnTypeLabel, rowsLimitText, type ListData } from './lists.ts';
 import { BadXlsx, readXlsx, type XlsxSheet } from './xlsxRead.ts';
 
 // Импорт строк в список из книги Excel. Файл читается в браузере (xlsxRead.ts), на сервер уходят только строки
@@ -187,7 +187,7 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
             </div>
 
             {plan.clashes.length > 0 && <WarnNote>{t('В одну колонку списка назначено несколько колонок файла — оставьте одну')}</WarnNote>}
-            {tooManyRows && <WarnNote>{t('В списке не может быть больше 20 000 строк')}</WarnNote>}
+            {tooManyRows && <WarnNote>{rowsLimitText()}</WarnNote>}
             {tooManyColumns && <WarnNote>{t('В списке не может быть больше {n} колонок', { n: LIST_MAX_COLUMNS })}</WarnNote>}
             {sheet.truncated && <WarnNote>{t('Лист прочитан не полностью: в нём слишком много строк или колонок')}</WarnNote>}
 

@@ -24,7 +24,7 @@ export const isListAuxType = (type: string): type is ListAuxType => Object.hasOw
 export const listColumnTypeLabel = (type: string): string => AUX_LABELS[type] ?? attrTypeLabel(type) ?? type;
 
 export const LIST_MAX_COLUMNS = 50;
-export const LIST_MAX_ROWS = 20_000;
+export const LIST_MAX_ROWS = 100_000;
 export const LIST_MAX_CELL = 2000;
 
 export const ListColumn = z.object({

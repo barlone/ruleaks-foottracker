@@ -58,6 +58,8 @@ psql -h <host> -p <port> -U ruleaksfoottracker -d ruleaksfoottracker -f 002_init
   `hypotheses` (+ `hypothesis_evidence`).
 - `relation_texts`, `relation_types` (типы связей: предопределённые и свои), `dossier_relations` (связи между персонами).
 - `tag_texts` (общие тексты тегов), `tags` (словарь пользователя: текст + цвет), `dossier_tags`, `investigation_tags`.
+- `lists` (+ `list_shares`, `list_tags`), `list_rows` — раздел «Списки»: колонки списка — jsonb в `lists.columns`,
+  строка — jsonb `cells` «id колонки → значение», порядок строк — дробная `position`.
 - `revisions` (история правок), `audit_log` (поиски и доступ к чужим объектам).
 
 Идентификаторы — `uuidv7()`; `updated_at` ставит триггер; досье и расследования удаляются мягко (`deleted_at`).

@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { Id } from './domain.ts';
 import { attrValueKey } from './itemIdentity.ts';
 import {
-  LIST_MAX_CELL, LIST_TEXTLIST, joinTextList, listConditionColumns, listSearchVariants, textListItemText,
-  type ListColumn, type ListRow, type ListSearchVariant,
+  LIST_MAX_CELL, LIST_TEXTLIST, joinTextList, listConditionColumns, listRowAdmitted, listSearchVariants, textListItemText,
+  type ListColumn, type ListRow, type ListRowFilter, type ListSearchVariant,
 } from './lists.ts';
 import { LEAK_FIELDS, parseNameQuery, type LeakCard, type LeakField, type LeakTuple, type SearchKindId } from './search.ts';
 
@@ -44,7 +44,7 @@ export interface ListSearchJobView {
   sourceTitle: string;
   targetId: string;
   targetTitle: string;
-  /** Строк исходного списка к поиску и сколько из них обработано. */
+  /** Строк исходного списка, по которым идёт поиск (пропущенные отбором не входят), и сколько из них обработано. */
   total: number;
   done: number;
   /** Номер последней обработанной строки в исходном списке (с 1) — с какой продолжать после остановки. */
@@ -52,7 +52,7 @@ export interface ListSearchJobView {
   /** По скольким строкам что-то нашлось и сколько строк записано в список результатов. */
   found: number;
   written: number;
-  /** Строк, по которым искать не вышло: пустые или непригодные значения. */
+  /** Строк, пропущенных отбором: не прошли условие допуска или нет значения для отмеченных вариантов поиска. */
   skipped: number;
   /** Поисков, на которые шлюз ответил ошибкой. */
   errors: number;
@@ -116,28 +116,64 @@ export interface ListRowQuery {
 
 /**
  * Поиски по одной строке исходного списка — по каждому отмеченному варианту, у которого в строке есть значение.
- * ФИО с датой рождения: «ФИО ДД.ММ.ГГГГ»; без даты в ячейке или с ФИО, которое шлюз не примет (правила
- * parseNameQuery), такой вариант для строки пропускается.
+ * ФИО с датой рождения: «ФИО ДД.ММ.ГГГГ»; если даты в строке нет, такой вариант ищет по одному ФИО. По одной
+ * колонке ФИО поиск без даты идёт один раз и только когда по ней нет поиска с датой: тот же ФИО без даты нашёл бы
+ * те же записи и ещё чужие. ФИО, которое шлюз не примет (правила parseNameQuery), пропускается.
  */
 export function listRowQueries(row: ListRow, variants: readonly ListSearchVariant[]): ListRowQuery[] {
   const out: ListRowQuery[] = [];
-  // Колонки ФИО, по которым уже есть поиск с датой: тот же ФИО без даты нашёл бы те же записи и ещё чужие,
-  // поэтому вариант «без даты» для такой строки — запасной: он идёт, только когда даты нет.
+  /** Колонки ФИО, по которым есть поиск с датой. */
   const dated = new Set<string>();
+  /** Колонка ФИО → вариант, от имени которого пойдёт поиск без даты (первый из подходящих). */
+  const plain = new Map<string, ListSearchVariant>();
   for (const v of variants) {
-    let value = (row.cells[v.columns[0]!] ?? '').trim();
+    const column = v.columns[0]!;
+    const value = (row.cells[column] ?? '').trim();
     if (!value) continue;
-    if (v.kind === 'name' && !v.withBday && dated.has(v.columns[0]!)) continue;
-    if (v.withBday) {
-      const date = listDate(row.cells[v.columns[1]!] ?? '');
-      if (!date) continue;
-      value = `${value} ${date}`;
+    if (v.kind !== 'name') {
+      out.push({ variant: v.id, kind: v.kind, value });
+      continue;
     }
-    if (v.kind === 'name' && parseNameQuery(value).problem) continue;
-    if (v.withBday) dated.add(v.columns[0]!);
+    const date = v.withBday ? listDate(row.cells[v.columns[1]!] ?? '') : null;
+    if (!date) {
+      if (!plain.has(column)) plain.set(column, v);
+    } else if (!parseNameQuery(`${value} ${date}`).problem) {
+      dated.add(column);
+      out.push({ variant: v.id, kind: v.kind, value: `${value} ${date}` });
+    }
+  }
+  for (const [column, v] of plain) {
+    const value = (row.cells[column] ?? '').trim();
+    if (dated.has(column) || parseNameQuery(value).problem) continue;
     out.push({ variant: v.id, kind: v.kind, value });
   }
   return out;
+}
+
+/** Строка исходного списка, отобранная в поиск: её номер в списке (с 1) и поиски по ней. */
+export interface PlannedListRow {
+  pos: number;
+  queries: ListRowQuery[];
+}
+
+/**
+ * Строки исходного списка, по которым пойдёт поиск (rows — в порядке списка): со строки filter.start, проходящие
+ * условие допуска и имеющие хотя бы один поиск (значение для отмеченного варианта, пригодное для шлюза).
+ * В filter.count входят только такие строки — «искать 20 строк» значит двадцать поисков по строкам, а не двадцать
+ * первых строк, среди которых искать может быть не по чему. skipped — сколько строк пропущено по дороге.
+ */
+export function planListRows(
+  rows: readonly ListRow[], filter: ListRowFilter, variants: readonly ListSearchVariant[],
+): { rows: PlannedListRow[]; skipped: number } {
+  const out: PlannedListRow[] = [];
+  let skipped = 0;
+  for (let i = Math.max(0, (filter.start ?? 1) - 1); i < rows.length; i++) {
+    if (filter.count !== null && out.length >= filter.count) break;
+    const queries = listRowAdmitted(rows[i]!, filter.cond) ? listRowQueries(rows[i]!, variants) : [];
+    if (queries.length) out.push({ pos: i + 1, queries });
+    else skipped++;
+  }
+  return { rows: out, skipped };
 }
 
 /** Отмеченные варианты поиска исходного списка (неизвестные id отбрасываются). */

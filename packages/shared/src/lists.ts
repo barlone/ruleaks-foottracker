@@ -106,7 +106,8 @@ export interface ListRowCondition {
 
 /**
  * Какие строки исходного списка идут в поиск: начиная со строки start (с 1, по порядку в списке; null — с первой)
- * берутся строки, проходящие условие, пока их не наберётся count (null — до конца списка).
+ * берутся строки, проходящие условие и имеющие значение хотя бы для одного отмеченного варианта поиска, пока их
+ * не наберётся count (null — до конца списка). Отбор делает planListRows (listSearch.ts).
  */
 export interface ListRowFilter {
   start: number | null;
@@ -129,16 +130,6 @@ export function listRowAdmitted(row: ListRow, cond: ListRowCondition | null): bo
   return v.toLowerCase() === cond.value.toLowerCase();
 }
 
-/** Строки исходного списка, которые пойдут в поиск (rows — в порядке списка). */
-export function pickListRows(rows: readonly ListRow[], filter: ListRowFilter): ListRow[] {
-  const out: ListRow[] = [];
-  for (let i = Math.max(0, (filter.start ?? 1) - 1); i < rows.length; i++) {
-    if (filter.count !== null && out.length >= filter.count) break;
-    if (listRowAdmitted(rows[i]!, filter.cond)) out.push(rows[i]!);
-  }
-  return out;
-}
-
 /**
  * Вариант «Поиска списком»: вид поиска по атрибутам и колонки, из которых для каждой строки берётся запрос.
  * columns[0] — колонка самого значения; у «ФИО + дата рождения» вторая — дата рождения (запрос «ФИО ДД.ММ.ГГГГ»).
@@ -150,7 +141,10 @@ export interface ListSearchVariant {
   columns: string[];
   /** ФИО вместе с датой рождения из второй колонки. */
   withBday: boolean;
-  /** Включён ли вариант изначально: ФИО без даты — нет, если есть вариант с датой (без неё совпадений слишком много). */
+  /**
+   * Включён ли вариант изначально: ФИО без даты — нет, если есть вариант с датой (он сам ищет по одному ФИО там,
+   * где даты нет, а с датой совпадений меньше).
+   */
   defaultOn: boolean;
 }
 

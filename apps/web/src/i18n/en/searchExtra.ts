@@ -321,7 +321,7 @@ const en: Record<string, string> = {
   'метки нет': 'no mark',
   'флаг снят': 'flag cleared',
   'метка цвета…': 'mark of colour…',
-  'Строки, не прошедшие условие, пропускаются и в количество не входят.': 'Rows that fail the condition are skipped and do not count towards the number.',
+  'Строки, не прошедшие условие или без значения для отмеченных вариантов поиска, пропускаются и в количество не входят.': 'Rows that fail the condition or have no value for the selected search variants are skipped and do not count towards the number.',
   'Начальная строка больше числа строк в списке ({n}).': 'The start row is beyond the number of rows in the list ({n}).',
   'Колонки, в которые записывать найденное:': 'Columns to write the results into:',
   'Отметьте хотя бы одну колонку.': 'Select at least one column.',
@@ -349,7 +349,8 @@ const en: Record<string, string> = {
   'У вас уже идёт поиск списком — дождитесь его или отмените': 'You already have a list search running — wait for it or cancel it',
   'Сервер сейчас выполняет слишком много поисков списком — повторите позже': 'The server is running too many list searches right now — try again later',
   'Настройки поиска списком не прошли проверку — обновите страницу и выберите списки заново': 'The list search settings failed validation — reload the page and choose the lists again',
-  'В исходном списке нет строк, по которым можно искать с такими настройками': 'The source list has no rows to search with these settings',
+  'В отобранных строках нет значений для отмеченных вариантов поиска. Отметьте другой вариант или измените отбор строк': 'The selected rows have no values for the chosen search variants. Choose another variant or change the row selection',
+  'Если в строке нет даты рождения, поиск идёт только по ФИО.': 'If the row has no date of birth, the search uses the name only.',
 };
 
 export default en;

@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
-  LIST_MAX_ROWS, aggregateLeakTuples, chosenListVariants, findKind, listConditionValid, listResultColumns, listRowQueries, newId, pickListRows,
+  LIST_MAX_ROWS, aggregateLeakTuples, chosenListVariants, findKind, listConditionValid, listResultColumns, newId, planListRows,
   rawSearchPath, searchParams,
-  type LeakCard, type ListResultColumn, type ListRow, type ListRowQuery, type ListSearchJobView, type ListSearchRequest,
+  type LeakCard, type ListResultColumn, type ListRow, type ListRowQuery, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
 } from '@ft/shared';
 import { alert, errorLine } from '../alerting.ts';
 import { can } from '../authz.ts';
@@ -31,17 +31,11 @@ const TTL_MS = 24 * 60 * 60_000;
 /** Код шлюза «неверные параметры»: значение строки не годится для поиска — это не сбой шлюза. */
 const BAD_PARAMS = 2;
 
-interface PlannedRow {
-  /** Номер строки в исходном списке, с 1. */
-  pos: number;
-  queries: ListRowQuery[];
-}
-
 interface Job {
   id: string;
   userId: string;
   view: ListSearchJobView;
-  rows: PlannedRow[];
+  rows: PlannedListRow[];
   cols: ListResultColumn[];
   /** Сколько строк сейчас в списке результатов (предел — LIST_MAX_ROWS). */
   targetRows: number;
@@ -105,7 +99,6 @@ async function run(deps: Deps, job: Job, token: string) {
       }
       await sleep(FAIL_PAUSE_MS);
     }
-    if (!row.queries.length) v.skipped++;
 
     const found = aggregateLeakTuples(leaks, job.cols);
     if (found.length) {
@@ -154,9 +147,9 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   if (!cols.length) throw bad('в списке результатов нет колонок, которые заполняет поиск');
   if (target.rows.length && !req.targetMode) throw bad('список результатов не пуст');
 
-  const position = new Map(source.rows.map((r, i) => [r.id, i + 1] as const));
-  const rows: PlannedRow[] = pickListRows(source.rows, req.filter).map((r) => ({ pos: position.get(r.id)!, queries: listRowQueries(r, variants) }));
-  if (!rows.some((r) => r.queries.length)) throw new ListSearchRefused('LIST_SEARCH_NO_ROWS');
+  // Строки без значения для отмеченных вариантов и не прошедшие условие в поиск не идут.
+  const { rows, skipped } = planListRows(source.rows, req.filter, variants);
+  if (!rows.length) throw new ListSearchRefused('LIST_SEARCH_NO_ROWS');
 
   const token = await deps.bot.getApiToken(user.tgId);
   if (!token) throw new ListSearchRefused('NO_API_TOKEN');
@@ -171,7 +164,7 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
     view: {
       id: '', state: 'running',
       sourceId: source.id, sourceTitle: source.title, targetId: target.id, targetTitle: target.title,
-      total: rows.length, done: 0, lastRow: null, found: 0, written: 0, skipped: 0, errors: 0, error: null,
+      total: rows.length, done: 0, lastRow: null, found: 0, written: 0, skipped, errors: 0, error: null,
       startedAt: new Date().toISOString(), finishedAt: null,
     },
     rows,
@@ -182,7 +175,7 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   };
   job.view.id = job.id;
   jobs.set(job.id, job);
-  console.log(`list-search ${job.id}: старт — строк ${rows.length}, вариантов ${variants.length}, колонок ${cols.length}`);
+  console.log(`list-search ${job.id}: старт — строк ${rows.length} (пропущено отбором ${skipped}), вариантов ${variants.length}, колонок ${cols.length}`);
   void run(deps, job, token).catch((e: Error) => {
     console.error(`list-search ${job.id}: ${e.stack ?? e.message}`);
     alert('search:list', `Поиск списком прервался: ${errorLine(e)}`);

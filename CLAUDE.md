@@ -285,10 +285,11 @@ The attribute search page has two tabs: «Интерактивный поиск�
 `features/search/ListSearchTab.tsx`, settings in `ListSetup` — `listSearch.ts`) — batch search over a list from «Списки».
 The page picks and checks the source list (any readable; not empty, with at least one column of a searchable type —
 `LIST_SEARCH_KINDS` / `listSearchColumns` in `@ft/shared` `lists.ts`), its search variants — one per searchable column
-plus «ФИО + дата рождения» for every names × bdays column pair (`listSearchVariants`; name without date is off by
-default when a date column exists, and when both are on it is only the fallback for rows without a date), an optional
+plus «ФИО + дата рождения» for every names × bdays column pair (`listSearchVariants`; a row without a date is
+searched by the name alone — `listRowQueries`; the separate «ФИО без даты» variant is off by default when a date
+column exists and never doubles a dated search of the same name column), an optional
 row selection — start row, how many rows, admission condition by a flag or a colour-mark column (`ListRowFilter`,
-`pickListRows`; rows failing the condition are skipped and not counted) — and the results list (editable ones only,
+`planListRows`; rows failing the condition or having no value for the chosen variants are skipped and not counted) — and the results list (editable ones only,
 not the source; its columns to write into are toggle buttons, all on by default; every chosen text-list column needs
 the leak field it collects — guessed from its title, `guessListField`; a non-empty list needs «очистить» or «дописать в
 конец» — `ListTargetMode`). «Искать по списку» starts a server job (`routers/listSearch.ts` → `search/listSearch.ts`:

@@ -375,7 +375,8 @@ const positive = (s: string): number | null => {
 
 /**
  * Отбор строк исходного списка: с какой строки начать, сколько строк взять и условие допуска — флаг или цветовая
- * метка. Строки, не прошедшие условие, пропускаются и в количество не входят.
+ * метка. Строки, не прошедшие условие или без значения для отмеченных вариантов поиска, пропускаются и в количество
+ * не входят (planListRows).
  */
 function RowFilterBox({ columns, rowCount, value, onChange }: { columns: ListColumn[]; rowCount: number; value: ListRowFilter; onChange: (f: ListRowFilter) => void }) {
   const condColumns = listConditionColumns(columns);
@@ -447,7 +448,7 @@ function RowFilterBox({ columns, rowCount, value, onChange }: { columns: ListCol
         </div>
       </div>
       <p className="mt-3 text-xs text-mute">
-        {t('Строки, не прошедшие условие, пропускаются и в количество не входят.')}
+        {t('Строки, не прошедшие условие или без значения для отмеченных вариантов поиска, пропускаются и в количество не входят.')}
       </p>
       {tooFar && <Note tone="danger">{t('Начальная строка больше числа строк в списке ({n}).', { n: rowCount })}</Note>}
     </div>
@@ -526,6 +527,7 @@ function VariantPicker({
             <span className="font-mono text-[11px] text-mute">
               {tn(v.columns.length, 'колонка|колонки|колонок')} {v.columns.map(title).join(' + ')}
             </span>
+            {v.withBday && <span className="w-full pl-6 text-xs text-mute">{t('Если в строке нет даты рождения, поиск идёт только по ФИО.')}</span>}
             {v.kind === 'name' && !v.withBday && (
               <span className="w-full pl-6 text-xs text-mute">{t('Без даты рождения совпадений обычно очень много; ФИО нужно полное или «фамилия + оба инициала».')}</span>
             )}

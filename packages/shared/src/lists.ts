@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ATTR_TYPES, attrTypeLabel } from './attrTypes.ts';
 import { DossierVisibility, Id, Share, Tag } from './domain.ts';
+import { FIELD_TO_KIND, type SearchKindId } from './search.ts';
 
 // Списки («пакетные операции»): именованная таблица из одной или нескольких колонок. У колонки — тип: атрибут
 // (те же ключи, что у атрибутов досье, — ATTR_TYPES) или вспомогательный: текст без типа, текстовый список, флаг,
@@ -75,6 +76,24 @@ export type ListCellEdit = z.infer<typeof ListCellEdit>;
 
 /** Название колонки, как его видит пользователь: своё или подпись типа. */
 export const listColumnTitle = (c: Pick<ListColumn, 'title' | 'type'>): string => c.title || listColumnTypeLabel(c.type);
+
+/**
+ * Типы колонок, по значениям которых умеет искать «Поиск списком», и вид поиска по атрибутам для каждого: атрибуты,
+ * из которых можно «провалиться» в поиск (FIELD_TO_KIND), плюс VIN и адреса регистрации и проживания. Дата рождения
+ * сама по себе не ищется — только вместе с ФИО; адрес рождения — обычно один населённый пункт, а поиску по адресу
+ * нужны улица и дом.
+ */
+export const LIST_SEARCH_KINDS: Readonly<Record<string, SearchKindId>> = {
+  ...(FIELD_TO_KIND as Record<string, SearchKindId>),
+  vins: 'vin',
+  addrs: 'addr',
+  regaddrs: 'addr',
+  liveaddrs: 'addr',
+};
+
+/** Колонки списка, по которым может идти «Поиск списком». */
+export const listSearchColumns = <C extends Pick<ListColumn, 'type'>>(columns: readonly C[]): C[] =>
+  columns.filter((c) => Object.hasOwn(LIST_SEARCH_KINDS, c.type));
 
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 

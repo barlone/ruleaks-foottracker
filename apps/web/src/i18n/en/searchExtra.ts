@@ -294,10 +294,18 @@ const en: Record<string, string> = {
   'Значения, по которым будет идти поиск.': 'The values to search by.',
   'Список результатов': 'Results list',
   'Куда записывать найденное. Только списки, которые вы можете изменять.': 'Where to write what is found. Only lists you can edit.',
-  'Это тот же список, что и исходный: найденное допишется в него.': 'This is the same list as the source: the results will be appended to it.',
   '— выберите список —': '— choose a list —',
   'Нет списков, которые вы можете изменять.': 'There are no lists you can edit.',
   'Открыть список': 'Open the list',
+  'Исходный список пуст — искать нечего.': 'The source list is empty — nothing to search for.',
+  'В исходном списке нет колонок с атрибутами, по которым идёт поиск. Нужна хотя бы одна колонка такого типа: {types}.': 'The source list has no columns with searchable attributes. It needs at least one column of these types: {types}.',
+  'Поиск пойдёт по колонкам: {columns}.': 'The search will use the columns: {columns}.',
+  'Исходный список и список результатов не могут быть одним и тем же списком.': 'The source list and the results list cannot be the same list.',
+  'В списке результатов уже есть данные: {n} {rows}.': 'The results list already has data: {n} {rows}.',
+  'Очистить список результатов': 'Clear the results list',
+  'Дописать результаты поиска в конец без проверки уникальности строк': 'Append the search results at the end without checking rows for uniqueness',
+  'Выберите, что делать с имеющимися строками.': 'Choose what to do with the existing rows.',
+  'исходный': 'source',
 };
 
 export default en;

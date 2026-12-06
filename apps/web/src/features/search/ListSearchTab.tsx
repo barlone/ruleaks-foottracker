@@ -1,24 +1,30 @@
 import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
-import { ArrowDownToLine, ArrowUpFromLine, ExternalLink, Table2 } from 'lucide-react';
-import type { DataListSummary } from '@ft/shared';
+import clsx from 'clsx';
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, ExternalLink, OctagonX, SearchCheck, Table2 } from 'lucide-react';
+import { LIST_SEARCH_KINDS, listSearchColumns, type DataListSummary } from '@ft/shared';
 import { VisibilityTag } from '../../components/Sharing.tsx';
 import { Card, Empty, Select, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { t, tn } from '../../lib/i18n.ts';
 import { ColumnChips } from '../lists/ColumnChips.tsx';
+import { columnTitle, columnTypeLabel } from '../lists/lists.ts';
+import type { ListTargetMode } from './listSearch.ts';
 
 // Вкладка «Поиск списком» поиска по атрибутам: значения для поиска берутся из одного списка раздела «Списки»,
-// найденное пишется в другой. Пока здесь только выбор обоих списков; сам пакетный поиск — следующим шагом.
+// найденное пишется в другой. Пока здесь только выбор обоих списков и их проверка; сам пакетный поиск — следующим шагом.
 
 export function ListSearchTab({
-  sourceId, targetId, onSource, onTarget,
+  sourceId, targetId, targetMode, onSource, onTarget, onTargetMode,
 }: {
   sourceId: string;
   targetId: string;
+  /** Что делать со строками непустого списка результатов; null — ещё не выбрано. */
+  targetMode: ListTargetMode | null;
   onSource: (id: string) => void;
   onTarget: (id: string) => void;
+  onTargetMode: (mode: ListTargetMode) => void;
 }) {
   const lists = trpc.lists.list.useQuery({ scope: 'all' });
   const all = lists.data ?? [];
@@ -39,6 +45,9 @@ export function ListSearchTab({
     );
   }
 
+  const searchColumns = source ? listSearchColumns(source.columns) : [];
+  const sameList = !!source && !!target && source.id === target.id;
+
   return (
     <div className="space-y-6">
       <ListPicker
@@ -48,7 +57,20 @@ export function ListSearchTab({
         lists={all}
         value={source}
         onChange={onSource}
-      />
+      >
+        {source && !source.rowCount && <Note tone="danger">{t('Исходный список пуст — искать нечего.')}</Note>}
+        {source && !searchColumns.length && (
+          <Note tone="danger">
+            {t('В исходном списке нет колонок с атрибутами, по которым идёт поиск. Нужна хотя бы одна колонка такого типа: {types}.', {
+              types: [...new Set(Object.keys(LIST_SEARCH_KINDS).map(columnTypeLabel))].join(', '),
+            })}
+          </Note>
+        )}
+        {source && source.rowCount > 0 && searchColumns.length > 0 && (
+          <Note tone="ok">{t('Поиск пойдёт по колонкам: {columns}.', { columns: searchColumns.map(columnTitle).join(', ') })}</Note>
+        )}
+      </ListPicker>
+
       <ListPicker
         title={t('Список результатов')}
         icon={<ArrowDownToLine size={13} />}
@@ -56,14 +78,30 @@ export function ListSearchTab({
         lists={writable}
         value={target}
         onChange={onTarget}
-        warning={target && source && target.id === source.id ? t('Это тот же список, что и исходный: найденное допишется в него.') : null}
-      />
+        disabledId={source?.id}
+      >
+        {sameList && <Note tone="danger">{t('Исходный список и список результатов не могут быть одним и тем же списком.')}</Note>}
+        {target && !sameList && target.rowCount > 0 && (
+          <>
+            <Note tone="warn">
+              {t('В списке результатов уже есть данные: {n} {rows}.', { n: target.rowCount, rows: tn(target.rowCount, 'строка|строки|строк') })}
+            </Note>
+            <div className="mt-3 space-y-2 text-sm">
+              <ModeRadio value="clear" mode={targetMode} onChange={onTargetMode}>{t('Очистить список результатов')}</ModeRadio>
+              <ModeRadio value="append" mode={targetMode} onChange={onTargetMode}>
+                {t('Дописать результаты поиска в конец без проверки уникальности строк')}
+              </ModeRadio>
+              {!targetMode && <div className="font-mono text-[11px] text-mute">{t('Выберите, что делать с имеющимися строками.')}</div>}
+            </div>
+          </>
+        )}
+      </ListPicker>
     </div>
   );
 }
 
 function ListPicker({
-  title, icon, hint, lists, value, onChange, warning,
+  title, icon, hint, lists, value, onChange, disabledId, children,
 }: {
   title: string;
   icon: ReactNode;
@@ -71,7 +109,10 @@ function ListPicker({
   lists: DataListSummary[];
   value: DataListSummary | null;
   onChange: (id: string) => void;
-  warning?: string | null;
+  /** Список, который здесь выбрать нельзя (исходный — в списке результатов). */
+  disabledId?: string;
+  /** Проверки выбранного списка. */
+  children?: ReactNode;
 }) {
   return (
     <Card className="animate-fade-up" title={<>{icon} {title}</>}>
@@ -80,8 +121,9 @@ function ListPicker({
         <Select value={value?.id ?? ''} onChange={(e) => onChange(e.target.value)} className="w-full md:max-w-xl">
           <option value="">{t('— выберите список —')}</option>
           {lists.map((l) => (
-            <option key={l.id} value={l.id}>
+            <option key={l.id} value={l.id} disabled={l.id === disabledId && l.id !== value?.id}>
               {l.title} · {l.rowCount} {tn(l.rowCount, 'строка|строки|строк')}
+              {l.id === disabledId ? ` · ${t('исходный')}` : ''}
             </option>
           ))}
         </Select>
@@ -106,7 +148,27 @@ function ListPicker({
           </div>
         </div>
       )}
-      {warning && <Tag tone="warn" className="mt-3">{warning}</Tag>}
+      {children}
     </Card>
+  );
+}
+
+/** Итог проверки выбранного списка: danger — так искать нельзя, warn — можно, но с выбором, ok — всё в порядке. */
+function Note({ tone, children }: { tone: 'danger' | 'warn' | 'ok'; children: ReactNode }) {
+  const Icon = tone === 'danger' ? OctagonX : tone === 'warn' ? AlertTriangle : SearchCheck;
+  return (
+    <div className={clsx('mt-3 flex items-start gap-2 text-sm', tone === 'danger' ? 'text-danger' : tone === 'warn' ? 'text-warn' : 'text-dim')}>
+      <Icon size={15} className={clsx('mt-0.5 shrink-0', tone === 'ok' && 'text-mint')} />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+function ModeRadio({ value, mode, onChange, children }: { value: ListTargetMode; mode: ListTargetMode | null; onChange: (m: ListTargetMode) => void; children: ReactNode }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-2">
+      <input type="radio" name="list-target-mode" checked={mode === value} onChange={() => onChange(value)} className="accent-[var(--color-mint)]" />
+      {children}
+    </label>
   );
 }

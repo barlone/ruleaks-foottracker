@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Id } from './domain.ts';
+import { Id, type ListSearchPreset } from './domain.ts';
 import { attrValueKey } from './itemIdentity.ts';
 import {
   LIST_MAX_CELL, LIST_TEXTLIST, joinTextList, listConditionColumns, listRowAdmitted, listSearchVariants, textListItemText,
@@ -15,15 +15,56 @@ import { LEAK_FIELDS, parseNameQuery, type LeakCard, type LeakField, type LeakTu
 export const ListTargetMode = z.enum(['clear', 'append']);
 export type ListTargetMode = z.infer<typeof ListTargetMode>;
 
+/** Связка условия фильтра с предыдущим условием того же уровня; у первого в списке не действует. */
+export const ListRowJoin = z.enum(['and', 'or']);
+export type ListRowJoin = z.infer<typeof ListRowJoin>;
+
 /**
- * Условие фильтра строк результата — строка дописывается в список результатов, только если выполнены все:
- * возраст (по колонке даты рождения) больше / меньше years полных лет; колонка пуста / заполнена.
+ * Фильтр строк результата — дерево условий: строка дописывается в список результатов, только если оно выполнено.
+ * Условие: возраст (по колонке даты рождения) больше / меньше years полных лет; колонка пуста / заполнена;
+ * колонка содержит хотя бы одно из слов words — целым словом, без учёта регистра (listCellHasWord).
+ * Группа — условия в скобках. У каждого условия и группы — связка с предыдущим («И» / «ИЛИ»); «И» связывает
+ * сильнее «ИЛИ» (как в логике и в SQL), иной порядок задаётся группой.
  */
-export const ListRowCheck = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('age'), op: z.enum(['gt', 'lt']), years: z.number().int().min(0).max(150) }),
-  z.object({ kind: z.literal('column'), op: z.enum(['empty', 'filled']), columnId: Id }),
-]);
-export type ListRowCheck = z.infer<typeof ListRowCheck>;
+export type ListRowCheck =
+  | { kind: 'age'; join: ListRowJoin; op: 'gt' | 'lt'; years: number }
+  | { kind: 'column'; join: ListRowJoin; op: 'empty' | 'filled'; columnId: string }
+  | { kind: 'words'; join: ListRowJoin; columnId: string; words: string[] }
+  | { kind: 'group'; join: ListRowJoin; rules: ListRowCheck[] };
+
+/** Сколько групп может быть вложено одна в другую и сколько условий и групп всего в фильтре. */
+export const LIST_CHECK_DEPTH = 3;
+export const LIST_CHECK_MAX = 60;
+
+/** Сколько слов в условии «колонка содержит» и предельная длина слова. */
+export const LIST_CHECK_WORDS_MAX = 50;
+export const LIST_CHECK_WORD_MAX = 64;
+
+const rowCheckLeaves = [
+  z.object({ kind: z.literal('age'), join: ListRowJoin, op: z.enum(['gt', 'lt']), years: z.number().int().min(0).max(150) }),
+  z.object({ kind: z.literal('column'), join: ListRowJoin, op: z.enum(['empty', 'filled']), columnId: Id }),
+  z.object({ kind: z.literal('words'), join: ListRowJoin, columnId: Id, words: z.array(z.string().trim().min(1).max(LIST_CHECK_WORD_MAX)).min(1).max(LIST_CHECK_WORDS_MAX) }),
+] as const;
+
+// Схема разворачивается на LIST_CHECK_DEPTH уровней, а не описывается рекурсивно: глубина вложенности ограничена
+// самой схемой, и запрос с тысячей вложенных групп отвергается разбором, а не переполняет стек.
+export const ListRowCheck: z.ZodType<ListRowCheck> = (() => {
+  let node: z.ZodType<ListRowCheck> = z.discriminatedUnion('kind', [...rowCheckLeaves]);
+  for (let level = 0; level < LIST_CHECK_DEPTH; level++) {
+    const group = z.object({ kind: z.literal('group'), join: ListRowJoin, rules: z.array(node).min(1).max(20) });
+    node = z.discriminatedUnion('kind', [...rowCheckLeaves, group]);
+  }
+  return node;
+})();
+
+/** Все условия дерева (без групп) — для проверок применимости. */
+export function listCheckLeaves(checks: readonly ListRowCheck[]): Exclude<ListRowCheck, { kind: 'group' }>[] {
+  return checks.flatMap((c) => (c.kind === 'group' ? listCheckLeaves(c.rules) : [c]));
+}
+
+/** Сколько в дереве условий и групп. */
+export const listChecksCount = (checks: readonly ListRowCheck[]): number =>
+  checks.reduce((n, c) => n + 1 + (c.kind === 'group' ? listChecksCount(c.rules) : 0), 0);
 
 /** Запуск «Поиска списком» (listSearch.start). */
 export const ListSearchRequest = z.object({
@@ -43,19 +84,33 @@ export const ListSearchRequest = z.object({
   columns: z.array(Id).min(1).max(50),
   /** Колонка — текстовый список → поле ответа шлюза, значения которого она собирает. */
   mapping: z.record(Id, z.string().max(32)),
-  /** Фильтр строк результата: в список попадают только строки, прошедшие все условия. */
-  checks: z.array(ListRowCheck).max(20).default([]),
+  /**
+   * Колонка-флаг исходного списка: флаг поднимается у строки, по которой поиск прошёл без потерь (listMarkColumns).
+   * null — строки исходного списка не отмечаются.
+   */
+  markColumnId: Id.nullable().default(null),
+  /** Фильтр строк результата: в список попадают только строки, для которых выполнено дерево условий. */
+  checks: z.array(ListRowCheck).max(20).refine((x) => listChecksCount(x) <= LIST_CHECK_MAX).default([]),
 });
 export type ListSearchRequest = z.infer<typeof ListSearchRequest>;
+
+/** Параметры сохранённого набора; null — набор устарел: под нынешнюю схему запроса он уже не подходит. */
+export function listPresetParams(preset: Pick<ListSearchPreset, 'params'>): ListSearchRequest | null {
+  const parsed = ListSearchRequest.safeParse(preset.params);
+  return parsed.success ? parsed.data : null;
+}
 
 /** Ход и итог задания «Поиск списком» — что видит страница. */
 export interface ListSearchJobView {
   id: string;
-  state: 'running' | 'done' | 'failed' | 'cancelled';
+  /** queued — ждёт свободного исполнителя (или продолжения после перезапуска сервера). */
+  state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
   sourceId: string;
   sourceTitle: string;
   targetId: string;
   targetTitle: string;
+  /** Сколько строк исходного списка отмечено флагом «обработано» (markColumnId). */
+  marked: number;
   /** Строк исходного списка, по которым идёт поиск (пропущенные отбором не входят), и сколько из них обработано. */
   total: number;
   done: number;
@@ -75,6 +130,10 @@ export interface ListSearchJobView {
   startedAt: string;
   finishedAt: string | null;
 }
+
+/** Задание не закончено: идёт или ждёт в очереди. */
+export const listSearchActive = (job: Pick<ListSearchJobView, 'state'> | null | undefined): boolean =>
+  job?.state === 'running' || job?.state === 'queued';
 
 // ---------- Колонки списка результатов ----------
 
@@ -164,8 +223,9 @@ export function listRowQueries(row: ListRow, variants: readonly ListSearchVarian
   return out;
 }
 
-/** Строка исходного списка, отобранная в поиск: её номер в списке (с 1) и поиски по ней. */
+/** Строка исходного списка, отобранная в поиск: её id, номер в списке (с 1) и поиски по ней. */
 export interface PlannedListRow {
+  id: string;
   pos: number;
   queries: ListRowQuery[];
 }
@@ -184,7 +244,7 @@ export function planListRows(
   for (let i = Math.max(0, (filter.start ?? 1) - 1); i < rows.length; i++) {
     if (filter.count !== null && out.length >= filter.count) break;
     const queries = listRowAdmitted(rows[i]!, filter.cond) ? listRowQueries(rows[i]!, variants) : [];
-    if (queries.length) out.push({ pos: i + 1, queries });
+    if (queries.length) out.push({ id: rows[i]!.id, pos: i + 1, queries });
     else skipped++;
   }
   return { rows: out, skipped };
@@ -195,6 +255,9 @@ export function chosenListVariants(columns: readonly Pick<ListColumn, 'id' | 'ty
   const want = new Set(ids);
   return listSearchVariants(columns).filter((v) => want.has(v.id));
 }
+
+/** Колонки исходного списка, которыми можно отмечать обработанные строки, — флаги. */
+export const listMarkColumns = <T extends Pick<ListColumn, 'type'>>(columns: readonly T[]): T[] => columns.filter((c) => c.type === 'flag');
 
 /** Колонка условия допуска строки существует и годится (флаг или цветовая метка). */
 export const listConditionValid = (columns: readonly Pick<ListColumn, 'id' | 'type'>[], columnId: string): boolean =>
@@ -220,23 +283,70 @@ export function listAge(cell: string | undefined, now: Date): number | null {
  * ссылается на колонку, которую поиск не заполняет (она пуста у всех строк). null — всё применимо.
  */
 export function listChecksProblem(checks: readonly ListRowCheck[], cols: readonly ListResultColumn[]): 'age' | 'column' | null {
-  if (checks.some((c) => c.kind === 'age') && !listAgeColumn(cols)) return 'age';
-  if (checks.some((c) => c.kind === 'column' && !cols.some((x) => x.id === c.columnId))) return 'column';
+  const leaves = listCheckLeaves(checks);
+  if (leaves.some((c) => c.kind === 'age') && !listAgeColumn(cols)) return 'age';
+  if (leaves.some((c) => c.kind !== 'age' && !cols.some((x) => x.id === c.columnId))) return 'column';
   return null;
 }
 
+/** Текст → слова через пробел, с пробелами по краям: строчные, «ё» = «е», всё, что не буква и не цифра, — граница слова. */
+const wordLine = (s: string): string => ` ${s.toLowerCase().replaceAll('ё', 'е').split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `; // i18n-ignore
+
+/** Список слов из строки «через запятую»: без пустых и повторов (сравнение — как при поиске слова). */
+export function listCheckWords(text: string): string[] {
+  const seen = new Set<string>();
+  return text.split(/[,;\n]/).map((w) => w.trim()).filter((w) => {
+    const key = wordLine(w);
+    if (key === '  ' || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /**
- * Проходит ли строка результата (ячейки по id колонки) все условия фильтра. Возраст — строго больше / меньше;
- * строка без даты рождения условие по возрасту не проходит: проверить его не по чему.
+ * Есть ли в ячейке хотя бы одно из слов — именно словом, а не частью слова («Казань» не находится в «Казанькова»),
+ * без учёта регистра. Слово из нескольких частей («mail.ru», «Набережные Челны») ищется как эти слова подряд.
+ */
+export function listCellHasWord(cell: string | undefined, words: readonly string[]): boolean {
+  if (!cell) return false;
+  const line = wordLine(cell);
+  return words.some((w) => {
+    const key = wordLine(w);
+    return key !== '  ' && line.includes(key);
+  });
+}
+
+/**
+ * Список условий одного уровня делится связками «ИЛИ» на цепочки «И»: он выполнен, если выполнена хотя бы одна
+ * цепочка целиком («И» связывает сильнее «ИЛИ»). Связка первого условия не действует; пустой список выполнен.
+ */
+export function listRulesHold<T extends { join: ListRowJoin }>(rules: readonly T[], holds: (rule: T) => boolean): boolean {
+  let chain = true;
+  for (const [i, rule] of rules.entries()) {
+    if (i > 0 && rule.join === 'or') {
+      if (chain) return true;
+      chain = true;
+    }
+    if (chain) chain = holds(rule);
+  }
+  return chain;
+}
+
+/**
+ * Проходит ли строка результата (ячейки по id колонки) фильтр. Возраст — строго больше / меньше; строка без даты
+ * рождения условие по возрасту не проходит: проверить его не по чему.
  */
 export function listRowPasses(cells: Readonly<Record<string, string>>, checks: readonly ListRowCheck[], cols: readonly ListResultColumn[], now: Date): boolean {
   if (!checks.length) return true;
   const ageColumn = listAgeColumn(cols);
   const age = ageColumn ? listAge(cells[ageColumn.id], now) : null;
-  return checks.every((c) => {
+  const holds = (c: ListRowCheck): boolean => {
+    if (c.kind === 'group') return listRulesHold(c.rules, holds);
     if (c.kind === 'column') return (c.op === 'filled') === !!cells[c.columnId];
+    if (c.kind === 'words') return listCellHasWord(cells[c.columnId], c.words);
     return age !== null && (c.op === 'gt' ? age > c.years : age < c.years);
-  });
+  };
+  return listRulesHold(checks, holds);
 }
 
 // ---------- Свёртка записей утечек в строки списка результатов ----------

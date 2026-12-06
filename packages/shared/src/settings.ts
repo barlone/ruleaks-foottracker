@@ -3,6 +3,7 @@ import { UserSettings, type UserSettingsPatch } from './domain.ts';
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   theme: 'dark',
   lang: 'ru',
+  listSearchPresets: [],
 };
 
 /** Записанные ключи → полные настройки. Ключ, не прошедший схему (устарел, сменился тип), считается не заданным. */
@@ -21,7 +22,8 @@ export function settingsChanges(patch: UserSettingsPatch): { set: Record<string,
   const set: Record<string, unknown> = {};
   const reset: string[] = [];
   for (const [key, value] of Object.entries(patch)) {
-    if (value === DEFAULT_USER_SETTINGS[key as keyof UserSettings]) reset.push(key);
+    // Сравнение по содержимому: значение по умолчанию бывает и списком (пустым).
+    if (JSON.stringify(value) === JSON.stringify(DEFAULT_USER_SETTINGS[key as keyof UserSettings])) reset.push(key);
     else set[key] = value;
   }
   return { set, reset };

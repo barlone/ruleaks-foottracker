@@ -71,10 +71,28 @@ export const Theme = z.enum(['dark', 'light']);
 /** Язык интерфейса (apps/web/src/lib/i18n.ts). Отчёты PDF/Excel и сами данные не переводятся. */
 export const Lang = z.enum(['ru', 'en', 'uk']);
 
+/** Сколько наборов параметров «Поиска списком» хранит пользователь и предел размера одного набора (JSON, знаков). */
+export const LIST_SEARCH_PRESETS_MAX = 30;
+export const LIST_SEARCH_PRESET_MAX_JSON = 16_000;
+
+/**
+ * Сохранённые параметры «Поиска списком» — личные, лежат в настройках пользователя. params — запрос на запуск
+ * (ListSearchRequest) на момент сохранения. Здесь он не разбирается: сервер его только хранит, а запуск поиска
+ * проверяет запрос сам; набор, который перестал подходить под схему запроса, не ломает остальные настройки —
+ * страница покажет его устаревшим (listPresetParams в listSearch.ts).
+ */
+export const ListSearchPreset = z.object({
+  id: Id,
+  title: z.string().trim().min(1).max(80),
+  savedAt: z.string().max(40),
+  params: z.record(z.string(), z.unknown()).refine((p) => JSON.stringify(p).length <= LIST_SEARCH_PRESET_MAX_JSON, 'PRESET_TOO_LARGE'),
+});
+
 /** Новая настройка = поле здесь + значение в DEFAULT_USER_SETTINGS. */
 export const UserSettings = z.object({
   theme: Theme,
   lang: Lang,
+  listSearchPresets: z.array(ListSearchPreset).max(LIST_SEARCH_PRESETS_MAX),
 });
 
 /** Изменение настроек: только переданные ключи, остальные остаются как есть. */
@@ -502,6 +520,7 @@ export type Source = z.infer<typeof Source>;
 export type Access = z.infer<typeof Access>;
 export type Theme = z.infer<typeof Theme>;
 export type Lang = z.infer<typeof Lang>;
+export type ListSearchPreset = z.infer<typeof ListSearchPreset>;
 export type UserSettings = z.infer<typeof UserSettings>;
 export type UserSettingsPatch = z.infer<typeof UserSettingsPatch>;
 export type User = z.infer<typeof User>;

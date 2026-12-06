@@ -10,6 +10,8 @@ import { registerScanFiles } from './scan-files.ts';
 import { registerSameOriginGuard } from './same-origin.ts';
 import { registerArchiveFiles } from './archive-files.ts';
 import { initArchiveJobs } from './archive/jobs.ts';
+import { listSearchHandler } from './search/listSearch.ts';
+import { startTasks, stopTasks } from './tasks/runner.ts';
 import { makeCreateContext } from './trpc.ts';
 import { appVersion, versionLine } from './version.ts';
 import { alert, errorLine, finalAlert, startAlerter } from './alerting.ts';
@@ -77,6 +79,20 @@ await registerGeoFiles(app, deps);
 registerScanFiles(app, deps);
 initArchiveJobs(deps, appConfig.siteArchive);
 registerArchiveFiles(app, deps);
+// Длительные задания: исполнитель подхватывает и незавершённые задания прошлого запуска.
+startTasks(deps, [listSearchHandler(deps)], (m) => app.log.info(m));
+
+// Штатная остановка (systemd, Ctrl+C): задания возвращаются в очередь и после запуска идут дальше сразу, а не по
+// истечении аренды. Без обработчика процесс по сигналу завершился бы так же, только молча.
+let exiting = false;
+for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(sig, () => {
+    if (exiting) return;
+    exiting = true;
+    app.log.info(`остановка по ${sig}`);
+    void stopTasks().finally(() => process.exit(0));
+  });
+}
 
 app.get('/health', async () => ({ ok: true, ...appVersion }));
 

@@ -27,6 +27,8 @@ import { PgInvestigations } from './adapters/postgres/investigations.ts';
 import { PgTags } from './adapters/postgres/tags.ts';
 import { PgRelations } from './adapters/postgres/relations.ts';
 import { PgLists } from './adapters/postgres/lists.ts';
+import { PgTasks } from './adapters/postgres/tasks.ts';
+import { MemoryTasks } from './adapters/memory/tasks.ts';
 import { PgNotifier } from './adapters/postgres/notifications.ts';
 import { LogNotifier } from './adapters/memory/notifier.ts';
 
@@ -40,11 +42,12 @@ import { LogNotifier } from './adapters/memory/notifier.ts';
 //   [config]     site-archive → HttpSiteArchiver (служба RuLeaks.ArchiveBox; без [site-archive] api-key —
 //                DemoSiteArchiver), иначе архивов страниц нет;
 //   [project-db] enabled → PostgreSQL: пользователи, сессии, история поиска, досье, расследования, списки,
+//                         очередь длительных заданий (tasks — переживают перезапуск сервера),
 //                         уведомления через бота (bot_notifications, только auth = internal);
 //                         иначе — память с демо-данными (сбрасывается при перезапуске).
 export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Promise<Deps> {
   const project = cfg.projectDb.enabled ? await openProjectStore(cfg, log) : null;
-  const store = project?.store ?? memoryStore();
+  const store = project?.store ?? memoryStore(cfg.auth.mode === 'internal' ? new LogNotifier(log) : null);
 
   if (cfg.auth.mode !== 'internal') {
     const { tgId, displayName } = cfg.auth.user;
@@ -71,9 +74,10 @@ const drive = (cfg: AppConfig, store: Store) =>
   !cfg.siteArchive.enabled ? null
     : cfg.drive.clientId ? new HttpDriveStorage(cfg.drive, store.driveAccounts) : new DemoDriveStorage(store.driveAccounts, cfg.drive.folderName, DRIVE_CALLBACK_PATH);
 
-type Store = Pick<Deps, 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'lists'>;
+type Store = Pick<Deps, 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'lists' | 'tasks'>;
 
-function memoryStore(): Store {
+/** notifier — куда задания в памяти шлют уведомление об итоге (в базе оно пишется вместе с итогом). */
+function memoryStore(notifier: Deps['notifier']): Store {
   const tags = new MemoryTags();
   return {
     tags,
@@ -85,6 +89,7 @@ function memoryStore(): Store {
     investigations: new MemoryInvestigations(tags),
     driveAccounts: new MemoryDriveAccounts(),
     lists: new MemoryLists(tags),
+    tasks: new MemoryTasks(notifier),
   };
 }
 
@@ -114,6 +119,7 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     relations: new PgRelations(pool),
     driveAccounts: new PgDriveAccounts(pool),
     lists: new PgLists(pool),
+    tasks: new PgTasks(pool),
   };
   return { store, userAccess: new PgUserAccess(pool), notifier: new PgNotifier(pool) };
 }

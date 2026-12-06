@@ -51,6 +51,8 @@ export function AttrSearchPage() {
   const [jobId, setJobId] = useState<string | null>(null);
   // «Поиск списком»: исходный список и список результатов (раздел «Списки»).
   const [listSetup, setListSetup] = useState<ListSetup>(EMPTY_LIST_SETUP);
+  // Место справа в строке вкладок, куда вкладка «Поиск списком» ставит свои кнопки (сохранить / загрузить параметры).
+  const [listTools, setListTools] = useState<HTMLElement | null>(null);
   const utils = trpc.useUtils();
   const tab = params.tab ?? 'interactive';
   const setTab = (next: 'interactive' | 'list') => void navigate({ search: (prev) => ({ ...prev, tab: next === 'list' ? next : undefined }) });
@@ -141,10 +143,11 @@ export function AttrSearchPage() {
               <Icon size={15} /> {t(label)}
             </button>
           ))}
+          <div ref={setListTools} className="ml-auto flex items-center gap-1.5 self-center" />
         </nav>
 
         {tab === 'list' && (
-          <ListSearchTab setup={listSetup} onSetup={setListSetup} canSearch={!!me.data?.access.active} />
+          <ListSearchTab setup={listSetup} onSetup={setListSetup} canSearch={!!me.data?.access.active} toolsSlot={listTools} />
         )}
 
         <Card className={clsx('animate-fade-up', (full || tab !== 'interactive') && 'hidden')}>

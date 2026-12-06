@@ -398,6 +398,80 @@ export interface UserNotifier {
   notify(userId: string, msg: BotNotification): Promise<void>;
 }
 
+// ---------- Длительные задания ----------
+
+export type TaskState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+/** Длительное задание (таблица tasks) без плана: план читается отдельно — он бывает в мегабайты. */
+export interface Task {
+  id: string;
+  /** Вид задания — по нему исполнитель находит обработчик ('list-search'). */
+  kind: string;
+  ownerId: string;
+  state: TaskState;
+  /** Что зафиксировано на старте; схему знает обработчик вида. */
+  params: unknown;
+  /** Счётчики для страницы и точка продолжения; схему знает обработчик вида. */
+  progress: unknown;
+  /** Почему остановилось (failed) — по-русски, как отвечает сервер. */
+  error: string | null;
+  /** Сколько раз подряд задание подхватывали после падения исполнителя без продвижения. */
+  attempts: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+/** У владельца уже есть незавершённое задание этого вида. */
+export class TaskBusy extends Error {
+  constructor() {
+    super('TASK_BUSY');
+  }
+}
+
+/** Чем закончилось задание: запись итога (TaskRepo.finish). */
+export interface TaskEnd {
+  state: 'done' | 'failed' | 'cancelled';
+  error: string | null;
+  progress: unknown;
+}
+
+/**
+ * Очередь длительных заданий: adapters/postgres/tasks.ts при [project-db] (задание переживает перезапуск сервера),
+ * иначе adapters/memory/tasks.ts. Исполнитель (tasks/runner.ts) берёт задание в аренду и продлевает её, пока
+ * работает; задание с истёкшей арендой достаётся следующему захвату. Все записи исполнителя идут с его именем:
+ * задание, которое уже перехватили, он изменить не может.
+ */
+export interface TaskRepo {
+  /** Новое задание в очереди. У владельца уже есть незавершённое этого вида — TaskBusy. */
+  create(t: Pick<Task, 'id' | 'kind' | 'ownerId' | 'params' | 'progress'> & { plan: unknown }): Promise<Task>;
+  /** Последнее задание владельца этого вида; null — нет или его итог убран (dismiss). */
+  latest(ownerId: string, kind: string): Promise<Task | null>;
+  /**
+   * Захват: до limit заданий этих видов — из очереди и идущих с истёкшей арендой (такому растёт attempts) —
+   * в порядке постановки. Захваченные — running с арендой на leaseMs.
+   */
+  claim(runner: string, kinds: readonly string[], limit: number, leaseMs: number): Promise<Task[]>;
+  /** План задания (снимок работы, записанный при создании); null — задания нет или оно завершено. */
+  plan(id: string): Promise<unknown>;
+  /**
+   * Продлевает аренду; с progress — ещё и записывает ход (и обнуляет attempts: задание продвинулось).
+   * cancel — владелец просил отменить, lost — задание больше не этого исполнителя.
+   */
+  beat(id: string, runner: string, leaseMs: number, progress?: unknown): Promise<'ok' | 'cancel' | 'lost'>;
+  /**
+   * Итог задания; план стирается. notify — сообщение владельцу через бота: ставится в очередь вместе с итогом
+   * (одной транзакцией — не теряется и не дублируется). false — задание уже не этого исполнителя, ничего не записано.
+   */
+  finish(id: string, runner: string, end: TaskEnd, notify?: BotNotification): Promise<boolean>;
+  /** Штатная остановка исполнителя: его задания возвращаются в очередь и продолжатся с записанного хода (с флагом отмены — отменяются). */
+  release(runner: string): Promise<void>;
+  /** Отмена владельцем: задание из очереди отменяется сразу (cancelled), идущему ставится флаг (requested). */
+  cancel(id: string, ownerId: string): Promise<'cancelled' | 'requested' | null>;
+  /** Убирает итог завершённого задания со страницы. */
+  dismiss(id: string, ownerId: string): Promise<boolean>;
+}
+
 export interface Deps {
   /** При [config] auth = none | password-sha256 — SoloBridge (без бота, подписка не проверяется). */
   bot: BotBridge;
@@ -421,6 +495,7 @@ export interface Deps {
   tags: TagRepo;
   relations: RelationRepo;
   lists: DataListRepo;
+  tasks: TaskRepo;
 }
 
 /** Конфликт версий (оптимистичная блокировка) — роутер превращает в CONFLICT. */

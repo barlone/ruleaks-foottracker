@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from '@tanstack/react-router';
 import clsx from 'clsx';
-import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, Columns3, ExternalLink, Filter, ListFilter, ListOrdered, OctagonX, Plus, Search as SearchIcon, SearchCheck, Table2, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, Columns3, ExternalLink, Filter, Group, ListFilter, ListOrdered, OctagonX, Plus, Search as SearchIcon, SearchCheck, Table2, Ungroup, X } from 'lucide-react';
 import {
-  LEAK_FIELDS, LIST_SEARCH_KINDS, LIST_TEXTLIST, SEARCH_KINDS, TAG_COLORS, listChecksProblem, listConditionColumns, listResultColumns, listSearchColumns,
-  listSearchVariants,
-  type DataListSummary, type LeakField, type ListColumn, type ListRowFilter, type ListSearchJobView, type ListSearchVariant, type ListTargetMode,
+  LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_SEARCH_KINDS, LIST_TEXTLIST, SEARCH_KINDS, TAG_COLORS, listChecksProblem, listConditionColumns, listConditionValid,
+  listMarkColumns, listResultColumns, listSearchActive, listSearchColumns, listSearchVariants,
+  type DataListSummary, type LeakField, type ListColumn, type ListRowFilter, type ListRowJoin, type ListSearchJobView, type ListSearchRequest, type ListSearchVariant, type ListTargetMode,
 } from '@ft/shared';
 import { ColorMark } from '../../components/ColorMark.tsx';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
@@ -17,7 +18,11 @@ import { toast } from '../../lib/toast.ts';
 import { t, tn, tx } from '../../lib/i18n.ts';
 import { ColumnChips } from '../lists/ColumnChips.tsx';
 import { columnTitle, columnTypeLabel } from '../lists/lists.ts';
-import { effectiveMapping, listChecks, type ListCheckDraft, type ListSetup } from './listSearch.ts';
+import {
+  addToGroup, checkIds, checkWords, editCheck, effectiveMapping, groupChecks, listChecks, newCheckDraft, resetCheckColumns, setupFromRequest, ungroupCheck,
+  type ListCheckDraft, type ListSetup,
+} from './listSearch.ts';
+import { ListPresetButtons } from './ListPresets.tsx';
 import { chip } from './chip.ts';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
@@ -25,22 +30,27 @@ import { attrGlyph } from '../../lib/attrGlyphs.ts';
 
 // Вкладка «Поиск списком» поиска по атрибутам: значения для поиска берутся из одного списка раздела «Списки»,
 // найденное сворачивается в строки и пишется в другой. Здесь — выбор и проверка обоих списков, настройки и запуск;
-// сам поиск идёт заданием на сервере (listSearch.*), страница показывает его ход и итог.
+// сам поиск идёт заданием на сервере (listSearch.*), страница показывает его ход и итог. Задание от страницы не
+// зависит: оно ждёт в очереди, если исполнитель занят, переживает перезапуск сервера, а по окончании долгого поиска
+// бот присылает сообщение.
 
-export function ListSearchTab({ setup, onSetup, canSearch }: {
+export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
   setup: ListSetup;
   onSetup: (next: ListSetup) => void;
   /** Доступ активен: без него поиск не запускается. */
   canSearch: boolean;
+  /** Место в строке вкладок страницы для кнопок «сохранить / загрузить параметры». */
+  toolsSlot: HTMLElement | null;
 }) {
   const utils = trpc.useUtils();
   const lists = trpc.lists.list.useQuery({ scope: 'all' });
   const current = trpc.listSearch.current.useQuery(undefined, {
-    refetchInterval: (q) => (q.state.data?.state === 'running' ? 2000 : false),
+    refetchInterval: (q) => (listSearchActive(q.state.data) ? 2000 : false),
     refetchIntervalInBackground: true,
   });
   const job = current.data ?? null;
-  const running = job?.state === 'running';
+  /** Поиск не закончен: идёт или ждёт в очереди. */
+  const running = listSearchActive(job);
   // Окно хода поиска свёрнуто: поиск идёт дальше, его состояние — в боксе над настройками.
   const [hidden, setHidden] = useState(false);
   const start = trpc.listSearch.start.useMutation({
@@ -53,10 +63,10 @@ export function ListSearchTab({ setup, onSetup, canSearch }: {
   const cancel = trpc.listSearch.cancel.useMutation({ onSettled: () => void utils.listSearch.current.invalidate() });
   const dismiss = trpc.listSearch.dismiss.useMutation({ onSettled: () => void utils.listSearch.current.invalidate() });
   // Поиск закончился — число строк в списках и сам список результатов в кэше устарели.
-  const jobState = job?.state;
+  const finished = !!job && !running;
   useEffect(() => {
-    if (jobState && jobState !== 'running') void utils.lists.invalidate();
-  }, [jobState, utils]);
+    if (finished) void utils.lists.invalidate();
+  }, [finished, utils]);
 
   const all = lists.data ?? [];
   // В список результатов пишет сам поиск — годятся только списки, которые можно править.
@@ -79,7 +89,10 @@ export function ListSearchTab({ setup, onSetup, canSearch }: {
 
   const searchColumns = source ? listSearchColumns(source.columns) : [];
   const allVariants = source ? listSearchVariants(source.columns) : [];
-  const variants = setup.variants ?? new Set(allVariants.filter((v) => v.defaultOn).map((v) => v.id));
+  // Отмеченные варианты — только существующие: в загруженных параметрах могут быть варианты по колонкам, которых уже нет.
+  const variants = setup.variants
+    ? new Set(allVariants.filter((v) => setup.variants!.has(v.id)).map((v) => v.id))
+    : new Set(allVariants.filter((v) => v.defaultOn).map((v) => v.id));
   const sameList = !!source && !!target && source.id === target.id;
   const targetColumns = setup.targetColumns ?? new Set(target?.columns.map((c) => c.id));
   const mapping = target ? effectiveMapping(target.columns, setup.mapping) : {};
@@ -94,41 +107,54 @@ export function ListSearchTab({ setup, onSetup, canSearch }: {
   const checks = listChecks(setup.checks);
   const checksProblem = checks ? listChecksProblem(checks, resultColumns) : null;
 
-  // Что мешает запустить поиск — первая причина показывается рядом с кнопкой.
-  const problems = [
-    !canSearch && t('Доступ неактивен — поиск недоступен.'),
-    running && t('Поиск списком уже идёт — дождитесь его или отмените.'),
+  // Что не настроено — пока список не пуст, параметры нельзя ни запустить, ни сохранить.
+  const setupProblems = [
     !source && t('Выберите исходный список.'),
     source && !source.rowCount && t('Исходный список пуст — искать нечего.'),
     source && !!source.rowCount && !variants.size && t('Отметьте хотя бы один вариант поиска.'),
     source && setup.filter.start !== null && setup.filter.start > source.rowCount && t('Начальная строка больше числа строк в списке ({n}).', { n: source.rowCount }),
+    source && setup.filter.cond && !listConditionValid(source.columns, setup.filter.cond.columnId) && t('Колонки условия допуска строки нет в исходном списке.'),
+    source && setup.markColumnId && !listMarkColumns(source.columns).some((c) => c.id === setup.markColumnId) && t('Колонки-флага для отметки обработанных строк нет в исходном списке.'),
+    source && setup.markColumnId && source.role === 'viewer' && t('Исходный список доступен вам только для чтения — поставить флаг в нём нельзя.'),
     !target && t('Выберите список результатов.'),
     sameList && t('Исходный список и список результатов не могут быть одним и тем же списком.'),
     target && !sameList && !chosenColumns.length && t('Отметьте хотя бы одну колонку.'),
     target && !sameList && unmapped.length > 0 && t('Назначьте атрибут текстовым спискам: {names}.', { names: unmapped.map((c) => `«${columnTitle(c)}»`).join(', ') }),
     target && !sameList && chosenColumns.length > 0 && !unmapped.length && !resultColumns.length && t('Среди отмеченных колонок нет ни одной, которую заполняет поиск.'),
     target && !sameList && target.rowCount > 0 && !setup.targetMode && t('Выберите, что делать с имеющимися строками.'),
-    !checks && t('Заполните условия фильтра строк результата: возраст или колонку.'),
+    !checks && t('Заполните условия фильтра строк результата: возраст, колонку или слова.'),
     target && !sameList && checksProblem === 'age' && t('Условию по возрасту нужна отмеченная колонка «Дата рождения» в списке результатов.'),
     target && !sameList && checksProblem === 'column' && t('Условие фильтра ссылается на колонку, которую поиск не заполняет.'),
   ].filter((x): x is string => !!x);
+  // Что мешает запустить поиск — первая причина показывается рядом с кнопкой.
+  const problems = [
+    !canSearch && t('Доступ неактивен — поиск недоступен.'),
+    running && t('Поиск списком уже идёт — дождитесь его или отмените.'),
+    ...setupProblems,
+  ].filter((x): x is string => !!x);
+
+  // Настроенные параметры — запрос на поиск; его же запоминает «сохранить параметры». null — настроено не всё.
+  const request: ListSearchRequest | null = source && target && checks && !setupProblems.length
+    ? {
+        sourceId: source.id,
+        targetId: target.id,
+        variants: [...variants],
+        filter: setup.filter,
+        markColumnId: setup.markColumnId,
+        targetMode: target.rowCount > 0 ? setup.targetMode : null,
+        columns: [...targetColumns],
+        mapping,
+        checks,
+      }
+    : null;
 
   const run = () => {
-    if (!source || !target || !checks || problems.length) return;
-    start.mutate({
-      sourceId: source.id,
-      targetId: target.id,
-      variants: [...variants],
-      filter: setup.filter,
-      targetMode: target.rowCount > 0 ? setup.targetMode : null,
-      columns: [...targetColumns],
-      mapping,
-      checks,
-    });
+    if (request && !problems.length) start.mutate(request);
   };
 
   return (
     <div className="space-y-6">
+      {toolsSlot && createPortal(<ListPresetButtons request={request} lists={all} onLoad={(params) => onSetup(setupFromRequest(params))} />, toolsSlot)}
       {job && (hidden || !running) && (
         <JobCard
           job={job}
@@ -146,8 +172,18 @@ export function ListSearchTab({ setup, onSetup, canSearch }: {
         lists={all}
         value={source}
         // Варианты поиска и отбор строк относятся к колонкам исходного списка — у другого всё сначала.
-        onChange={(id) => patch({ sourceId: id, variants: null, filter: { start: null, count: null, cond: null } })}
-        side={source ? <RowFilterBox columns={source.columns} rowCount={source.rowCount} value={setup.filter} onChange={(filter) => patch({ filter })} /> : null}
+        onChange={(id) => patch({ sourceId: id, variants: null, filter: { start: null, count: null, cond: null }, markColumnId: null })}
+        side={source ? (
+          <RowFilterBox
+            columns={source.columns}
+            rowCount={source.rowCount}
+            value={setup.filter}
+            onChange={(filter) => patch({ filter })}
+            mark={setup.markColumnId}
+            onMark={(markColumnId) => patch({ markColumnId })}
+            canEdit={source.role !== 'viewer'}
+          />
+        ) : null}
       >
         {source && !source.rowCount && <Note tone="danger">{t('Исходный список пуст — искать нечего.')}</Note>}
         {source && !searchColumns.length && (
@@ -169,8 +205,8 @@ export function ListSearchTab({ setup, onSetup, canSearch }: {
         lists={writable}
         value={target}
         // Выбор «очистить / дописать», колонки и атрибуты текстовых списков относятся к конкретному списку.
-        // Условия фильтра по колонкам — тоже: у другого списка колонки свои; условия по возрасту остаются.
-        onChange={(id) => patch({ targetId: id, targetMode: null, targetColumns: null, mapping: {}, checks: setup.checks.filter((c) => c.kind === 'age') })}
+        // У другого списка колонки свои: условия фильтра по колонкам остаются на месте, но колонку надо выбрать заново.
+        onChange={(id) => patch({ targetId: id, targetMode: null, targetColumns: null, mapping: {}, checks: resetCheckColumns(setup.checks) })}
         disabledId={source?.id}
       >
         {sameList && <Note tone="danger">{t('Исходный список и список результатов не могут быть одним и тем же списком.')}</Note>}
@@ -203,23 +239,25 @@ export function ListSearchTab({ setup, onSetup, canSearch }: {
         )}
       </ListPicker>
 
-      <div className="grid items-start gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
-        <ResultFilterBox columns={filledColumns} value={setup.checks} onChange={(next) => patch({ checks: next })} />
-        <div className="flex flex-col items-end gap-3">
-          <Button variant="primary" className="h-12 px-6" onClick={run} disabled={problems.length > 0 || start.isPending}>
-            {start.isPending ? <Spinner className="border-mint-ink/30 border-t-mint-ink" /> : <><SearchIcon size={16} /> {t('Искать по списку')}</>}
-          </Button>
-          <span className={clsx('text-right text-sm', problems.length ? 'text-mute' : 'text-dim')}>
-            {problems[0] ?? t('По каждой строке — поиск в шлюзе (около секунды на запрос); найденное сразу пишется в список результатов.')}
-          </span>
-        </div>
+      {/* Фильтр — во всю ширину: группам условий нужно место; кнопка поиска — под ним. */}
+      <ResultFilterBox columns={filledColumns} value={setup.checks} onChange={(next) => patch({ checks: next })} />
+
+      <div className="flex flex-wrap items-center justify-end gap-4">
+        <span className={clsx('min-w-0 flex-1 text-right text-sm', problems.length ? 'text-mute' : 'text-dim')}>
+          {problems[0] ?? t('По каждой строке — поиск в шлюзе (около секунды на запрос); найденное сразу пишется в список результатов.')}
+        </span>
+        <Button variant="primary" className="h-12 px-6" onClick={run} disabled={problems.length > 0 || start.isPending}>
+          {start.isPending ? <Spinner className="border-mint-ink/30 border-t-mint-ink" /> : <><SearchIcon size={16} /> {t('Искать по списку')}</>}
+        </Button>
       </div>
 
       <ProgressDialog
         open={running && !hidden}
         title={t('Поиск списком')}
-        value={job && job.total ? job.done / job.total : null}
-        status={job ? t('Обработано строк: {done} из {total}', { done: job.done, total: job.total }) : t('Запуск…')}
+        value={job && job.state === 'running' && job.total ? job.done / job.total : null}
+        status={!job ? t('Запуск…')
+          : job.state === 'queued' ? t('В очереди: поиск пойдёт, когда сервер освободится')
+          : t('Обработано строк: {done} из {total}', { done: job.done, total: job.total })}
         detail={job ? jobStats(job) : undefined}
         startedAt={job ? new Date(job.startedAt).getTime() : null}
         onCancel={() => job && cancel.mutate({ id: job.id })}
@@ -236,6 +274,7 @@ function jobStats(job: ListSearchJobView): string {
     t('найдено по {n}', { n: job.found }),
     t('записано строк: {n}', { n: job.written }),
     job.rejected ? t('отсеяно фильтром: {n}', { n: job.rejected }) : '',
+    job.marked ? t('отмечено флагом: {n}', { n: job.marked }) : '',
     job.skipped ? t('пропущено: {n}', { n: job.skipped }) : '',
     job.errors ? t('ошибок: {n}', { n: job.errors }) : '',
   ].filter(Boolean).join(' · ');
@@ -249,8 +288,9 @@ function JobCard({ job, onShow, onCancel, onDismiss, busy }: {
   onDismiss: () => void;
   busy: boolean;
 }) {
-  const running = job.state === 'running';
-  const title = running ? t('Идёт поиск списком')
+  const running = listSearchActive(job);
+  const title = job.state === 'queued' ? t('Поиск списком ждёт в очереди')
+    : running ? t('Идёт поиск списком')
     : job.state === 'done' ? t('Поиск списком завершён')
     : job.state === 'cancelled' ? t('Поиск списком остановлен')
     : t('Поиск списком прерван');
@@ -292,36 +332,191 @@ const CHECK_KINDS = [
   { id: 'age:lt', label: 'Возраст меньше' },
   { id: 'column:filled', label: 'Колонка заполнена' },
   { id: 'column:empty', label: 'Колонка пуста' },
+  { id: 'words:any', label: 'Колонка содержит' },
 ] as const;
 
+/** Вид условия для выпадающего списка (CHECK_KINDS.id). */
+const checkKindId = (c: Exclude<ListCheckDraft, { kind: 'group' }>) => (c.kind === 'words' ? 'words:any' : `${c.kind}:${c.op}`);
+
 /**
- * Фильтр строк, добавляемых в список результатов: строка записывается, только если выполнены все условия —
- * возраст больше / меньше стольких лет (по колонке даты рождения), колонка пуста / заполнена. columns — колонки,
- * которые поиск заполняет.
+ * Фильтр словами, со скобками: «(«СНИЛС» заполнена ИЛИ «ИНН» заполнена) И возраст > 18». Скобки стоят у групп и
+ * у цепочек «И» рядом с «ИЛИ» — так порядок действий виден без знания, что «И» связывает сильнее.
+ */
+function checksFormula(rules: readonly ListCheckDraft[], columns: readonly ListColumn[]): string {
+  const one = (c: ListCheckDraft): string => {
+    if (c.kind === 'group') return c.rules.length > 1 ? `(${checksFormula(c.rules, columns)})` : checksFormula(c.rules, columns);
+    if (c.kind === 'age') return c.op === 'gt' ? t('возраст > {n}', { n: c.years ?? '?' }) : t('возраст < {n}', { n: c.years ?? '?' });
+    const column = columns.find((x) => x.id === c.columnId);
+    const name = column ? columnTitle(column) : '?';
+    if (c.kind === 'words') return t('«{name}» содержит [{words}]', { name, words: checkWords(c.text)?.join(', ') ?? '?' });
+    return c.op === 'filled' ? t('«{name}» заполнена', { name }) : t('«{name}» пуста', { name });
+  };
+  const chains: string[][] = [];
+  rules.forEach((c, i) => {
+    if (i === 0 || c.join === 'or') chains.push([]);
+    chains.at(-1)!.push(one(c));
+  });
+  return chains
+    .map((chain) => (chain.length > 1 && chains.length > 1 ? `(${chain.join(` ${t('И')} `)})` : chain.join(` ${t('И')} `)))
+    .join(` ${t('ИЛИ')} `);
+}
+
+/**
+ * Фильтр строк, добавляемых в список результатов: дерево условий — возраст больше / меньше стольких лет (по колонке
+ * даты рождения), колонка пуста / заполнена. Перед каждым условием и группой, кроме первых, — связка «И» / «ИЛИ»;
+ * отмеченные чекбоксами условия одного уровня собираются в группу (скобки). columns — колонки, которые поиск заполняет.
  */
 function ResultFilterBox({ columns, value, onChange }: { columns: ListColumn[]; value: ListCheckDraft[]; onChange: (next: ListCheckDraft[]) => void }) {
-  const set = (i: number, c: ListCheckDraft) => onChange(value.map((x, j) => (j === i ? c : x)));
-  const setKind = (i: number, id: string) => {
-    const [kind, op] = id.split(':') as ['age' | 'column', string];
-    const was = value[i]!;
-    set(i, kind === 'age'
-      ? { kind, op: op as 'gt' | 'lt', years: was.kind === 'age' ? was.years : 18 }
-      : { kind, op: op as 'empty' | 'filled', columnId: was.kind === 'column' ? was.columnId : columns[0]?.id ?? '' });
+  // Отметки для группировки: живут здесь; отметки убранных условий не считаются.
+  const [marks, setMarks] = useState<ReadonlySet<string>>(new Set());
+  const ids = checkIds(value);
+  const picked = new Set(ids.filter((id) => marks.has(id)));
+  const grouped = picked.size >= 2 ? groupChecks(value, picked) : null;
+  const pick = (id: string) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setMarks(next);
   };
   return (
     <div className="rounded-2xl border border-line p-5">
       <div className="mb-2 flex items-center gap-2 font-mono text-xs text-dim">
         <ListFilter size={13} className="text-mint" /> {t('Фильтр строк результата — необязательно')}
       </div>
-      <p className="mb-3 text-xs text-mute">
-        {value.length
-          ? t('В список результатов попадут только строки, для которых выполнены все условия. Строка без даты рождения условие по возрасту не проходит.')
-          : t('Условий нет — в список результатов записываются все найденные строки.')}
-      </p>
-      <div className="space-y-2">
-        {value.map((c, i) => (
-          <div key={i} className="flex flex-wrap items-center gap-2">
-            <Select value={`${c.kind}:${c.op}`} onChange={(e) => setKind(i, e.target.value)} className="h-9">
+      {value.length ? (
+        <>
+          <p className="mb-1 text-xs text-mute">{t('В список результатов попадут только строки, для которых выполнено:')}</p>
+          <p className="mb-2 font-mono text-xs text-text">{checksFormula(value, columns)}</p>
+          <p className="mb-3 text-xs text-mute">
+            {t('Связка «И» / «ИЛИ» перед условием переключается щелчком; «И» связывает сильнее, чем «ИЛИ». Другой порядок задаёт группа: отметьте условия чекбоксами и сгруппируйте. Строка без даты рождения условие по возрасту не проходит.')}
+          </p>
+        </>
+      ) : (
+        <p className="mb-3 text-xs text-mute">{t('Условий нет — в список результатов записываются все найденные строки.')}</p>
+      )}
+      <CheckRows
+        rules={value}
+        columns={columns}
+        picked={picked}
+        onPick={pick}
+        onEdit={(id, fn) => onChange(editCheck(value, id, fn))}
+        onUngroup={(id) => onChange(ungroupCheck(value, id))}
+        onAdd={(id) => onChange(addToGroup(value, id, newCheckDraft()))}
+      />
+      <div className="mt-3 flex flex-wrap items-center gap-1">
+        <Button size="sm" variant="ghost" onClick={() => onChange([...value, newCheckDraft()])}>
+          <Plus size={14} /> {t('Добавить условие')}
+        </Button>
+        {ids.length >= 2 && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!grouped}
+            title={t('Собрать отмеченные чекбоксами условия в группу — в скобки')}
+            onClick={() => {
+              if (!grouped) return;
+              onChange(grouped);
+              setMarks(new Set());
+            }}
+          >
+            <Group size={14} /> {t('Сгруппировать отмеченные')}
+          </Button>
+        )}
+      </div>
+      {picked.size >= 2 && !grouped && (
+        <p className="mt-2 text-xs text-warn">
+          {t('Отмеченное нельзя собрать в группу: условия должны быть на одном уровне (не в разных группах и не вся группа целиком), а группы вкладываются не глубже {n}.', { n: LIST_CHECK_DEPTH })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Связка с предыдущим условием — кнопка-переключатель «И» / «ИЛИ»; у первого условия уровня на её месте пусто. */
+function JoinToggle({ first, value, onChange }: { first: boolean; value: ListRowJoin; onChange: (join: ListRowJoin) => void }) {
+  if (first) return <span className="w-14 shrink-0" />;
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(value === 'and' ? 'or' : 'and')}
+      title={t('Связка с предыдущим условием — щёлкните, чтобы сменить')}
+      className={clsx(
+        'h-9 w-14 shrink-0 cursor-pointer rounded-lg border font-mono text-xs font-bold transition',
+        value === 'and' ? 'border-mint/40 text-mint hover:border-mint' : 'border-warn/50 text-warn hover:border-warn',
+      )}
+    >
+      {value === 'and' ? t('И') : t('ИЛИ')}
+    </button>
+  );
+}
+
+/** Условия и группы одного уровня: связка, само условие (или рамка группы с её условиями), удаление, отметка. */
+function CheckRows({ rules, columns, picked, onPick, onEdit, onUngroup, onAdd }: {
+  rules: readonly ListCheckDraft[];
+  columns: ListColumn[];
+  picked: ReadonlySet<string>;
+  onPick: (id: string) => void;
+  onEdit: (id: string, fn: (c: ListCheckDraft) => ListCheckDraft | null) => void;
+  onUngroup: (id: string) => void;
+  onAdd: (groupId: string) => void;
+}) {
+  const setKind = (c: ListCheckDraft, id: string) => {
+    const [kind, op] = id.split(':') as ['age' | 'column' | 'words', string];
+    const base = { id: c.id, join: c.join };
+    // Колонка при смене вида условия остаётся той же, слова — тоже.
+    const columnId = c.kind === 'column' || c.kind === 'words' ? c.columnId : columns[0]?.id ?? '';
+    onEdit(c.id, (): ListCheckDraft => {
+      if (kind === 'age') return { ...base, kind, op: op as 'gt' | 'lt', years: c.kind === 'age' ? c.years : 18 };
+      if (kind === 'words') return { ...base, kind, columnId, text: c.kind === 'words' ? c.text : '' };
+      return { ...base, kind, op: op as 'empty' | 'filled', columnId };
+    });
+  };
+  const tail = (c: ListCheckDraft, group: boolean) => (
+    <>
+      <button
+        type="button"
+        onClick={() => onEdit(c.id, () => null)}
+        title={group ? t('Убрать группу со всеми условиями') : t('Убрать условие')}
+        className={clsx('cursor-pointer text-mute transition hover:text-danger', group && 'mt-2.5')}
+      >
+        <X size={15} />
+      </button>
+      <input
+        type="checkbox"
+        checked={picked.has(c.id)}
+        onChange={() => onPick(c.id)}
+        title={t('Отметить для группировки')}
+        className={clsx('cursor-pointer accent-[var(--color-mint)]', group && 'mt-3')}
+      />
+    </>
+  );
+  return (
+    <div className="space-y-2">
+      {rules.map((c, i) => {
+        const join = <JoinToggle first={i === 0} value={c.join} onChange={(next) => onEdit(c.id, (x) => ({ ...x, join: next }))} />;
+        if (c.kind === 'group') {
+          return (
+            <div key={c.id} className="flex items-start gap-2">
+              {join}
+              <div className={clsx('min-w-0 rounded-xl border border-l-2 p-3', picked.has(c.id) ? 'border-mint/60' : 'border-line border-l-mint/50')}>
+                <CheckRows rules={c.rules} columns={columns} picked={picked} onPick={onPick} onEdit={onEdit} onUngroup={onUngroup} onAdd={onAdd} />
+                <div className="mt-2 flex flex-wrap gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => onAdd(c.id)}>
+                    <Plus size={14} /> {t('Добавить в группу')}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => onUngroup(c.id)} title={t('Убрать скобки: условия группы встанут на её место')}>
+                    <Ungroup size={14} /> {t('Разгруппировать')}
+                  </Button>
+                </div>
+              </div>
+              {tail(c, true)}
+            </div>
+          );
+        }
+        return (
+          <div key={c.id} className="flex flex-wrap items-center gap-2">
+            {join}
+            <Select value={checkKindId(c)} onChange={(e) => setKind(c, e.target.value)} className="h-9">
               {CHECK_KINDS.map((k) => <option key={k.id} value={k.id}>{t(k.label)}</option>)}
             </Select>
             {c.kind === 'age' ? (
@@ -333,7 +528,7 @@ function ResultFilterBox({ columns, value, onChange }: { columns: ListColumn[]; 
                   value={c.years ?? ''}
                   onChange={(e) => {
                     const n = Number.parseInt(e.target.value, 10);
-                    set(i, { ...c, years: Number.isFinite(n) && n >= 0 && n <= 150 ? n : null });
+                    onEdit(c.id, () => ({ ...c, years: Number.isFinite(n) && n >= 0 && n <= 150 ? n : null }));
                   }}
                   className={clsx('h-9 w-24! font-mono', c.years === null && 'border-danger!')}
                 />
@@ -342,21 +537,25 @@ function ResultFilterBox({ columns, value, onChange }: { columns: ListColumn[]; 
             ) : (
               <GlyphSelect
                 value={c.columnId}
-                onChange={(columnId) => set(i, { ...c, columnId })}
+                onChange={(columnId) => onEdit(c.id, () => ({ ...c, columnId }))}
                 className={clsx('h-9 min-w-48', !columns.some((x) => x.id === c.columnId) && 'border-danger!')}
                 placeholder={t('— выберите колонку —')}
                 items={columns.map((x) => ({ value: x.id, label: columnTitle(x), icon: attrGlyph(x.type) }))}
               />
             )}
-            <button type="button" onClick={() => onChange(value.filter((_, j) => j !== i))} title={t('Убрать условие')} className="cursor-pointer text-mute transition hover:text-danger">
-              <X size={15} />
-            </button>
+            {c.kind === 'words' && (
+              <Input
+                value={c.text}
+                onChange={(e) => onEdit(c.id, () => ({ ...c, text: e.target.value }))}
+                placeholder={t('слова через запятую')}
+                title={t('Слова через запятую. Условие выполнено, если в колонке есть хотя бы одно из них — целым словом, а не частью слова, без учёта регистра.')}
+                className={clsx('h-9 w-auto! min-w-48 max-w-96 flex-1', !checkWords(c.text) && 'border-danger!')}
+              />
+            )}
+            {tail(c, false)}
           </div>
-        ))}
-      </div>
-      <Button size="sm" variant="ghost" className="mt-3" onClick={() => onChange([...value, { kind: 'age', op: 'gt', years: 18 }])}>
-        <Plus size={14} /> {t('Добавить условие')}
-      </Button>
+        );
+      })}
     </div>
   );
 }
@@ -468,7 +667,19 @@ const positive = (s: string): number | null => {
  * метка. Строки, не прошедшие условие или без значения для отмеченных вариантов поиска, пропускаются и в количество
  * не входят (planListRows).
  */
-function RowFilterBox({ columns, rowCount, value, onChange }: { columns: ListColumn[]; rowCount: number; value: ListRowFilter; onChange: (f: ListRowFilter) => void }) {
+function RowFilterBox({ columns, rowCount, value, onChange, mark, onMark, canEdit }: {
+  columns: ListColumn[];
+  rowCount: number;
+  value: ListRowFilter;
+  onChange: (f: ListRowFilter) => void;
+  /** Колонка-флаг, которой отмечаются обработанные строки; null — не отмечать. */
+  mark: string | null;
+  onMark: (columnId: string | null) => void;
+  /** Исходный список можно править: без этого флаг в нём не поставить. */
+  canEdit: boolean;
+}) {
+  const markColumns = listMarkColumns(columns);
+  const markCol = markColumns.find((c) => c.id === mark) ?? null;
   const condColumns = listConditionColumns(columns);
   const cond = value.cond && condColumns.some((c) => c.id === value.cond!.columnId) ? value.cond : null;
   const condCol = cond ? condColumns.find((c) => c.id === cond.columnId)! : null;
@@ -540,6 +751,37 @@ function RowFilterBox({ columns, rowCount, value, onChange }: { columns: ListCol
       <p className="mt-3 text-xs text-mute">
         {t('Строки, не прошедшие условие или без значения для отмеченных вариантов поиска, пропускаются и в количество не входят.')}
       </p>
+      <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-line-soft pt-3 text-sm">
+        <label className={clsx('flex items-center gap-2', markColumns.length && canEdit ? 'cursor-pointer' : 'text-mute')}>
+          <input
+            type="checkbox"
+            checked={mark !== null}
+            disabled={mark === null && (!markColumns.length || !canEdit)}
+            // По умолчанию — флаг из условия допуска: «флаг снят» + отметка обработанных и дают продолжение поиска.
+            onChange={(e) => onMark(e.target.checked ? (markColumns.find((c) => c.id === value.cond?.columnId) ?? markColumns[0])?.id ?? null : null)}
+            className="accent-[var(--color-mint)]"
+          />
+          {t('Если все результаты поиска попали в результирующий список — установить флаг:')}
+        </label>
+        {mark !== null && (
+          <GlyphSelect
+            value={markCol?.id ?? ''}
+            onChange={(id) => onMark(id)}
+            className={clsx('h-9 min-w-40', !markCol && 'border-danger!')}
+            placeholder={t('— выберите колонку —')}
+            items={markColumns.map((c) => ({ value: c.id, label: columnTitle(c), icon: attrGlyph(c.type) }))}
+          />
+        )}
+      </div>
+      {!markColumns.length ? (
+        <div className="mt-1 font-mono text-[11px] text-mute">{t('в исходном списке нет колонок «Флаг»')}</div>
+      ) : !canEdit ? (
+        <div className="mt-1 font-mono text-[11px] text-mute">{t('исходный список доступен вам только для чтения')}</div>
+      ) : mark !== null && (
+        <p className="mt-1.5 text-xs text-mute">
+          {t('Флаг поднимается у строки, по которой все поиски прошли без ошибок и всё найденное записано (отсеянное фильтром не в счёт; ничего не найдено — тоже обработано). С условием допуска «флаг снят» повторный поиск такие строки пропустит.')}
+        </p>
+      )}
       {tooFar && <Note tone="danger">{t('Начальная строка больше числа строк в списке ({n}).', { n: rowCount })}</Note>}
     </div>
   );

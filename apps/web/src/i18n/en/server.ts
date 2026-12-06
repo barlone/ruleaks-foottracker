@@ -206,6 +206,12 @@ const en: Record<string, string> = {
   'Поиск остановлен на строке {pos}: шлюз {n} раз подряд ответил ошибкой — {error}': 'The search stopped at row {pos}: the gateway answered with an error {n} times in a row — {error}',
   'В списке результатов достигнут предел в {n} строк — поиск остановлен на строке {pos}': 'The results list reached the limit of {n} rows — the search stopped at row {pos}',
   'Поиск списком прервался из-за ошибки на сервере': 'The list search was interrupted by a server error',
+  'У аккаунта нет токена API — поиск списком остановлен': 'The account has no API token — the list search has stopped',
+  'Исходный список больше недоступен — поиск списком остановлен': 'The source list is no longer available — the list search has stopped',
+  'Список результатов больше недоступен для правки — поиск списком остановлен': 'The results list is no longer editable — the list search has stopped',
+  'План поиска списком не найден — запустите поиск заново': 'The list search plan was not found — start the search again',
+  'Задание остановлено: оно несколько раз подряд прерывалось сбоем сервера': 'The task was stopped: it was interrupted by a server failure several times in a row',
+  'Задание прервалось из-за ошибки на сервере': 'The task was interrupted by a server error',
   'исходный список и список результатов совпадают': 'the source list and the results list are the same',
   'исходный список недоступен': 'the source list is unavailable',
   'список результатов недоступен для правки': 'the results list cannot be edited',
@@ -215,6 +221,8 @@ const en: Record<string, string> = {
   'список результатов не пуст': 'the results list is not empty',
   'для условия по возрасту в списке результатов нужна колонка даты рождения': 'the age condition needs a date of birth column in the results list',
   'условие фильтра ссылается на колонку, которую поиск не заполняет': 'a filter condition refers to a column the search does not fill',
+  'колонки-флага для отметки обработанных строк нет в исходном списке': 'the flag column for marking processed rows is not in the source list',
+  'исходный список недоступен для правки — поставить флаг в нём нельзя': 'the source list cannot be edited — a flag cannot be set in it',
 };
 
 export default en;

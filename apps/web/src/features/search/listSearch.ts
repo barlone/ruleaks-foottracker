@@ -1,4 +1,7 @@
-import { LEAK_FIELDS, LIST_ROW_FILTER_ALL, LIST_TEXTLIST, type ListColumn, type ListRowCheck, type ListRowFilter, type ListTargetMode } from '@ft/shared';
+import {
+  LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_CHECK_WORDS_MAX, LIST_CHECK_WORD_MAX, LIST_ROW_FILTER_ALL, LIST_TEXTLIST, listCheckWords, newId,
+  type ListColumn, type ListRowCheck, type ListRowFilter, type ListRowJoin, type ListSearchRequest, type ListTargetMode,
+} from '@ft/shared';
 import { guessListField } from '../lists/lists.ts';
 
 // «Поиск списком» (вкладка поиска по атрибутам): общее без разметки.
@@ -11,20 +14,36 @@ export interface ListSetup {
   variants: Set<string> | null;
   /** Какие строки исходного списка идут в поиск. */
   filter: ListRowFilter;
+  /** Колонка-флаг исходного списка, которой отмечаются обработанные строки; null — не отмечать. */
+  markColumnId: string | null;
   /** Что делать со строками непустого списка результатов; null — ещё не выбрано. */
   targetMode: ListTargetMode | null;
   /** Колонки списка результатов, в которые пишет поиск; null — все. */
   targetColumns: Set<string> | null;
   /** Колонка — текстовый список → поле ответа шлюза; нет записи — догадка по названию (guessListField). */
   mapping: Record<string, string>;
-  /** Фильтр строк результата: условия, которые строка должна пройти, чтобы попасть в список. */
+  /** Фильтр строк результата: дерево условий, которое строка должна пройти, чтобы попасть в список. */
   checks: ListCheckDraft[];
 }
 
-/** Условие фильтра в форме: как ListRowCheck, но возраст может быть ещё не введён (null), колонка — не выбрана (''). */
+/**
+ * Условие или группа фильтра в форме: как ListRowCheck, но со своим id (отметка чекбоксом, ключ строки), возраст
+ * может быть ещё не введён (null), колонка — не выбрана (''), слова — строка «через запятую», как её набрали.
+ */
 export type ListCheckDraft =
-  | { kind: 'age'; op: 'gt' | 'lt'; years: number | null }
-  | { kind: 'column'; op: 'empty' | 'filled'; columnId: string };
+  | { id: string; join: ListRowJoin; kind: 'age'; op: 'gt' | 'lt'; years: number | null }
+  | { id: string; join: ListRowJoin; kind: 'column'; op: 'empty' | 'filled'; columnId: string }
+  | { id: string; join: ListRowJoin; kind: 'words'; columnId: string; text: string }
+  | { id: string; join: ListRowJoin; kind: 'group'; rules: ListCheckDraft[] };
+
+/** Новое условие формы: «возраст больше 18», связка «И». */
+export const newCheckDraft = (): ListCheckDraft => ({ id: newId(), join: 'and', kind: 'age', op: 'gt', years: 18 });
+
+/** Слова условия «колонка содержит» из строки формы; null — слов нет, их слишком много или слово слишком длинное. */
+export function checkWords(text: string): string[] | null {
+  const words = listCheckWords(text);
+  return words.length && words.length <= LIST_CHECK_WORDS_MAX && words.every((w) => w.length <= LIST_CHECK_WORD_MAX) ? words : null;
+}
 
 /** Условия формы → условия запроса; null — какое-то условие не заполнено. */
 export function listChecks(drafts: readonly ListCheckDraft[]): ListRowCheck[] | null {
@@ -32,17 +51,110 @@ export function listChecks(drafts: readonly ListCheckDraft[]): ListRowCheck[] | 
   for (const c of drafts) {
     if (c.kind === 'age') {
       if (c.years === null) return null;
-      out.push({ kind: 'age', op: c.op, years: c.years });
-    } else {
+      out.push({ kind: 'age', join: c.join, op: c.op, years: c.years });
+    } else if (c.kind === 'column') {
       if (!c.columnId) return null;
-      out.push(c);
+      out.push({ kind: 'column', join: c.join, op: c.op, columnId: c.columnId });
+    } else if (c.kind === 'words') {
+      const words = checkWords(c.text);
+      if (!c.columnId || !words) return null;
+      out.push({ kind: 'words', join: c.join, columnId: c.columnId, words });
+    } else {
+      const rules = listChecks(c.rules);
+      if (!rules?.length) return null;
+      out.push({ kind: 'group', join: c.join, rules });
     }
   }
   return out;
 }
 
+/** Условия запроса → условия формы (у каждого — новый id). */
+const draftChecks = (checks: readonly ListRowCheck[]): ListCheckDraft[] =>
+  checks.map((c): ListCheckDraft => {
+    if (c.kind === 'group') return { id: newId(), join: c.join, kind: 'group', rules: draftChecks(c.rules) };
+    if (c.kind === 'words') return { id: newId(), join: c.join, kind: 'words', columnId: c.columnId, text: c.words.join(', ') };
+    return { ...c, id: newId() };
+  });
+
+/** Настройки формы из запроса на поиск — так загружаются сохранённые параметры. */
+export const setupFromRequest = (r: ListSearchRequest): ListSetup => ({
+  sourceId: r.sourceId,
+  targetId: r.targetId,
+  variants: new Set(r.variants),
+  filter: r.filter,
+  markColumnId: r.markColumnId,
+  targetMode: r.targetMode,
+  targetColumns: new Set(r.columns),
+  mapping: r.mapping,
+  checks: draftChecks(r.checks),
+});
+
+// ---------- Правка дерева условий ----------
+
+/** Все id дерева: условий и групп. */
+export function checkIds(list: readonly ListCheckDraft[]): string[] {
+  return list.flatMap((c) => (c.kind === 'group' ? [c.id, ...checkIds(c.rules)] : [c.id]));
+}
+
+/**
+ * Заменить условие или группу с этим id: fn возвращает новое, несколько (группа → её условия) или ничего
+ * (удаление). Группа, оставшаяся без условий, убирается.
+ */
+export function editCheck(list: readonly ListCheckDraft[], id: string, fn: (c: ListCheckDraft) => ListCheckDraft | ListCheckDraft[] | null): ListCheckDraft[] {
+  const out: ListCheckDraft[] = [];
+  for (const c of list) {
+    if (c.id === id) {
+      const next = fn(c);
+      if (next) out.push(...(Array.isArray(next) ? next : [next]));
+    } else if (c.kind === 'group') {
+      const rules = editCheck(c.rules, id, fn);
+      if (rules.length) out.push({ ...c, rules });
+    } else out.push(c);
+  }
+  return out;
+}
+
+/** Сколько уровней групп в списке: 0 — одни условия. */
+const groupLevels = (list: readonly ListCheckDraft[]): number =>
+  list.reduce((max, c) => (c.kind === 'group' ? Math.max(max, 1 + groupLevels(c.rules)) : max), 0);
+
+/**
+ * Собрать отмеченные условия в группу: она встаёт на место первого из них и берёт его связку. Группируются только
+ * соседи по уровню (все отмеченные — в одном списке), не меньше двух и не весь уровень внутри группы (это была бы
+ * группа в группе без толку); глубже LIST_CHECK_DEPTH группы не вкладываются. null — так сгруппировать нельзя.
+ */
+export function groupChecks(list: readonly ListCheckDraft[], ids: ReadonlySet<string>, level = 0): ListCheckDraft[] | null {
+  const picked = list.filter((c) => ids.has(c.id));
+  if (picked.length) {
+    if (picked.length !== ids.size || picked.length < 2) return null;
+    if (level > 0 && picked.length === list.length) return null;
+    if (level + 1 + groupLevels(picked) > LIST_CHECK_DEPTH) return null;
+    const first = picked[0]!;
+    const group: ListCheckDraft = { id: newId(), join: first.join, kind: 'group', rules: picked };
+    return list.flatMap((c) => (c === first ? [group] : ids.has(c.id) ? [] : [c]));
+  }
+  for (const [i, c] of list.entries()) {
+    if (c.kind !== 'group') continue;
+    const rules = groupChecks(c.rules, ids, level + 1);
+    if (rules) return list.map((x, j) => (j === i ? { ...c, rules } : x));
+  }
+  return null;
+}
+
+/** Разгруппировать: условия группы встают на её место, первое берёт её связку. */
+export const ungroupCheck = (list: readonly ListCheckDraft[], id: string): ListCheckDraft[] =>
+  editCheck(list, id, (c) => (c.kind === 'group' ? c.rules.map((r, i) => (i ? r : { ...r, join: c.join })) : c));
+
+/** Дописать условие в конец группы. */
+export const addToGroup = (list: readonly ListCheckDraft[], id: string, rule: ListCheckDraft): ListCheckDraft[] =>
+  editCheck(list, id, (c) => (c.kind === 'group' ? { ...c, rules: [...c.rules, rule] } : c));
+
+/** Другой список результатов — другие колонки: условия по колонкам остаются на месте, но колонку надо выбрать заново. */
+export const resetCheckColumns = (list: readonly ListCheckDraft[]): ListCheckDraft[] =>
+  list.map((c) => (c.kind === 'group' ? { ...c, rules: resetCheckColumns(c.rules) } : c.kind === 'age' ? c : { ...c, columnId: '' }));
+
 export const EMPTY_LIST_SETUP: ListSetup = {
-  sourceId: '', targetId: '', variants: null, filter: LIST_ROW_FILTER_ALL, targetMode: null, targetColumns: null, mapping: {}, checks: [],
+  sourceId: '', targetId: '', variants: null, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, checks: [],
 };
 
 /** Соответствие «текстовый список → поле шлюза» для всех таких колонок: выбор пользователя или догадка. */

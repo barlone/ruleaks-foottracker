@@ -73,7 +73,7 @@ Each data source is switched independently by its `enabled` flag:
 
 | Section | `enabled = true` | `enabled = false` |
 |---|---|---|
-| `[project-db]` | `adapters/postgres/*`: users, tokens, sessions, search history, dossiers, investigations, lists in PostgreSQL; startup fails if any migration is unapplied | in-memory store with demo seed data; `auth = internal` then uses `MemoryBotBridge` with three demo profiles |
+| `[project-db]` | `adapters/postgres/*`: users, tokens, sessions, search history, dossiers, investigations, lists and long tasks in PostgreSQL; startup fails if any migration is unapplied | in-memory store with demo seed data (long tasks then die with the process); `auth = internal` then uses `MemoryBotBridge` with three demo profiles |
 | `[api]` | `HttpGateway`: real dsstalker-api-gate | `MemoryGateway`: fake deterministic results |
 | `[scanstore-api]` | `HttpScanStore`: document scans from scanstore-api-gate | `deps.scans = null`, scans are not shown |
 
@@ -289,21 +289,39 @@ plus «ФИО + дата рождения» for every names × bdays column pair
 searched by the name alone — `listRowQueries`; the separate «ФИО без даты» variant is off by default when a date
 column exists and never doubles a dated search of the same name column), an optional
 row selection — start row, how many rows, admission condition by a flag or a colour-mark column (`ListRowFilter`,
-`planListRows`; rows failing the condition or having no value for the chosen variants are skipped and not counted) — and the results list (editable ones only,
+`planListRows`; rows failing the condition or having no value for the chosen variants are skipped and not counted; optional
+`markColumnId` — a flag column of the source list the job raises on a row once all its searches answered and
+everything found was written, so «флаг снят» as the admission condition resumes a search; needs edit rights on the
+source) — and the results list (editable ones only,
 not the source; its columns to write into are toggle buttons, all on by default; every chosen text-list column needs
 the leak field it collects — guessed from its title, `guessListField`; a non-empty list needs «очистить» or «дописать в
-конец» — `ListTargetMode`), plus an optional result-row filter next to the button (`ListRowCheck[]`: age over / under N
-years by the date-of-birth column, a column empty / filled; all must hold — `listRowPasses`, a row without a date
-fails an age check; rejected rows are counted, not written). «Искать по списку» starts a server job (`routers/listSearch.ts` → `search/listSearch.ts`:
-in memory, one per user, `MAX_RUNNING` per process, driven by the server, not by polls; no snapshots in «История»):
+конец» — `ListTargetMode`), plus an optional result-row filter next to the button (`ListRowCheck[]` — a tree: a condition
+is age over / under N years by the date-of-birth column, a column empty / filled, or `words` — the column has any
+of the comma-separated words as a whole word, case-insensitive (`listCellHasWord`); a `group` is conditions in
+brackets, each node has a `join` to the previous one — `and` binds tighter than `or`, `listRulesHold`; nesting is capped
+by the schema, `LIST_CHECK_DEPTH`; the page has an И / ИЛИ toggle before each node, checkboxes + «Сгруппировать
+отмеченные» for siblings and the filter in words — `listRowPasses`, a row without a date
+fails an age check; rejected rows are counted, not written). The two icon buttons at the right of the tab row
+(`ListPresets.tsx`, portalled into a slot of `AttrSearchPage`) save / load all the tab's parameters: a preset is the
+whole `ListSearchRequest` under a name, so saving is enabled only when nothing in the setup blocks a start; presets are
+personal and live in `settings.listSearchPresets` (no table; the server stores `params` as an opaque size-capped
+object, the page parses it with `listPresetParams` and shows a stale one as outdated); the load dialog deletes them. «Искать по списку» queues a long task of kind `list-search` (`routers/listSearch.ts` → `search/listSearch.ts`; see
+«Long tasks» below: one unfinished per user, waits as `queued` while the runner's slots are busy, driven by the
+server, not by polls, survives a server restart; no snapshots in «История»):
 for each picked source row it runs the chosen raw searches, folds all leak tuples into rows with
-`aggregateLeakTuples` (`@ft/shared` `listSearch.ts`) and appends them to the results list at once, so a stopped job
+`aggregateLeakTuples` (`@ft/shared` `listSearch.ts`) and appends them to the results list at once, then saves the progress, so a stopped job
 loses nothing. Folding: only fields that have a column count; tuples merge unless a single-value (attribute) column
 has different values in both, text-list columns just accumulate; values are compared normalized (`attrValueKey`, dates
 in any notation, a name also matches its own prefix). «Not contradicting» is not transitive, so tuples are taken from
 the most filled to the least and each joins the row it shares most matching columns with (then most shared text-list
 values, then the earlier row). The page polls `listSearch.current` (progress window with «Свернуть», a status card
-with the last processed source row — the way to resume after a stop or a server restart). ARCHITECTURE.md §5.0.1.
+with the last processed source row — the way to resume by hand after a failure or a cancel). Task data: `params` =
+the request + list titles + result columns as of the start, `plan` = snapshot of the picked source rows with their
+queries, `progress` = the page counters (`done` is also the next plan row). After a restart the interrupted row is
+searched again; result row ids are derived from (task, source row, n) — `resultRowId` — and inserting a taken id adds
+nothing, so there are no duplicates. Each pickup re-reads the gateway token and re-checks the rights to both lists.
+The companion bot reports the end (`notify/task.ts`: counters only, no list titles, no error text).
+ARCHITECTURE.md §5.0.1.
 
 Job progress is advanced only when the browser polls `search.job` (TanStack Query, also in background tabs); a job
 nobody polls stays `running` until `[api] job-timeout-sec`. A server-side poller is planned.
@@ -537,6 +555,33 @@ shows the window for the promise, `p.set()` moves the bar, `p.signal` goes into 
 (`utils.client.x.mutate(input, { signal })` — `useMutation` has no signal), cancel rejects with `ProcessCancelled`
 (`isCancelled(e)` — don't toast it). Used by `ExportDialog` (file/PDF), `ImportDialog` (upload chunks are determinate,
 inspect/commit indeterminate; commit is not cancellable) and `TgPdfDialog`.
+
+### Long tasks
+
+Hours-long operations live in a queue in the site DB, not in server memory (ARCHITECTURE.md §5.7): table `tasks`
+(migration `20261206180000_tasks`), port `TaskRepo` (`adapters/postgres/tasks.ts`; `adapters/memory/tasks.ts` without
+`[project-db]`), runner `apps/server/src/tasks/runner.ts` started from `index.ts` with the list of handlers. The only
+kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, site archives) are not tasks.
+
+- A task has `params` (fixed at start), `plan` (a snapshot of the work, may be megabytes — read once per pickup by
+  `tasks.plan(id)`, never selected with the task, erased at the end) and `progress` (page counters = resume point).
+  A partial unique index allows one unfinished task of a kind per owner (`TaskBusy`).
+- The runner claims queued tasks and running ones whose lease expired (`FOR UPDATE SKIP LOCKED`, `SLOTS` at once),
+  renews the lease by a timer (60 s lease, 20 s beat — one step may wait minutes on the gateway) and writes progress
+  and the result only `WHERE runner = <its name>`; the name is new for every process start, so a task taken over after
+  a crash cannot be changed by the old runner (`beat` → `lost`). SIGTERM / SIGINT (`stopTasks`) puts its tasks back to
+  `queued`; after a crash they resume when the lease runs out. `attempts` counts pickups after a crash and is reset by
+  every saved progress — more than five in a row fail the task.
+- Cancel: a queued task is cancelled at once, a running one gets `cancel_requested` (seen at the next beat; the
+  runner's own task is aborted immediately by `abortTask`).
+- The result and the bot notification are written in one transaction (`TaskRepo.finish(…, notify)`), so the message is
+  neither lost nor sent twice; no message for a cancelled task, one shorter than two minutes, or in solo modes.
+- A new kind = a `TaskHandler` (`run(task, ctl)`: start from `task.progress`, stop on `ctl.signal` returning
+  `{ state: 'stopped' }`, save with `ctl.save()`; must be idempotent per step — the last step is repeated after a
+  crash; optional `notification`) added to the list in `index.ts`. No migration: `kind` is text.
+- Claim / lease / fencing / cancel flag are the future protocol of external workers (dsStalkerWorker): they will call
+  the same operations over the network, while planning and writing results stay on the site. Today the only runner is
+  inside the server, so task requests share the per-token gateway queue with interactive search.
 
 ### Site archives
 

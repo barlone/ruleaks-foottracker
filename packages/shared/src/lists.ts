@@ -95,6 +95,83 @@ export const LIST_SEARCH_KINDS: Readonly<Record<string, SearchKindId>> = {
 export const listSearchColumns = <C extends Pick<ListColumn, 'type'>>(columns: readonly C[]): C[] =>
   columns.filter((c) => Object.hasOwn(LIST_SEARCH_KINDS, c.type));
 
+/**
+ * Условие допуска строки к «Поиску списком» — по колонке флага или цветовой метки: 'set' — флаг поднят / метка
+ * любого цвета, 'unset' — флаг снят / метки нет, '#rrggbb' — метка этого цвета (только у цветовой метки).
+ */
+export interface ListRowCondition {
+  columnId: string;
+  value: 'set' | 'unset' | string;
+}
+
+/**
+ * Какие строки исходного списка идут в поиск: начиная со строки start (с 1, по порядку в списке; null — с первой)
+ * берутся строки, проходящие условие, пока их не наберётся count (null — до конца списка).
+ */
+export interface ListRowFilter {
+  start: number | null;
+  count: number | null;
+  cond: ListRowCondition | null;
+}
+
+export const LIST_ROW_FILTER_ALL: ListRowFilter = { start: null, count: null, cond: null };
+
+/** Колонки, которые могут быть условием допуска строки: флаги и цветовые метки. */
+export const listConditionColumns = <C extends Pick<ListColumn, 'type'>>(columns: readonly C[]): C[] =>
+  columns.filter((c) => c.type === 'flag' || c.type === 'color');
+
+/** Проходит ли строка условие допуска (условие по удалённой колонке не пропускает ничего). */
+export function listRowAdmitted(row: ListRow, cond: ListRowCondition | null): boolean {
+  if (!cond) return true;
+  const v = row.cells[cond.columnId] ?? '';
+  if (cond.value === 'set') return v !== '';
+  if (cond.value === 'unset') return v === '';
+  return v.toLowerCase() === cond.value.toLowerCase();
+}
+
+/** Строки исходного списка, которые пойдут в поиск (rows — в порядке списка). */
+export function pickListRows(rows: readonly ListRow[], filter: ListRowFilter): ListRow[] {
+  const out: ListRow[] = [];
+  for (let i = Math.max(0, (filter.start ?? 1) - 1); i < rows.length; i++) {
+    if (filter.count !== null && out.length >= filter.count) break;
+    if (listRowAdmitted(rows[i]!, filter.cond)) out.push(rows[i]!);
+  }
+  return out;
+}
+
+/**
+ * Вариант «Поиска списком»: вид поиска по атрибутам и колонки, из которых для каждой строки берётся запрос.
+ * columns[0] — колонка самого значения; у «ФИО + дата рождения» вторая — дата рождения (запрос «ФИО ДД.ММ.ГГГГ»).
+ */
+export interface ListSearchVariant {
+  /** Устойчивый ключ варианта: «вид:колонка» или «name+bdays:колонка ФИО:колонка даты». */
+  id: string;
+  kind: SearchKindId;
+  columns: string[];
+  /** ФИО вместе с датой рождения из второй колонки. */
+  withBday: boolean;
+  /** Включён ли вариант изначально: ФИО без даты — нет, если есть вариант с датой (без неё совпадений слишком много). */
+  defaultOn: boolean;
+}
+
+/**
+ * Все варианты поиска по колонкам списка: по каждой колонке поискового типа — свой вид поиска, и для каждой пары
+ * «колонка ФИО + колонка даты рождения» — поиск по ФИО с датой. Порядок — как колонки в списке, пары ФИО + дата —
+ * перед ФИО без даты.
+ */
+export function listSearchVariants(columns: readonly Pick<ListColumn, 'id' | 'type'>[]): ListSearchVariant[] {
+  const bdays = columns.filter((c) => c.type === 'bdays');
+  const out: ListSearchVariant[] = [];
+  for (const c of listSearchColumns(columns)) {
+    const kind = LIST_SEARCH_KINDS[c.type]!;
+    if (kind === 'name') {
+      for (const b of bdays) out.push({ id: `name+bdays:${c.id}:${b.id}`, kind, columns: [c.id, b.id], withBday: true, defaultOn: true });
+    }
+    out.push({ id: `${kind}:${c.id}`, kind, columns: [c.id], withBday: false, defaultOn: !(kind === 'name' && bdays.length) });
+  }
+  return out;
+}
+
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
 /** Тип колонки «Текстовый список»: несколько уникальных текстовых значений в одной ячейке. */

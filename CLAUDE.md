@@ -282,7 +282,11 @@ the client queues requests per token and skips polls that are too early instead 
 The attribute search page has two tabs: «Интерактивный поиск» (the form above) and «Поиск списком» (`?tab=list`,
 `features/search/ListSearchTab.tsx`) — batch search over a list from «Списки»; so far it only picks and checks the
 source list (any readable; not empty, with at least one column of a searchable type — `LIST_SEARCH_KINDS` /
-`listSearchColumns` in `@ft/shared` `lists.ts`) and the results list (editable ones only, not the source; a non-empty
+`listSearchColumns` in `@ft/shared` `lists.ts`), offers its search variants — one per searchable column plus
+«ФИО + дата рождения» for every names × bdays column pair (`listSearchVariants`; name without date is off by default
+when a date column exists), an optional row selection — start row, how many rows, admission condition by a flag or a
+colour-mark column (`ListRowFilter`, applied by `pickListRows`; rows failing the condition are skipped and not
+counted) — and the results list (editable ones only, not the source; a non-empty
 one needs «очистить» or «дописать в конец» — `ListTargetMode`), nothing is searched yet.
 
 Job progress is advanced only when the browser polls `search.job` (TanStack Query, also in background tabs); a job

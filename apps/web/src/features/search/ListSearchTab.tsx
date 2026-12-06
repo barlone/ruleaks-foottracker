@@ -1,10 +1,14 @@
 import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import clsx from 'clsx';
-import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, ExternalLink, OctagonX, SearchCheck, Table2 } from 'lucide-react';
-import { LIST_SEARCH_KINDS, listSearchColumns, type DataListSummary } from '@ft/shared';
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, ExternalLink, Filter, OctagonX, SearchCheck, Table2 } from 'lucide-react';
+import {
+  LIST_SEARCH_KINDS, SEARCH_KINDS, TAG_COLORS, listConditionColumns, listSearchColumns, listSearchVariants,
+  type DataListSummary, type ListColumn, type ListRowFilter, type ListSearchVariant,
+} from '@ft/shared';
+import { ColorMark } from '../../components/ColorMark.tsx';
 import { VisibilityTag } from '../../components/Sharing.tsx';
-import { Card, Empty, Select, Spinner, Tag } from '../../components/ui.tsx';
+import { Card, Empty, Input, Select, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { t, tn } from '../../lib/i18n.ts';
@@ -16,10 +20,16 @@ import type { ListTargetMode } from './listSearch.ts';
 // найденное пишется в другой. Пока здесь только выбор обоих списков и их проверка; сам пакетный поиск — следующим шагом.
 
 export function ListSearchTab({
-  sourceId, targetId, targetMode, onSource, onTarget, onTargetMode,
+  sourceId, targetId, targetMode, variants, filter, onSource, onTarget, onTargetMode, onVariants, onFilter,
 }: {
   sourceId: string;
   targetId: string;
+  /** Какие строки исходного списка идут в поиск. */
+  filter: ListRowFilter;
+  onFilter: (f: ListRowFilter) => void;
+  /** Отмеченные варианты поиска (ListSearchVariant.id); null — изначальные (defaultOn). */
+  variants: ReadonlySet<string> | null;
+  onVariants: (ids: Set<string>) => void;
   /** Что делать со строками непустого списка результатов; null — ещё не выбрано. */
   targetMode: ListTargetMode | null;
   onSource: (id: string) => void;
@@ -46,6 +56,8 @@ export function ListSearchTab({
   }
 
   const searchColumns = source ? listSearchColumns(source.columns) : [];
+  const allVariants = source ? listSearchVariants(source.columns) : [];
+  const chosen = variants ?? new Set(allVariants.filter((v) => v.defaultOn).map((v) => v.id));
   const sameList = !!source && !!target && source.id === target.id;
 
   return (
@@ -57,6 +69,7 @@ export function ListSearchTab({
         lists={all}
         value={source}
         onChange={onSource}
+        side={source ? <RowFilterBox columns={source.columns} rowCount={source.rowCount} value={filter} onChange={onFilter} /> : null}
       >
         {source && !source.rowCount && <Note tone="danger">{t('Исходный список пуст — искать нечего.')}</Note>}
         {source && !searchColumns.length && (
@@ -66,8 +79,8 @@ export function ListSearchTab({
             })}
           </Note>
         )}
-        {source && source.rowCount > 0 && searchColumns.length > 0 && (
-          <Note tone="ok">{t('Поиск пойдёт по колонкам: {columns}.', { columns: searchColumns.map(columnTitle).join(', ') })}</Note>
+        {source && source.rowCount > 0 && allVariants.length > 0 && (
+          <VariantPicker columns={source.columns} variants={allVariants} value={chosen} onChange={onVariants} />
         )}
       </ListPicker>
 
@@ -101,7 +114,7 @@ export function ListSearchTab({
 }
 
 function ListPicker({
-  title, icon, hint, lists, value, onChange, disabledId, children,
+  title, icon, hint, lists, value, onChange, disabledId, side, children,
 }: {
   title: string;
   icon: ReactNode;
@@ -111,25 +124,32 @@ function ListPicker({
   onChange: (id: string) => void;
   /** Список, который здесь выбрать нельзя (исходный — в списке результатов). */
   disabledId?: string;
+  /** Настройки справа от выбора списка. */
+  side?: ReactNode;
   /** Проверки выбранного списка. */
   children?: ReactNode;
 }) {
   return (
     <Card className="animate-fade-up" title={<>{icon} {title}</>}>
-      <p className="mb-3 text-sm text-dim">{hint}</p>
-      {lists.length ? (
-        <Select value={value?.id ?? ''} onChange={(e) => onChange(e.target.value)} className="w-full md:max-w-xl">
-          <option value="">{t('— выберите список —')}</option>
-          {lists.map((l) => (
-            <option key={l.id} value={l.id} disabled={l.id === disabledId && l.id !== value?.id}>
-              {l.title} · {l.rowCount} {tn(l.rowCount, 'строка|строки|строк')}
-              {l.id === disabledId ? ` · ${t('исходный')}` : ''}
-            </option>
-          ))}
-        </Select>
-      ) : (
-        <div className="font-mono text-xs text-mute">{t('Нет списков, которые вы можете изменять.')}</div>
-      )}
+      <div className={clsx(side && 'grid gap-x-8 gap-y-4 lg:grid-cols-2')}>
+        <div>
+          <p className="mb-3 text-sm text-dim">{hint}</p>
+          {lists.length ? (
+            <Select value={value?.id ?? ''} onChange={(e) => onChange(e.target.value)} className="w-full md:max-w-xl">
+              <option value="">{t('— выберите список —')}</option>
+              {lists.map((l) => (
+                <option key={l.id} value={l.id} disabled={l.id === disabledId && l.id !== value?.id}>
+                  {l.title} · {l.rowCount} {tn(l.rowCount, 'строка|строки|строк')}
+                  {l.id === disabledId ? ` · ${t('исходный')}` : ''}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <div className="font-mono text-xs text-mute">{t('Нет списков, которые вы можете изменять.')}</div>
+          )}
+        </div>
+        {side}
+      </div>
       {value && (
         <div className="mt-4 rounded-xl border border-line-soft bg-bg-soft p-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -150,6 +170,143 @@ function ListPicker({
       )}
       {children}
     </Card>
+  );
+}
+
+/** Целое ≥ 1 из поля ввода; пусто или не число — null («не задано»). */
+const positive = (s: string): number | null => {
+  const n = Number.parseInt(s, 10);
+  return Number.isFinite(n) && n >= 1 ? n : null;
+};
+
+/**
+ * Отбор строк исходного списка: с какой строки начать, сколько строк взять и условие допуска — флаг или цветовая
+ * метка. Строки, не прошедшие условие, пропускаются и в количество не входят.
+ */
+function RowFilterBox({ columns, rowCount, value, onChange }: { columns: ListColumn[]; rowCount: number; value: ListRowFilter; onChange: (f: ListRowFilter) => void }) {
+  const condColumns = listConditionColumns(columns);
+  const cond = value.cond && condColumns.some((c) => c.id === value.cond!.columnId) ? value.cond : null;
+  const condCol = cond ? condColumns.find((c) => c.id === cond.columnId)! : null;
+  const isColor = condCol?.type === 'color';
+  const colorValue = cond && cond.value !== 'set' && cond.value !== 'unset' ? cond.value : null;
+  const tooFar = value.start !== null && value.start > rowCount;
+
+  return (
+    <div className="rounded-xl border border-line-soft p-4">
+      <div className="mb-3 flex items-center gap-2 font-mono text-xs text-dim">
+        <Filter size={13} className="text-mint" /> {t('Отбор строк — необязательно')}
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block text-xs text-dim">
+          {t('С какой строки')}
+          <Input
+            type="number"
+            min={1}
+            value={value.start ?? ''}
+            placeholder="1"
+            onChange={(e) => onChange({ ...value, start: positive(e.target.value) })}
+            className="mt-1 h-9 w-full font-mono"
+          />
+        </label>
+        <label className="block text-xs text-dim">
+          {t('Сколько строк искать')}
+          <Input
+            type="number"
+            min={1}
+            value={value.count ?? ''}
+            placeholder={t('все')}
+            onChange={(e) => onChange({ ...value, count: positive(e.target.value) })}
+            className="mt-1 h-9 w-full font-mono"
+          />
+        </label>
+      </div>
+      <div className="mt-3 text-xs text-dim">
+        {t('Условие допуска строки')}
+        {!condColumns.length && <div className="mt-1 font-mono text-[11px] text-mute">{t('нет колонок «Флаг» и «Цветовая метка»')}</div>}
+        <div className={clsx('mt-1 flex flex-wrap items-center gap-2', !condColumns.length && 'hidden')}>
+          <Select
+            value={condCol?.id ?? ''}
+            onChange={(e) => {
+              const col = condColumns.find((c) => c.id === e.target.value);
+              onChange({ ...value, cond: col ? { columnId: col.id, value: 'set' } : null });
+            }}
+            className="h-9 min-w-0 flex-1"
+          >
+            <option value="">{t('без условия — все строки')}</option>
+            {condColumns.map((c) => (
+              <option key={c.id} value={c.id}>{columnTitle(c)} · {columnTypeLabel(c.type)}</option>
+            ))}
+          </Select>
+          {cond && (
+            <Select
+              value={colorValue ? 'color' : cond.value}
+              onChange={(e) => onChange({ ...value, cond: { ...cond, value: e.target.value === 'color' ? TAG_COLORS[0] : e.target.value } })}
+              className="h-9 min-w-0 flex-1"
+            >
+              <option value="set">{isColor ? t('есть метка любого цвета') : t('флаг поднят')}</option>
+              <option value="unset">{isColor ? t('метки нет') : t('флаг снят')}</option>
+              {isColor && <option value="color">{t('метка цвета…')}</option>}
+            </Select>
+          )}
+          {colorValue && (
+            <ColorMark value={colorValue} editable onChange={(c) => c && onChange({ ...value, cond: { ...cond!, value: c } })} />
+          )}
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-mute">
+        {t('Строки, не прошедшие условие, пропускаются и в количество не входят.')}
+      </p>
+      {tooFar && <Note tone="danger">{t('Начальная строка больше числа строк в списке ({n}).', { n: rowCount })}</Note>}
+    </div>
+  );
+}
+
+/** Подпись варианта поиска: вид поиска, у ФИО — с датой рождения или без. */
+function variantLabel(v: ListSearchVariant): string {
+  if (v.kind === 'name') return v.withBday ? t('ФИО + дата рождения') : t('ФИО без даты рождения');
+  return t(SEARCH_KINDS.find((k) => k.id === v.kind)?.label ?? v.kind);
+}
+
+/** Варианты поиска по колонкам исходного списка: каждый — отдельный поиск по каждой строке. */
+function VariantPicker({
+  columns, variants, value, onChange,
+}: {
+  columns: ListColumn[];
+  variants: ListSearchVariant[];
+  value: ReadonlySet<string>;
+  onChange: (ids: Set<string>) => void;
+}) {
+  const title = (id: string) => {
+    const c = columns.find((x) => x.id === id);
+    return c ? `«${columnTitle(c)}»` : '?';
+  };
+  const toggle = (id: string) => {
+    const next = new Set(value);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onChange(next);
+  };
+  return (
+    <div className="mt-4">
+      <div className="mb-2 flex items-center gap-2 font-mono text-xs text-dim">
+        <SearchCheck size={13} className="text-mint" /> {t('Варианты поиска — по каждой строке списка:')}
+      </div>
+      <div className="space-y-1.5">
+        {variants.map((v) => (
+          <label key={v.id} className="flex cursor-pointer flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+            <input type="checkbox" checked={value.has(v.id)} onChange={() => toggle(v.id)} className="accent-[var(--color-mint)] self-center" />
+            <span className="font-semibold">{variantLabel(v)}</span>
+            <span className="font-mono text-[11px] text-mute">
+              {tn(v.columns.length, 'колонка|колонки|колонок')} {v.columns.map(title).join(' + ')}
+            </span>
+            {v.kind === 'name' && !v.withBday && (
+              <span className="w-full pl-6 text-xs text-mute">{t('Без даты рождения совпадений обычно очень много; ФИО нужно полное или «фамилия + оба инициала».')}</span>
+            )}
+          </label>
+        ))}
+      </div>
+      {!value.size && <Note tone="danger">{t('Отметьте хотя бы один вариант поиска.')}</Note>}
+    </div>
   );
 }
 

@@ -3,8 +3,8 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { ArrowLeft, Check, Expand, ListOrdered, MousePointerClick, ChevronDown, ChevronUp, CornerDownRight, FileSpreadsheet, FileText, Filter, Layers, List, ListChecks, MapPin, Network, Save, Search as SearchIcon, SearchCheck, ShieldCheck, Undo2, Zap } from 'lucide-react';
 import {
-  FIELD_TO_KIND, SCANS_FIELD, STEP2_FIELDS, STEP2_KINDS, STEP2_MAX_SEARCHES, STEP2_SOURCES, attrCopyValue, attrDisplayValue, deepField, parseGeoloc, LEAK_FIELDS, SEARCH_KINDS, detectKinds,
-  isUkrainianPhone, leakLive, parseNameQuery, withNameAddr, removeSavedValues, restoreSavedValues, step2ByText, step2Summary, tupleLive, type DeepRow, type LeakCard, type LeakField, type LeakTuple, type SavedValueRestore, type Step2Info,
+  FIELD_TO_KIND, LIST_ROW_FILTER_ALL, SCANS_FIELD, STEP2_FIELDS, STEP2_KINDS, STEP2_MAX_SEARCHES, STEP2_SOURCES, attrCopyValue, attrDisplayValue, deepField, parseGeoloc, LEAK_FIELDS, SEARCH_KINDS, detectKinds,
+  isUkrainianPhone, leakLive, parseNameQuery, withNameAddr, removeSavedValues, restoreSavedValues, step2ByText, step2Summary, tupleLive, type DeepRow, type LeakCard, type LeakField, type LeakTuple, type ListRowFilter, type SavedValueRestore, type Step2Info,
 } from '@ft/shared';
 import { Button, Card, ConfirmDeleteBtn, CopyButton, Empty, Input, Select, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
@@ -49,6 +49,8 @@ export function AttrSearchPage() {
   const [listSource, setListSource] = useState('');
   const [listTarget, setListTarget] = useState('');
   const [listTargetMode, setListTargetMode] = useState<ListTargetMode | null>(null);
+  const [listVariants, setListVariants] = useState<Set<string> | null>(null);
+  const [listFilter, setListFilter] = useState<ListRowFilter>(LIST_ROW_FILTER_ALL);
   const utils = trpc.useUtils();
   const tab = params.tab ?? 'interactive';
   const setTab = (next: 'interactive' | 'list') => void navigate({ search: (prev) => ({ ...prev, tab: next === 'list' ? next : undefined }) });
@@ -146,7 +148,16 @@ export function AttrSearchPage() {
             sourceId={listSource}
             targetId={listTarget}
             targetMode={listTargetMode}
-            onSource={setListSource}
+            variants={listVariants}
+            filter={listFilter}
+            onSource={(id) => {
+              setListSource(id);
+              // Варианты поиска и отбор строк относятся к колонкам исходного списка — у другого всё сначала.
+              setListVariants(null);
+              setListFilter(LIST_ROW_FILTER_ALL);
+            }}
+            onFilter={setListFilter}
+            onVariants={setListVariants}
             onTarget={(id) => {
               setListTarget(id);
               // Выбор «очистить / дописать» относится к конкретному списку — для другого его надо сделать заново.

@@ -201,6 +201,7 @@ export interface UserRepo {
   upsertByTgId(u: { tgId: string; displayName: string | null; username: string | null }): Promise<{ id: string }>;
   get(id: string): Promise<Omit<User, 'access'> | null>;
   findByUsername(username: string): Promise<Omit<User, 'access' | 'settings'> | null>;
+  findByTgId(tgId: string): Promise<Omit<User, 'access' | 'settings'> | null>;
   /** set — записать ключи, reset — убрать (вернуть значение по умолчанию). Ответ — полные настройки после изменения. */
   updateSettings(id: string, set: Record<string, unknown>, reset: string[]): Promise<UserSettings>;
 }

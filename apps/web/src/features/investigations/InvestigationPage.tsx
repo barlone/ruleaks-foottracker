@@ -179,7 +179,7 @@ export function InvestigationPage() {
         shares={inv.shares}
         allowPublic
         onVisibility={(v) => setVisibility.mutate({ id, version: inv.version, visibility: v })}
-        onShare={(username, role) => share.mutate({ id, username, role })}
+        onShare={(target, role) => share.mutate({ id, target, role })}
         onUnshare={(userId) => unshare.mutate({ id, userId })}
         error={share.error ? errorText(share.error) : null}
       />

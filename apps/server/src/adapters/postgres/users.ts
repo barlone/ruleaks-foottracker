@@ -51,6 +51,12 @@ export class PgUsers implements UserRepo {
     return r.rows[0] ? toUser(r.rows[0]) : null;
   }
 
+  async findByTgId(tgId: string) {
+    if (!/^\d{1,16}$/.test(tgId)) return null;
+    const r = await this.db.query<UserRow>(`SELECT id, tg_id::text, display_name, username FROM users WHERE tg_id = $1::bigint`, [tgId]);
+    return r.rows[0] ? toUser(r.rows[0]) : null;
+  }
+
   async updateSettings(id: string, set: Record<string, unknown>, reset: string[]) {
     if (!isUuid(id)) throw new Error('NOT_FOUND');
     // Одним UPDATE, без чтения: две вкладки, меняющие разные настройки, не затрут ключи друг друга.

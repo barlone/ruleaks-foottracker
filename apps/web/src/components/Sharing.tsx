@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Globe, Lock, Users, X } from 'lucide-react';
-import type { Share } from '@ft/shared';
+import { parseShareTarget, type Share } from '@ft/shared';
 import { Button, Dialog, Field, Input, Select, Tag } from './ui.tsx';
 import { t } from '../lib/i18n.ts';
 
@@ -22,11 +22,13 @@ export function ShareDialog({
   shares: Share[];
   allowPublic: boolean;
   onVisibility: (v: Visibility) => void;
-  onShare: (username: string, role: 'viewer' | 'editor') => void;
+  /** target — @username или Telegram ID как ввёл пользователь (сервер разбирает parseShareTarget). */
+  onShare: (target: string, role: 'viewer' | 'editor') => void;
   onUnshare: (userId: string) => void;
   error?: string | null;
 }) {
-  const [username, setUsername] = useState('');
+  const [target, setTarget] = useState('');
+  const bad = target.trim() !== '' && !parseShareTarget(target);
   const [role, setRole] = useState<'viewer' | 'editor'>('viewer');
   const levels: { v: Visibility; icon: typeof Lock; title: string; text: string }[] = [
     { v: 'private', icon: Lock, title: t('Личное'), text: t('Видите только вы. Список доступа сохраняется, но не действует.') },
@@ -57,20 +59,22 @@ export function ShareDialog({
           className="flex items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (username.trim()) onShare(username.trim(), role);
-            setUsername('');
+            if (!target.trim() || bad) return;
+            onShare(target.trim(), role);
+            setTarget('');
           }}
         >
-          <Field label="Telegram @username">
-            <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="@colleague_dev" />
+          <Field label={t('Telegram @username или ID')}>
+            <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="@colleague / 123456789" />
           </Field>
           <Select value={role} onChange={(e) => setRole(e.target.value as 'viewer' | 'editor')}>
             <option value="viewer">{t('чтение')}</option>
             <option value="editor">{t('правка')}</option>
           </Select>
-          <Button type="submit">{t('Добавить')}</Button>
+          <Button type="submit" disabled={bad}>{t('Добавить')}</Button>
         </form>
-        {error && <div className="font-mono text-xs text-danger">{error}</div>}
+        {bad && <div className="font-mono text-xs text-danger">{t('Укажите @username или Telegram ID (только цифры)')}</div>}
+        {!bad && error && <div className="font-mono text-xs text-danger">{error}</div>}
         <div className="space-y-1">
           {shares.length === 0 && <div className="font-mono text-xs text-mute">{t('Ни с кем не поделено')}</div>}
           {shares.map((s) => (

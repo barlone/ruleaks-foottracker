@@ -10,7 +10,8 @@ import { exportInvestigation } from '../export/build.ts';
 import { investigationPdf } from '../pdf/report.ts';
 import { activeProcedure, authedProcedure, publicProcedure, router, type Ctx } from '../trpc.ts';
 import { TagIds, checkTagIds } from './tags.ts';
-import { notifyShared } from '../notify/share.ts';
+import { findRecipient, notifyShared } from '../notify/share.ts';
+import { ShareTargetInput } from '@ft/shared';
 
 async function load(ctx: Ctx, id: string, action: Action): Promise<Investigation> {
   const inv = await ctx.deps.investigations.get(id);
@@ -139,11 +140,10 @@ export const investigationsRouter = router({
     }),
 
   share: activeProcedure
-    .input(z.object({ id: z.string(), username: z.string().min(2).max(64), role: ShareRole }))
+    .input(z.object({ id: z.string(), target: ShareTargetInput, role: ShareRole }))
     .mutation(async ({ ctx, input }) => {
       const inv = await load(ctx, input.id, 'manage');
-      const u = await ctx.deps.users.findByUsername(input.username);
-      if (!u) throw new TRPCError({ code: 'NOT_FOUND', message: 'USER_NOT_FOUND' });
+      const u = await findRecipient(ctx.deps, input.target);
       if (u.id === inv.ownerId) throw new TRPCError({ code: 'BAD_REQUEST', message: 'SELF_SHARE' });
       const prevRole = inv.shares.find((s) => s.userId === u.id)?.role ?? null;
       const shares = [...inv.shares.filter((s) => s.userId !== u.id), { userId: u.id, displayName: u.displayName, role: input.role }];

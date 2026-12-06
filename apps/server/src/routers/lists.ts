@@ -6,7 +6,8 @@ import type { DataListHead } from '../ports.ts';
 import { listXlsx } from '../xlsx/listBook.ts';
 import { activeProcedure, authedProcedure, router, type Ctx } from '../trpc.ts';
 import { TagIds, checkTagIds } from './tags.ts';
-import { notifyShared } from '../notify/share.ts';
+import { findRecipient, notifyShared } from '../notify/share.ts';
+import { ShareTargetInput } from '@ft/shared';
 
 // Списки («пакетные операции»): именованные таблицы с типизированными колонками. Доступ — как у досье:
 // личный или общий (по списку доступа), публичных нет.
@@ -109,11 +110,10 @@ export const listsRouter = router({
     }),
 
   share: activeProcedure
-    .input(z.object({ id: z.string(), username: z.string().min(2).max(64), role: ShareRole }))
+    .input(z.object({ id: z.string(), target: ShareTargetInput, role: ShareRole }))
     .mutation(async ({ ctx, input }) => {
       const l = await loadHead(ctx, input.id, 'manage');
-      const u = await ctx.deps.users.findByUsername(input.username);
-      if (!u) throw new TRPCError({ code: 'NOT_FOUND', message: 'USER_NOT_FOUND' });
+      const u = await findRecipient(ctx.deps, input.target);
       if (u.id === l.ownerId) throw new TRPCError({ code: 'BAD_REQUEST', message: 'SELF_SHARE' });
       const prevRole = l.shares.find((s) => s.userId === u.id)?.role ?? null;
       const shares = [...l.shares.filter((s) => s.userId !== u.id), { userId: u.id, displayName: u.displayName, role: input.role }];

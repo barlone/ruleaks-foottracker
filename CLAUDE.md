@@ -622,6 +622,10 @@ name is historical) reads access and the gateway token from there and holds the 
 these tables (it writes a user's name, nick and settings); tokens are created and bound by dsStalker-bot, which also
 sends the login link (ARCHITECTURE.md §4.0) only to a user with a valid token. The gateway checks tokens against its
 own `[tokens-db]`, not the site DB.
+Sharing (`share` of dossiers / investigations / lists) takes `target` — a @username, a `t.me/` link or a bare
+Telegram ID (`parseShareTarget` in `@ft/shared` `shareTarget.ts`: digits only = ID, a Telegram nick never is;
+`findRecipient` in `notify/share.ts` → `BAD_SHARE_TARGET` / `USER_NOT_FOUND` / `USER_NOT_FOUND_TG_ID`). The bot creates
+the `users` row with no nick, which the site learns only at the first login, so the ID reaches users who never logged in.
 Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
 `bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`
 of dossiers / investigations / lists calls `notify/share.ts` (`notifyShared`): new access or changed rights, in the

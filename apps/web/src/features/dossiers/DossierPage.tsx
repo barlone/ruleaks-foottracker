@@ -433,7 +433,7 @@ export function DossierPage() {
         shares={d.shares}
         allowPublic={false}
         onVisibility={(v) => v !== 'public' && setVisibility.mutate({ id, version: d.version, visibility: v })}
-        onShare={(username, role) => share.mutate({ id, username, role })}
+        onShare={(target, role) => share.mutate({ id, target, role })}
         onUnshare={(userId) => unshare.mutate({ id, userId })}
         error={share.error ? errorText(share.error) : null}
       />

@@ -45,6 +45,9 @@ export class MemoryUsers implements UserRepo {
     const n = username.replace(/^@/, '').toLowerCase();
     return [...this.byId.values()].find((u) => u.username?.toLowerCase() === n) ?? null;
   }
+  async findByTgId(tgId: string) {
+    return [...this.byId.values()].find((u) => u.tgId === tgId) ?? null;
+  }
   async updateSettings(id: string, set: Record<string, unknown>, reset: string[]) {
     if (!this.byId.has(id)) throw new Error('NOT_FOUND');
     const next = { ...this.settings.get(id), ...set };

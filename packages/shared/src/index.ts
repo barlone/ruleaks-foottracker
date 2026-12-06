@@ -15,3 +15,4 @@ export * from './tsquery.ts';
 export * from './stem.ts';
 export * from './version.ts';
 export * from './siteArchive.ts';
+export * from './shareTarget.ts';

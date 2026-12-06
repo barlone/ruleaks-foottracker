@@ -1,7 +1,20 @@
-import type { Lang, ShareRole, User } from '@ft/shared';
+import { TRPCError } from '@trpc/server';
+import { parseShareTarget, type Lang, type ShareRole, type User } from '@ft/shared';
 import { alert } from '../alerting.ts';
 import { config } from '../config.ts';
 import type { BotNotification, Deps } from '../ports.ts';
+
+/**
+ * Получатель доступа по полю «кому»: @username (известен сайту после первого входа) или прямой Telegram ID
+ * (есть у каждого, кому бот привязал токен). Не разобрать — BAD_REQUEST BAD_SHARE_TARGET; нет такого — USER_NOT_FOUND.
+ */
+export async function findRecipient(deps: Deps, raw: string): Promise<Omit<User, 'access' | 'settings'>> {
+  const target = parseShareTarget(raw);
+  if (!target) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_SHARE_TARGET' });
+  const u = target.kind === 'tgId' ? await deps.users.findByTgId(target.tgId) : await deps.users.findByUsername(target.username);
+  if (!u) throw new TRPCError({ code: 'NOT_FOUND', message: target.kind === 'tgId' ? 'USER_NOT_FOUND_TG_ID' : 'USER_NOT_FOUND' });
+  return u;
+}
 
 // Уведомление через бота-компаньона тому, с кем поделились досье, расследованием или списком.
 // Сообщение уходит на серверы Telegram, поэтому в нём нет названия объекта (у досье это обычно ФИО из утечки) —

@@ -381,9 +381,27 @@ export interface DataListRepo {
   remove(id: string): Promise<void>;
 }
 
+/** Сообщение пользователю в Telegram от бота-компаньона dsStalker-bot. В тексте — ни содержимого досье, ни искомых значений. */
+export interface BotNotification {
+  /** Простой текст без разметки, ≤ 4096 символов. */
+  text: string;
+  /** Кнопка-ссылка под сообщением (только https). */
+  button?: { text: string; url: string };
+}
+
+/**
+ * Очередь уведомлений бота: PgNotifier (таблица bot_notifications + NOTIFY), LogNotifier (без [project-db] — только
+ * в журнал). Ставит в очередь и не ждёт доставки; бот отправляет сам и сам отмечает исход.
+ */
+export interface UserNotifier {
+  notify(userId: string, msg: BotNotification): Promise<void>;
+}
+
 export interface Deps {
   /** При [config] auth = none | password-sha256 — SoloBridge (без бота, подписка не проверяется). */
   bot: BotBridge;
+  /** Уведомления через бота; в соло-режимах бота нет — null. */
+  notifier: UserNotifier | null;
   /** Единственный пользователь соло-режима ([config] user-tg-id); при входе через бота — null. */
   soloUserId: string | null;
   gateway: SearchGateway;

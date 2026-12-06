@@ -115,6 +115,11 @@ const SECTIONS = {
     'login-secret': str(),
     /** Сколько живёт ссылка входа от бота. */
     'login-link-ttl-sec': int(180, 30, 3600),
+    /**
+     * Адрес сайта для кнопок в уведомлениях бота (https://dsstalker.online): «Открыть» под сообщением о выданном
+     * доступе. Пусто — уведомления уходят без кнопки.
+     */
+    'site-url': str(),
   }),
   'project-db': DbSection.extend({ database: str('ruleaksfoottracker'), user: str('ruleaksfoottracker') }),
   api: z.object({
@@ -303,7 +308,11 @@ export interface AppConfig {
     trustProxy: boolean | string;
   };
   /** Бот: имя для ссылок, секрет подписи ссылок входа (общий с ботом) и срок их жизни. */
-  telegram: { botUsername: string; loginSecret: string; loginLinkTtlMs: number };
+  telegram: {
+    botUsername: string; loginSecret: string; loginLinkTtlMs: number;
+    /** Адрес сайта без «/» в конце для кнопок в уведомлениях бота ('' — без кнопок). Только https. */
+    siteUrl: string;
+  };
   /** База сайта: пользователи, токены, досье, расследования, медиа, сессии. */
   projectDb: DbConfig;
   /** dsstalker-api-gate. */
@@ -486,6 +495,7 @@ export function loadConfig(): AppConfig {
       botUsername: c.telegram['bot-username'].replace(/^@/, ''),
       loginSecret: c.telegram['login-secret'],
       loginLinkTtlMs: c.telegram['login-link-ttl-sec'] * 1000,
+      siteUrl: c.telegram['site-url'].trim().replace(/\/+$/, ''),
     },
     projectDb: db(c['project-db']),
     api: {
@@ -649,6 +659,8 @@ function validate(cfg: AppConfig) {
   }
   if (cfg.auth.devQuickLoginTgId && !/^\d{1,19}$/.test(cfg.auth.devQuickLoginTgId)) missing.push('[config] dev-quick-login-tg-id (только цифры)');
   if (cfg.telegram.loginSecret && cfg.telegram.loginSecret.length < 32) missing.push('[telegram] login-secret (не короче 32 символов)');
+  // Кнопку-ссылку бот принимает только https (CHECK в bot_notifications).
+  if (cfg.telegram.siteUrl && !/^https:\/\/[^/\s]+$/.test(cfg.telegram.siteUrl)) missing.push('[telegram] site-url (https://<сайт> без пути или пусто)');
   if (mode === 'internal' && !cfg.telegram.loginSecret && !cfg.server.loopback) {
     cfg.warnings.push('[telegram] login-secret не задан: вход по ссылке из бота выключен, а dev-вход вне localhost запрещён — войти на сайт нельзя');
   }

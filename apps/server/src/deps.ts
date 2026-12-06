@@ -27,6 +27,8 @@ import { PgInvestigations } from './adapters/postgres/investigations.ts';
 import { PgTags } from './adapters/postgres/tags.ts';
 import { PgRelations } from './adapters/postgres/relations.ts';
 import { PgLists } from './adapters/postgres/lists.ts';
+import { PgNotifier } from './adapters/postgres/notifications.ts';
+import { LogNotifier } from './adapters/memory/notifier.ts';
 
 // Сборка зависимостей по флагам enabled в config.ini. Каждый источник включается отдельно:
 //   [config]     auth = none | password-sha256 → SoloBridge: один пользователь, без бота и проверки доступа,
@@ -37,7 +39,8 @@ import { PgLists } from './adapters/postgres/lists.ts';
 //   [scanstore-api] enabled → HttpScanStore (картинки сканов документов из результатов поиска), иначе сканов нет;
 //   [config]     site-archive → HttpSiteArchiver (служба RuLeaks.ArchiveBox; без [site-archive] api-key —
 //                DemoSiteArchiver), иначе архивов страниц нет;
-//   [project-db] enabled → PostgreSQL: пользователи, сессии, история поиска, досье, расследования, списки;
+//   [project-db] enabled → PostgreSQL: пользователи, сессии, история поиска, досье, расследования, списки,
+//                         уведомления через бота (bot_notifications, только auth = internal);
 //                         иначе — память с демо-данными (сбрасывается при перезапуске).
 export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Promise<Deps> {
   const project = cfg.projectDb.enabled ? await openProjectStore(cfg, log) : null;
@@ -46,13 +49,15 @@ export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Pr
   if (cfg.auth.mode !== 'internal') {
     const { tgId, displayName } = cfg.auth.user;
     const { id } = await store.users.upsertByTgId({ tgId, displayName, username: null });
-    return { bot: new SoloBridge(soloApiToken(cfg.api)), soloUserId: id, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), ...store };
+    return { bot: new SoloBridge(soloApiToken(cfg.api)), notifier: null, soloUserId: id, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), ...store };
   }
 
   const devLogin = cfg.server.devLogin && cfg.server.loopback;
   const bot: Deps['bot'] = project ? new InternalBridge(project.userAccess, { devLogin }) : new MemoryBotBridge({ devLogin });
+  // Уведомления через бота-компаньона — очередь bot_notifications в базе сайта; без неё — только в журнал.
+  const notifier: Deps['notifier'] = project ? project.notifier : new LogNotifier(log);
 
-  return { bot, soloUserId: null, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), ...store };
+  return { bot, notifier, soloUserId: null, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), ...store };
 }
 
 const gateway = (cfg: AppConfig) => (cfg.api.enabled ? new HttpGateway(cfg.api) : new MemoryGateway());
@@ -83,7 +88,7 @@ function memoryStore(): Store {
   };
 }
 
-async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Promise<{ store: Store; userAccess: UserAccessRepo }> {
+async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Promise<{ store: Store; userAccess: UserAccessRepo; notifier: PgNotifier }> {
   const d = cfg.projectDb;
   const { pool, tls } = await openPool(d, { readOnly: false }).catch((e: Error) => {
     throw new Error(`[project-db] не удалось подключиться к ${d.user}@${d.host}:${d.port}/${d.database}: ${e.message}`);
@@ -110,5 +115,5 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     driveAccounts: new PgDriveAccounts(pool),
     lists: new PgLists(pool),
   };
-  return { store, userAccess: new PgUserAccess(pool) };
+  return { store, userAccess: new PgUserAccess(pool), notifier: new PgNotifier(pool) };
 }

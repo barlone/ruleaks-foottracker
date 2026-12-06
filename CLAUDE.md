@@ -132,6 +132,8 @@ searched value or dossier content; keys come from a fixed set, never from a requ
 `/login?tg=…&ts=…&n=…&sig=…[&name=…][&nick=…]`, `sig = base64url(HMAC-SHA256(secret, "tg\nts\nn\nname\nnick"))`,
 valid `login-link-ttl-sec` (180 s), single use (`adapters/login-link.ts`, `auth.loginWithLink`, web `/login`).
 Exact format and a Python reference are in ARCHITECTURE.md §4.0; `npm run login-link -- <tgId>` makes a test link.
+`[telegram] site-url` (`https://<site>`, no path) is the base of the «Открыть» button in bot notifications; empty —
+no button.
 
 `[server] dev-login` (allowed only when `host` is loopback; internal mode only) enables login without the bot: demo-profile buttons, or a
 Telegram-ID field when `[project-db]` is on (the user must already be in `users`), plus a «Войти как …» button when `[config] dev-quick-login-tg-id` is
@@ -619,7 +621,12 @@ token, not disabled, `valid_to` NULL or ≥ today UTC (inclusive); reasons «Т�
 name is historical) reads access and the gateway token from there and holds the dev-login nonces. The site only reads
 these tables (it writes a user's name, nick and settings); tokens are created and bound by dsStalker-bot, which also
 sends the login link (ARCHITECTURE.md §4.0) only to a user with a valid token. The gateway checks tokens against its
-own `[tokens-db]`, not the site DB. The bot-DB bridge (`[bot-db]`, `BotDbBridge`, `TransitionBridge`, `Access.forced`)
+own `[tokens-db]`, not the site DB.
+Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
+`bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`
+of dossiers / investigations / lists calls `notify/share.ts` (`notifyShared`): new access or changed rights, in the
+recipient's `settings.lang`; never the object's title (a dossier title is usually a leaked name and the text goes to
+Telegram); a queue error is logged and alerted, the share stands. The bot-DB bridge (`[bot-db]`, `BotDbBridge`, `TransitionBridge`, `Access.forced`)
 is gone.
 
 ### Web conventions

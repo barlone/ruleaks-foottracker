@@ -11,6 +11,7 @@ import { dossierPdf } from '../pdf/report.ts';
 import { Conflict } from '../ports.ts';
 import { activeProcedure, authedProcedure, router, type Ctx } from '../trpc.ts';
 import { TagIds, checkTagIds } from './tags.ts';
+import { notifyShared } from '../notify/share.ts';
 
 const omitBase = { id: true, position: true, createdAt: true } as const;
 const NewItem = z.discriminatedUnion('type', [
@@ -228,9 +229,12 @@ export const dossiersRouter = router({
       const u = await ctx.deps.users.findByUsername(input.username);
       if (!u) throw new TRPCError({ code: 'NOT_FOUND', message: 'USER_NOT_FOUND' });
       if (u.id === d.ownerId) throw new TRPCError({ code: 'BAD_REQUEST', message: 'SELF_SHARE' });
+      const prevRole = d.shares.find((s) => s.userId === u.id)?.role ?? null;
       const shares = [...d.shares.filter((s) => s.userId !== u.id), { userId: u.id, displayName: u.displayName, role: input.role }];
       const next = await ctx.deps.dossiers.setShares(input.id, shares, ctx.user.id);
-      return withRole(ctx, d.visibility === 'private' ? await ctx.deps.dossiers.update(input.id, next.version, { visibility: 'shared' }) : next);
+      const out = withRole(ctx, d.visibility === 'private' ? await ctx.deps.dossiers.update(input.id, next.version, { visibility: 'shared' }) : next);
+      await notifyShared(ctx, 'dossier', input.id, u.id, input.role, prevRole);
+      return out;
     }),
 
   unshare: activeProcedure.input(z.object({ id: z.string(), userId: z.string() })).mutation(async ({ ctx, input }) => {

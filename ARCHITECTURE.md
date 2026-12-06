@@ -757,6 +757,31 @@ RuLeaks.ArchiveBox (форк ArchiveBox в том же LXC, `D:\PyProjs\RuLeaksA
     чужой Диск не трогается. Удаление самой ссылки записи и файлы не трогает (файлы остаются на Диске).
   - Не входит: экспорт `.ftx` (записи указывают на Диски пользователей этой базы) и PDF-отчёт досье.
   - Без `[google-drive] client-id` — имитация (`adapters/memory/drive.ts`): «подключение» без Google, файлы в памяти.
+- **Просмотр WACZ — плеер на своём поддомене** (`[site-archive] player-url`, `waczplayer.<домен>`). Плеер —
+  ReplayWeb.page 2.5.6 (AGPL-3.0, Webrecorder): готовые `replay/ui.js` и `replay/sw.js` из npm-пакета без изменений +
+  своя страница `apps/waczplayer/public` (`index.html`, `player.js` — без inline-скриптов), версия и sha256 —
+  `apps/waczplayer/NOTICE`. Сборки нет: nginx поддомена отдаёт папку прямо из репозитория
+  (`deploy/nginx/waczplayer.conf.example`).
+  - Зачем поддомен: ReplayWeb исполняет JS архивных страниц. На своём origin он не видит сессию и данные сайта; своя
+    CSP плеера (`connect-src`, `img-src`, `media-src` — только `'self'`) не пускает его к живым сайтам. Cookie сайта
+    (`__Host-`) на поддомен не уходят, nginx их вдобавок вырезает; маршрутов приложения там нет, кроме `/wacz/`.
+  - Доступ: `siteArchive.playerLink` (сохранённый на Диск архив — читателю досье; файл задания, ещё лежащий в службе, —
+    тому, кто его снял) даёт адрес `https://waczplayer…/#t=<токен>&url=<страница>`. Токен (`archive/player.ts`) —
+    HMAC на секрете cookie, привязан к зрителю, живёт `player-link-min` (120 мин) и стоит во фрагменте: не уходит
+    на сервер и в журналы, `player.js` убирает его из адресной строки. Плеер берёт файл со своего origin —
+    `/wacz/<токен>/archive.wacz` (nginx поддомена → приложение), поэтому хук same-origin его пропускает. Права
+    проверяются заново на каждом запросе.
+  - Range обязателен: ReplayWeb читает индекс и записи WACZ кусками. Порты `ArchiveFile.open(range)` /
+    `DriveStorage.open(…, range)` — с диска службы `createReadStream({start, end})`, с Google Диска — заголовок
+    `Range`. sha256 части не проверить: при просмотре проверяются `appProperties` и размер файла, целиком sha256
+    сверяется при скачивании.
+  - `player.js` сам регистрирует тот же service worker (`replay/sw.js?serveIndex=1`, scope `/replay/`) и создаёт
+    `<replay-web-page>` после его активации: иначе при первом открытии фрейм `/replay/` уходит на сервер (404).
+  - В досье: «Просмотр» у WACZ (сохранённые архивы, окно итога) → окно с фреймом плеера (`sandbox="allow-scripts
+    allow-same-origin allow-downloads"`, `stacked`) и ссылкой «в новой вкладке». CSP сайта: `frame-src` плеера.
+  - Разработка: `[site-archive] player-port` поднимает второй Fastify на 127.0.0.1 (`player-server.ts`) с теми же
+    заголовками, что nginx, и `/wacz/`; `player-url = http://localhost:<порт>`. Имитация архивов (`DemoSiteArchiver`)
+    собирает WACZ, который плеер действительно открывает: запись WARC отдельным gzip-членом, индекс CDXJ, pages.jsonl.
 - **Права.** Ставить — только редактор досье и только для ссылки этого досье (адрес берётся из элемента, не из запроса).
   Видит задания и скачивает файлы только тот, кто их поставил. Лимиты: две идущих на пользователя
   (`ARCHIVE_USER_BUSY`), четыре на процесс (`ARCHIVE_BUSY`); повтор для ссылки, у которой захват уже идёт, возвращает его.

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { DriveError, type DriveAccount, type DriveAccountRepo, type DriveFileRef, type DriveStorage, type DriveUpload } from '../../ports.ts';
+import { DriveError, type ByteRange, type DriveAccount, type DriveAccountRepo, type DriveFileRef, type DriveStorage, type DriveUpload } from '../../ports.ts';
 
 // Память вместо БД для подключений Диска ([project-db] enabled = false) и имитация самого Диска
 // ([google-drive] client-id пуст): «подключение» без Google, файлы — в памяти процесса (пропадают при перезапуске).
@@ -66,12 +66,12 @@ export class DemoDriveStorage implements DriveStorage {
     return ids;
   }
 
-  async open(owner: string, ref: DriveFileRef) {
+  async open(owner: string, ref: DriveFileRef, range?: ByteRange) {
     if (!(await this.accounts.get(owner))) throw new DriveError('NOT_CONNECTED', 'владелец отключил Диск');
     const f = this.files.get(ref.fileId);
     if (!f || f.trashed || f.owner !== owner) throw new DriveError('NOT_FOUND', 'файла нет (имитация: перезапуск сервера стирает Диск)');
     if (f.dossierId !== ref.dossierId || f.itemId !== ref.itemId) throw new DriveError('CHANGED', 'файл другого досье');
-    return { size: f.body.length, body: Readable.from(f.body) };
+    return { size: f.body.length, body: Readable.from(range ? f.body.subarray(range.start, range.end + 1) : f.body) };
   }
 
   async trash(owner: string, fileIds: string[]) {

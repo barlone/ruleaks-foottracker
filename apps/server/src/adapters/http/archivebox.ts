@@ -139,7 +139,7 @@ async function findFile(f: ArchiveFormat, results: AbResult[], dir: string): Pro
       if (rel.startsWith('..') || isAbsolute(rel)) continue;
       const st = await stat(path).catch(() => null);
       if (!st?.isFile()) continue;
-      return { size: st.size, open: () => createReadStream(path) };
+      return { size: st.size, open: (r) => createReadStream(path, r ? { start: r.start, end: r.end } : undefined) };
     }
   }
   return null;

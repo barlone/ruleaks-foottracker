@@ -7,7 +7,9 @@ import { t } from '../../lib/i18n.ts';
 import { fitShot, shotDate, todayIso } from '../../lib/shotImage.ts';
 import { toast } from '../../lib/toast.ts';
 import { trpc } from '../../lib/trpc.ts';
-import { ArchiveChip, ArchiveProgress, ArchiveResultDialog, ArchiveStartDialog, SavedArchives, type ArchiveCfg } from './SiteArchive.tsx';
+import {
+  ArchiveChip, ArchiveProgress, ArchiveResultDialog, ArchiveStartDialog, ArchiveViewerDialog, SavedArchives, type ArchiveCfg, type ArchiveViewTarget,
+} from './SiteArchive.tsx';
 import { latestFor, useDossierArchives, useDriveStatus } from './siteArchive.ts';
 
 // Раздел «Ссылки» досье: ссылки на внешние сайты (статьи, реестры, упоминания) — в отличие от «Соцсетей», где
@@ -48,6 +50,12 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
   const dismiss = trpc.siteArchive.dismiss.useMutation({ onSettled: refresh });
   const saveToDrive = trpc.siteArchive.saveToDrive.useMutation({ onSettled: refresh, onError: (e) => toast(errorText(e), 'error') });
   const disconnect = trpc.siteArchive.disconnectDrive.useMutation({ onSettled: () => utils.siteArchive.drive.invalidate() });
+  // Просмотр WACZ в плеере: сервер выдаёт адрес плеера с короткоживущим токеном.
+  const [viewer, setViewer] = useState<{ url: string; title: string } | null>(null);
+  const playerLink = trpc.siteArchive.playerLink.useMutation({ onError: (e) => toast(errorText(e), 'error') });
+  const onView = archive?.player
+    ? (target: ArchiveViewTarget, title: string) => playerLink.mutate(target, { onSuccess: (r) => setViewer({ url: r.url, title }) })
+    : undefined;
   const removeSaved = trpc.siteArchive.removeSaved.useMutation({
     onSuccess: (r) => toast(r.trashed ? t('Архив удалён, файлы — в корзине Google Диска') : t('Архив убран из досье')),
     onError: (e) => toast(errorText(e), 'error'),
@@ -119,6 +127,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
                 editable={editable && !!archive}
                 meId={meId}
                 onRemove={(archiveId) => removeSaved.mutate({ dossierId, itemId: l.id, archiveId })}
+                onView={onView && ((target) => onView(target, l.title || l.url))}
               />
             )}
             {!!l.shots?.length && (
@@ -202,6 +211,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
             cfg={archive}
             drive={drive}
             onSave={(id) => saveToDrive.mutate({ id })}
+            onView={onView && ((target) => onView(target, jobs.find((j) => j.id === resultId)?.url ?? ''))}
             saving={saveToDrive.isPending}
             onClose={() => setResultId(null)}
             onDismiss={(id) => {
@@ -211,6 +221,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
           />
         </>
       )}
+      <ArchiveViewerDialog view={viewer} onClose={() => setViewer(null)} />
     </Card>
   );
 }

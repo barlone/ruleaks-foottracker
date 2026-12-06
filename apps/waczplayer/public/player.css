@@ -1,0 +1,46 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #0b0d0c;
+  color: #d9e2de;
+  font: 13px/1.4 system-ui, sans-serif;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+#player {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+replay-web-page {
+  flex: 1;
+  display: block;
+  height: 100%;
+  border: 0;
+}
+
+#message {
+  margin: auto;
+  max-width: 32rem;
+  padding: 2rem;
+  text-align: center;
+  color: #f2b8a8;
+}
+
+footer {
+  flex: none;
+  padding: 2px 8px;
+  font-size: 10px;
+  color: #7c8a84;
+  text-align: right;
+}
+
+footer a {
+  color: #7c8a84;
+}

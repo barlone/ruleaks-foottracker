@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadable } from 'node:stream/web';
 import type { AppConfig } from '@ft/config';
-import { DriveError, type DriveAccountRepo, type DriveFileRef, type DriveStorage, type DriveUpload } from '../../ports.ts';
+import { DriveError, type ByteRange, type DriveAccountRepo, type DriveFileRef, type DriveStorage, type DriveUpload } from '../../ports.ts';
 
 // Google Диск пользователей для архивов страниц. Каждый пользователь Следопыта подключает свой Диск (OAuth 2.0,
 // authorization code + offline): доступ drive.file — приложение видит только созданные им файлы и папки, поэтому
@@ -242,16 +242,20 @@ export class HttpDriveStorage implements DriveStorage {
     return ((await put.json()) as { id: string }).id;
   }
 
-  async open(owner: string, ref: DriveFileRef) {
+  async open(owner: string, ref: DriveFileRef, range?: ByteRange) {
     const meta = await this.api<{ size?: string; trashed?: boolean; appProperties?: Record<string, string> }>(
       owner, `${API}/${encodeURIComponent(ref.fileId)}?fields=size,trashed,appProperties`,
     );
     if (meta.trashed) throw new DriveError('NOT_FOUND', 'файл в корзине Диска');
     if (meta.appProperties?.ftDossier !== ref.dossierId || meta.appProperties?.ftItem !== ref.itemId) throw new DriveError('CHANGED', 'файл другой ссылки');
     const token = await this.token(owner);
-    const res = await gfetch(`${API}/${encodeURIComponent(ref.fileId)}?alt=media`, { headers: { Authorization: `Bearer ${token}` }, timeoutMs: this.cfg.uploadTimeoutMs });
+    const res = await gfetch(`${API}/${encodeURIComponent(ref.fileId)}?alt=media`, {
+      headers: { Authorization: `Bearer ${token}`, ...(range ? { Range: `bytes=${range.start}-${range.end}` } : {}) },
+      timeoutMs: this.cfg.uploadTimeoutMs,
+    });
     if (!res.ok || !res.body) return fail(res, 'download');
-    return { size: Number(meta.size ?? res.headers.get('content-length') ?? 0), body: Readable.fromWeb(res.body as WebReadable<Uint8Array>) };
+    // size — полный размер файла и при Range (из метаданных), а не длина части.
+    return { size: Number(meta.size ?? (range ? 0 : res.headers.get('content-length')) ?? 0), body: Readable.fromWeb(res.body as WebReadable<Uint8Array>) };
   }
 
   async trash(owner: string, fileIds: string[]): Promise<void> {

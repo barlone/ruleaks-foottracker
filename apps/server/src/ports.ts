@@ -97,10 +97,16 @@ export interface ScanStore {
 
 // ---------- Архивы страниц (служба RuLeaks.ArchiveBox) ----------
 
-/** Готовый файл архива: размер и поток чтения (с диска службы или из памяти имитации). */
+/** Часть файла: байты start…end включительно (как в заголовке Range). */
+export interface ByteRange {
+  start: number;
+  end: number;
+}
+
+/** Готовый файл архива: размер и поток чтения (с диска службы или из памяти имитации); range — только часть. */
 export interface ArchiveFile {
   size: number;
-  open(): NodeJS.ReadableStream;
+  open(range?: ByteRange): NodeJS.ReadableStream;
 }
 
 /** Состояние захвата в службе. done — служба закончила (по каждому формату — свой итог). */
@@ -185,8 +191,8 @@ export interface DriveStorage {
   disconnect(userId: string): Promise<void>;
   /** Загрузить файлы архива в папку досье на Диске пользователя; ответ — id файлов в порядке files. */
   upload(userId: string, place: { dossierId: string; dossierTitle: string; itemId: string }, files: DriveUpload[], signal: AbortSignal): Promise<string[]>;
-  /** Поток файла с Диска владельца (owner — LinkArchive.by). */
-  open(owner: string, ref: DriveFileRef): Promise<{ size: number; body: NodeJS.ReadableStream }>;
+  /** Поток файла с Диска владельца (owner — LinkArchive.by); range — только часть (size — всё равно полный размер). */
+  open(owner: string, ref: DriveFileRef, range?: ByteRange): Promise<{ size: number; body: NodeJS.ReadableStream }>;
   /** Удалить файлы в корзину Диска владельца; ошибки — только в журнал. */
   trash(owner: string, fileIds: string[]): Promise<void>;
 }

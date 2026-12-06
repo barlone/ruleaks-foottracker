@@ -4,7 +4,8 @@ import { ARCHIVE_FORMATS, type DriveStatusView } from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig } from '../config.ts';
 import { takeConnectError } from '../archive-files.ts';
-import { ArchiveRefused, archiveJob, cancelArchive, dismissArchive, dossierArchives, saveArchiveJob, startArchive } from '../archive/jobs.ts';
+import { ArchiveRefused, archiveFile, archiveJob, cancelArchive, dismissArchive, dossierArchives, saveArchiveJob, startArchive } from '../archive/jobs.ts';
+import { playerToken, playerUrl } from '../archive/player.ts';
 import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 
 // Архивы страниц ссылок досье ([config] site-archive): PDF и/или WACZ снимает служба RuLeaks.ArchiveBox,
@@ -23,8 +24,33 @@ const enabled = <T>(fn: () => T): T => {
 export const siteArchiveRouter = router({
   /** null — службы нет (кнопок архивации не видно). */
   config: authedProcedure.query(({ ctx }) =>
-    sa.enabled && ctx.deps.siteArchive ? { formats: [...ARCHIVE_FORMATS], demo: ctx.deps.siteArchive.demo, keepMin: sa.keepMs / 60_000 } : null,
+    sa.enabled && ctx.deps.siteArchive
+      ? { formats: [...ARCHIVE_FORMATS], demo: ctx.deps.siteArchive.demo, keepMin: sa.keepMs / 60_000, player: !!sa.playerUrl }
+      : null,
   ),
+
+  /**
+   * Ссылка на просмотр WACZ в плеере (поддомен [site-archive] player-url): сохранённого архива ссылки — любому, кто
+   * читает досье; файла задания, ещё лежащего в службе, — тому, кто его снял. Токен живёт player-link-min, права
+   * проверяются заново на каждом запросе плеера (archive/player.ts).
+   */
+  playerLink: authedProcedure
+    .input(z.union([z.object({ dossierId: Id, itemId: Id, archiveId: Id }), z.object({ jobId: Id })]))
+    .mutation(({ ctx, input }) => enabled(async () => {
+      if (!sa.playerUrl) throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_NO_PLAYER' });
+      if ('jobId' in input) {
+        const got = archiveFile(ctx.user.id, input.jobId, 'wacz');
+        if (!got) throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_EXPIRED' });
+        return { url: playerUrl(sa.playerUrl, playerToken(ctx.user.id, { k: 'j', j: input.jobId }, sa.playerLinkMs), got.job.url) };
+      }
+      const d = await ctx.deps.dossiers.get(input.dossierId);
+      if (!d || !can(ctx.user.id, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
+      const item = d.items.find((i) => i.id === input.itemId);
+      const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
+      if (!item || item.type !== 'link' || !record?.files.some((f) => f.format === 'wacz')) throw new TRPCError({ code: 'NOT_FOUND' });
+      const token = playerToken(ctx.user.id, { k: 's', d: d.id, i: item.id, a: record.id }, sa.playerLinkMs);
+      return { url: playerUrl(sa.playerUrl, token, item.url) };
+    })),
 
   start: activeProcedure
     .input(z.object({ dossierId: Id, itemId: Id, formats: z.array(z.enum(ARCHIVE_FORMATS)).min(1).max(ARCHIVE_FORMATS.length) }))

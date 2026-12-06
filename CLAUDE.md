@@ -98,7 +98,7 @@ login/logout. Clearing a `__Host-` cookie needs the same Secure/Path (`clearOpts
 
 `same-origin.ts` (an `onRequest` hook on every route but `/health`) refuses requests from other pages with 403
 `CROSS_SITE`: `Sec-Fetch-Site` must be `same-origin` or `none`; without it `Origin` must match `Host`; a request with
-neither is not from a browser and passes. SameSite=Lax does not cover sibling subdomains (same site) — the planned
+neither is not from a browser and passes. SameSite=Lax does not cover sibling subdomains (same site) — the
 WACZ player on `waczplayer.<domain>` runs archived JS. So proxies must pass `Host` unchanged: nginx
 `proxy_set_header Host $host`, Vite proxy `changeOrigin: false`.
 
@@ -625,6 +625,20 @@ point at another user's file. Routes under `/site-archive/` (already proxied): `
 `disconnectDrive` / `removeSaved` (trashes the files only when the Drive owner removes it). UI: `DriveLine` (connect /
 «Сохранится на Google Диск …» / disconnect) under the format checkboxes, `SavedArchives` under each web link.
 Archives are not in `.ftx` export or the PDF report.
+
+WACZ viewer: ReplayWeb.page 2.5.6 (AGPL-3.0, unmodified `replay/ui.js` + `replay/sw.js` from the npm package; version
+and sha256 in `apps/waczplayer/NOTICE` — never edit them, configure only through attributes in `player.js`) on its own
+subdomain (`[site-archive] player-url`, empty — no «Просмотр» button). The page is `apps/waczplayer/public`, served by
+the subdomain's nginx straight from the repo (`deploy/nginx/waczplayer.conf.example`; own CSP with `connect-src 'self'`,
+no X-Frame-Options, `frame-ancestors` = the site). `siteArchive.playerLink` → `https://waczplayer…/#t=<token>&url=…`:
+the token (`archive/player.ts`, HMAC on the cookie secret, bound to the viewer, `player-link-min`) sits in the
+fragment; the player fetches `/wacz/<token>/archive.wacz` from its own origin (nginx proxies `/wacz/` to the app, so the
+same-origin hook passes it), rights re-checked per request, Range supported (`ArchiveFile.open(range)`,
+`DriveStorage.open(…, range)`). `player.js` registers the same service worker (`replay/sw.js?serveIndex=1`, scope
+`/replay/`) and mounts `<replay-web-page>` only once it is active — otherwise the first visit's `/replay/` frame hits the
+server. Dev: `[site-archive] player-port` starts a second Fastify on 127.0.0.1 (`player-server.ts`, same headers as the
+nginx block); `DemoSiteArchiver`'s WACZ really plays (gzip WARC record, CDXJ index). The Claude browser pane allows a
+service worker only on a registered preview origin — attach the player port as a `url` preview before testing there.
 
 ### Lists
 

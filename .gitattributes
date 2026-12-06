@@ -1,0 +1,3 @@
+# Файлы ReplayWeb.page (плеер WACZ) — сторонняя сборка байт в байт: без перевода строк, sha256 в apps/waczplayer/NOTICE.
+apps/waczplayer/public/replay/ui.js -text
+apps/waczplayer/public/replay/sw.js -text

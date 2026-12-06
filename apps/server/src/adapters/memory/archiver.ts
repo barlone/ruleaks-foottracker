@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { TextReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
+import { gzipSync } from 'node:zlib';
+import { TextReader, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
 import type { ArchiveFormat } from '@ft/shared';
 import type { ArchiveFile, ArchivePoll, SiteArchiver } from '../../ports.ts';
 import { renderPdf } from '../../pdf/render.ts';
@@ -54,7 +55,7 @@ export class DemoSiteArchiver implements SiteArchiver {
   }
 }
 
-const memFile = (body: Buffer): ArchiveFile => ({ size: body.length, open: () => Readable.from(body) });
+const memFile = (body: Buffer): ArchiveFile => ({ size: body.length, open: (r) => Readable.from(r ? body.subarray(r.start, r.end + 1) : body) });
 
 function demoPdf(url: string): Promise<Buffer> {
   const at = new Date().toISOString().replace('T', ' ').slice(0, 19);
@@ -73,21 +74,51 @@ function demoPdf(url: string): Promise<Buffer> {
   });
 }
 
-/** Минимальный WACZ: datapackage.json, список страниц и одна запись WARC с заглушкой ответа. */
+/**
+ * Минимальный WACZ, который открывает плеер (ReplayWeb): запись WARC с HTML-страницей, индекс CDXJ (по нему плеер
+ * находит запись — без индекса архив не откроется), список страниц и datapackage.json.
+ */
 async function demoWacz(url: string): Promise<Buffer> {
   const now = new Date().toISOString();
-  const html = `<!doctype html><meta charset="utf-8"><title>Демо-архив</title><p>Демо-архив страницы ${url.replace(/[<&]/g, '')}</p>`;
-  const http = `HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(html)}\r\n\r\n${html}`;
-  const warc = `WARC/1.1\r\nWARC-Type: response\r\nWARC-Record-ID: <urn:uuid:${randomUUID()}>\r\nWARC-Date: ${now}\r\nWARC-Target-URI: ${url}\r\n`
-    + `Content-Type: application/http; msgtype=response\r\nContent-Length: ${Buffer.byteLength(http)}\r\n\r\n${http}\r\n\r\n`;
-  const pages = `${JSON.stringify({ format: 'json-pages-1.0', id: 'pages', title: 'All Pages' })}\n${JSON.stringify({ id: randomUUID(), url, ts: now, title: 'Демо-архив' })}\n`;
-  const files: Array<[string, string]> = [['archive/data.warc', warc], ['pages/pages.jsonl', pages]];
-  const resources = files.map(([path, text]) => ({
-    name: path.split('/').pop(), path, hash: `sha256:${createHash('sha256').update(text).digest('hex')}`, bytes: Buffer.byteLength(text),
+  // 20261206205126 — метка времени CDX: только цифры даты и времени (UTC).
+  const ts = now.replace(/[^0-9]/g, '').slice(0, 14);
+  const safe = url.replace(/[<&"]/g, '');
+  const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Демо-архив</title></head>`
+    + `<body style="font-family:sans-serif;max-width:40rem;margin:3rem auto"><h1>Демо-архив страницы</h1>`
+    + `<p>Это имитация: служба архивации не настроена, страница не открывалась.</p><p>Адрес: <code>${safe}</code></p>`
+    + `<p>Время (UTC): ${now}</p></body></html>`;
+  const CRLF = '\r\n';
+  const http = ['HTTP/1.1 200 OK', 'Content-Type: text/html; charset=utf-8', `Content-Length: ${Buffer.byteLength(html)}`, '', html].join(CRLF);
+  const warc = [
+    'WARC/1.1', 'WARC-Type: response', `WARC-Record-ID: <urn:uuid:${randomUUID()}>`, `WARC-Date: ${now}`, `WARC-Target-URI: ${url}`,
+    'Content-Type: application/http; msgtype=response', `Content-Length: ${Buffer.byteLength(http)}`, '', http,
+  ].join(CRLF) + CRLF + CRLF;
+  // Запись WARC — отдельным gzip-членом, как в настоящих WACZ: плеер читает её по offset/length из индекса и распаковывает.
+  const warcGz = gzipSync(Buffer.from(warc));
+  const digest = `sha256:${createHash('sha256').update(html).digest('hex')}`;
+  const cdx = `${surt(url)} ${ts} ${JSON.stringify({ url, mime: 'text/html', status: '200', digest, length: String(warcGz.length), offset: '0', filename: 'data.warc.gz' })}\n`;
+  const pages = [
+    JSON.stringify({ format: 'json-pages-1.0', id: 'pages', title: 'All Pages' }),
+    JSON.stringify({ id: randomUUID(), url, ts: now, title: 'Демо-архив' }),
+  ].join('\n') + '\n';
+  const files: Array<[string, Buffer]> = [['archive/data.warc.gz', warcGz], ['indexes/index.cdx', Buffer.from(cdx)], ['pages/pages.jsonl', Buffer.from(pages)]];
+  const resources = files.map(([path, body]) => ({
+    name: path.split('/').pop(), path, hash: `sha256:${createHash('sha256').update(body).digest('hex')}`, bytes: body.length,
   }));
-  const datapackage = JSON.stringify({ profile: 'data-package', wacz_version: '1.1.1', title: 'Демо-архив', created: now, software: 'd.s. Stalker (имитация)', resources }, null, 2);
+  const datapackage = JSON.stringify({ profile: 'data-package', wacz_version: '1.1.1', title: 'Демо-архив', created: now, software: 'd.s. Stalker (имитация)', mainPageURL: url, mainPageDate: now, resources }, null, 2);
   const zip = new ZipWriter(new Uint8ArrayWriter());
-  for (const [path, text] of files) await zip.add(path, new TextReader(text), { level: 0 });
+  for (const [path, body] of files) await zip.add(path, new Uint8ArrayReader(body), { level: 0 });
   await zip.add('datapackage.json', new TextReader(datapackage), { level: 0 });
   return Buffer.from(await zip.close());
+}
+
+/** Ключ SURT для индекса CDXJ: https://www.example.com/a?b → com,example)/a?b. */
+function surt(url: string): string {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '').split('.').reverse().join(',');
+    return `${host})${u.pathname.toLowerCase()}${u.search.toLowerCase()}`;
+  } catch {
+    return url;
+  }
 }

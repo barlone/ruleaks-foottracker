@@ -10,6 +10,8 @@ import { registerScanFiles } from './scan-files.ts';
 import { registerSameOriginGuard } from './same-origin.ts';
 import { registerArchiveFiles } from './archive-files.ts';
 import { initArchiveJobs } from './archive/jobs.ts';
+import { registerWaczRoute } from './archive/player.ts';
+import { startPlayerServer } from './player-server.ts';
 import { listSearchHandler } from './search/listSearch.ts';
 import { startTasks, stopTasks } from './tasks/runner.ts';
 import { makeCreateContext } from './trpc.ts';
@@ -79,6 +81,8 @@ await registerGeoFiles(app, deps);
 registerScanFiles(app, deps);
 initArchiveJobs(deps, appConfig.siteArchive);
 registerArchiveFiles(app, deps);
+// Плеер WACZ: на проде nginx поддомена проксирует сюда /wacz/; в разработке — свой сервер плеера (ниже).
+if (deps.siteArchive && appConfig.siteArchive.playerUrl) registerWaczRoute(app, deps);
 // Длительные задания: исполнитель подхватывает и незавершённые задания прошлого запуска.
 startTasks(deps, [listSearchHandler(deps)], (m) => app.log.info(m));
 
@@ -104,4 +108,11 @@ try {
     process.exit(1);
   }
   throw err;
+}
+
+// Разработка: плеер WACZ на своём порту (на проде его отдаёт nginx поддомена). Сайт в dev — Vite на localhost.
+if (deps.siteArchive && appConfig.siteArchive.playerPort) {
+  await startPlayerServer(deps, appConfig.siteArchive.playerPort, ['http://localhost:*', 'http://127.0.0.1:*'], (m) => app.log.info(m)).catch((e: Error) => {
+    app.log.warn(`плеер WACZ не запущен: ${e.message}`);
+  });
 }

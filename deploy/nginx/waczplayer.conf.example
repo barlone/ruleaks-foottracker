@@ -1,0 +1,121 @@
+# Плеер веб-архивов WACZ на поддомене waczplayer.dsstalker.online: два блока — внешний nginx (TLS) и nginx в LXC.
+# Образец, а не копия боевого конфига: заменить <внешний IP> и <IP LXC>, сверить пути.
+#
+# Зачем отдельный поддомен: плеер (ReplayWeb.page) исполняет JS архивных страниц. На origin основного сайта этот JS
+# получил бы сессию пользователя; на своём origin — нет. Поддомен остаётся тем же site, поэтому приложение
+# дополнительно отсекает запросы с него хуком same-origin.ts и cookie __Host- (ARCHITECTURE.md §11).
+#
+# Плеер — страница apps/waczplayer/public (index.html + player.js и ReplayWeb.page: replay/ui.js, replay/sw.js), без
+# сборки: root ниже указывает прямо в репозиторий. Файл архива — /wacz/<токен>/archive.wacz от приложения: сайт выдаёт
+# ссылку на просмотр (siteArchive.playerLink) с токеном во фрагменте адреса, плеер берёт файл со своего же origin,
+# поэтому хук same-origin.ts его пропускает (Sec-Fetch-Site: same-origin). Cookie сюда не доходят — доступ только токен.
+# Ещё нужно:
+#   — в config.ini: [site-archive] player-url = https://waczplayer.dsstalker.online, player-port = 0;
+#   — в CSP основного сайта (foottracker-security.conf) — frame-src https://waczplayer.dsstalker.online (плеер во фрейме).
+
+
+# ===================================================================================================================
+# 1. Внешний nginx (терминирует TLS, публичный адрес) → nginx в LXC, отдельный порт 8081.
+#    Сертификат: certbot certonly --nginx -d waczplayer.dsstalker.online
+# ===================================================================================================================
+
+server {
+    listen                      <внешний IP>:443 ssl;
+    server_name                 waczplayer.dsstalker.online;
+    http2                       on;
+    server_tokens               off;
+
+    # Плеер только читает: загрузок нет.
+    client_max_body_size        1k;
+    keepalive_timeout           60;
+
+    location / {
+        proxy_pass              http://<IP LXC>:8081;     # отдельный порт, не 8080 основного сайта
+
+        proxy_http_version      1.1;
+        proxy_set_header        Host $host;               # $host, не $http_host: без порта и в нижнем регистре
+        proxy_set_header        X-Real-IP $remote_addr;
+        proxy_set_header        X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header        X-Forwarded-Proto $scheme;
+        proxy_redirect          off;
+
+        # Cookie здесь не нужны ни в одну сторону.
+        proxy_set_header        Cookie "";
+        proxy_hide_header       Set-Cookie;
+
+        # WACZ — десятки МБ, плеер читает его Range-запросами: потоком, без буфера на диске.
+        proxy_buffering         off;
+        proxy_read_timeout      300s;
+    }
+
+    access_log                  /var/log/nginx/waczplayer.access.log;
+    error_log                   /var/log/nginx/waczplayer.error.log;
+
+    ssl_certificate             /etc/letsencrypt/live/waczplayer.dsstalker.online/fullchain.pem;
+    ssl_certificate_key         /etc/letsencrypt/live/waczplayer.dsstalker.online/privkey.pem;
+    ssl_dhparam                 /etc/letsencrypt/ssl-dhparams.pem;
+}
+
+# Имя, для которого нет своего блока, иначе попало бы в первый server на этом адресе — то есть в основной сайт
+# (приложение открылось бы на чужом хосте). Здесь такие соединения рвутся на TLS. nginx ≥ 1.19.4.
+server {
+    listen                      <внешний IP>:443 ssl default_server;
+    server_name                 _;
+    ssl_reject_handshake        on;
+}
+
+
+# ===================================================================================================================
+# 2. nginx в LXC: только файлы плеера и /wacz/ → приложение. Отдельный порт, а не второй server_name на 8080:
+#    поддомен физически не попадает в маршруты приложения (/trpc, /scans, /geo, /site-archive), даже если внешний
+#    nginx пришлёт не тот Host.
+# ===================================================================================================================
+
+server {
+    listen 8081;
+    server_name waczplayer.dsstalker.online;
+    server_tokens off;
+
+    root /srv/foottracker/app/apps/waczplayer/public;   # страница плеера и ReplayWeb (replay/ui.js, replay/sw.js)
+
+    # Только чтение.
+    if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+
+    # Свои заголовки, НЕ foottracker-security.conf: там X-Frame-Options DENY, а плеер встраивается во фрейм
+    # основного сайта (frame-ancestors). connect-src / img-src / media-src только свои — архивный JS не обратится к
+    # живым сайтам и не вынесет данные наружу; никогда не расширять их до * или https:.
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https://dsstalker.online" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Cross-Origin-Resource-Policy "same-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=()" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    # Service worker плеера (scope /replay/): без кэша, иначе обновлённый плеер не подхватится. Свой add_header — значит, заголовки
+    # уровня server здесь не наследуются и повторены.
+    location = /replay/sw.js {
+        add_header Cache-Control "no-cache" always;
+        add_header Service-Worker-Allowed "/" always;
+        add_header Content-Security-Policy "default-src 'self'; connect-src 'self'" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Cross-Origin-Resource-Policy "same-origin" always;
+        try_files $uri =404;
+    }
+
+    # Файл архива по подписанной короткоживущей ссылке — от приложения (archive/player.ts; Range — плеер читает WACZ кусками).
+    location /wacz/ {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Cookie "";
+        proxy_hide_header Set-Cookie;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+
+    # Всё прочее — только существующие файлы плеера: без фолбэка на index.html и без маршрутов приложения.
+    location / {
+        try_files $uri =404;
+    }
+}

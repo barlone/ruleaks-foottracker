@@ -220,6 +220,18 @@ const SECTIONS = {
     'poll-interval-sec': int(3, 1, 60),
     /** Сколько готовые файлы ждут скачивания; потом crawl удаляется из службы. */
     'keep-min': int(60, 5, 1440),
+    /**
+     * Плеер веб-архивов WACZ на своём поддомене (https://waczplayer.<домен>, без пути) — страница apps/waczplayer/public,
+     * на проде её отдаёт nginx (deploy/nginx/waczplayer.conf.example). Пусто — кнопки «Просмотр» нет, WACZ только скачать.
+     */
+    'player-url': str(),
+    /**
+     * Для разработки: сервер сам поднимает плеер на 127.0.0.1:<порт> (как nginx на проде); тогда player-url —
+     * http://localhost:<порт>. 0 — не поднимать (прод).
+     */
+    'player-port': int(0, 0, 65535),
+    /** Сколько живёт ссылка на просмотр архива (токен в адресе плеера). */
+    'player-link-min': int(120, 5, 1440),
   }),
   'google-drive': z.object({
     /**
@@ -362,6 +374,8 @@ export interface AppConfig {
    */
   siteArchive: {
     enabled: boolean; apiUrl: string; apiKey: string; timeoutMs: number; jobTimeoutMs: number; pollIntervalMs: number; keepMs: number;
+    /** Плеер WACZ: origin ('' — нет), порт dev-плеера (0 — нет) и срок ссылки на просмотр. */
+    playerUrl: string; playerPort: number; playerLinkMs: number;
   };
   /**
    * Google Диск пользователей для архивов страниц (работает вместе с siteArchive). clientId пуст — имитация в памяти.
@@ -567,6 +581,9 @@ export function loadConfig(): AppConfig {
       jobTimeoutMs: c['site-archive']['job-timeout-sec'] * 1000,
       pollIntervalMs: c['site-archive']['poll-interval-sec'] * 1000,
       keepMs: c['site-archive']['keep-min'] * 60_000,
+      playerUrl: c['site-archive']['player-url'].replace(/\/+$/, ''),
+      playerPort: c['site-archive']['player-port'],
+      playerLinkMs: c['site-archive']['player-link-min'] * 60_000,
     },
     drive: {
       clientId: c['google-drive']['client-id'],
@@ -644,6 +661,9 @@ function validate(cfg: AppConfig) {
     missing.push('[google-search] master-token (мастер-токен Android начинается с aas_et/ — npm run google-login)');
   }
   if (cfg.siteArchive.enabled && cfg.siteArchive.apiKey && !isUrl(cfg.siteArchive.apiUrl)) missing.push('[site-archive] api-url (http://127.0.0.1:5797)');
+  // Плеер — только origin: путь, query или фрагмент сломали бы адреса /wacz/ и проверку frame-src.
+  if (cfg.siteArchive.playerUrl && !/^https?:\/\/[^/?#\s]+$/i.test(cfg.siteArchive.playerUrl)) missing.push('[site-archive] player-url (https://waczplayer.<домен>, без пути)');
+  if (cfg.siteArchive.playerPort && !cfg.siteArchive.playerUrl) missing.push('[site-archive] player-url (http://localhost:<player-port>)');
   if (cfg.siteArchive.enabled && cfg.drive.clientId) {
     if (!cfg.drive.clientSecret) missing.push('[google-drive] client-secret');
     if (!/\/site-archive\/google\/callback$/.test(cfg.drive.redirectUrl) || !isUrl(cfg.drive.redirectUrl)) {
@@ -712,7 +732,7 @@ export function describeConfig(cfg: AppConfig): string[] {
     `страницы:  ${cfg.pages.enabled ? `поиск личных страниц (таймаут ${cfg.pages.timeoutMs / 1000} с, параллельно ${cfg.pages.concurrency})` : 'выключен'}`,
     `Google:    ${!cfg.google.enabled ? 'выключен' : `${cfg.google.masterToken ? 'поиск по Google' : 'Gaia ID, Drive — имитация (нет мастер-токена); Wi-Fi и Asset Links — настоящие'} (таймаут ${cfg.google.timeoutMs / 1000} с, пауза ${cfg.google.minIntervalMs / 1000} с, адрес Wi-Fi: ${cfg.google.reverseGeocodeUrl || 'не определяется'})`}`,
     `Email:     ${cfg.email.enabled ? describeEmail(cfg) : 'выключен'}`,
-    `архивы:    ${!cfg.siteArchive.enabled ? 'выключены' : cfg.siteArchive.apiKey ? `${cfg.siteArchive.apiUrl} (ожидание до ${cfg.siteArchive.jobTimeoutMs / 1000} с, файлы ${cfg.siteArchive.keepMs / 60_000} мин)` : 'имитация (нет api-key)'}${cfg.siteArchive.enabled ? `; Google Диск: ${cfg.drive.clientId ? `OAuth, папка «${cfg.drive.folderName}»` : 'имитация в памяти'}` : ''}`,
+    `архивы:    ${!cfg.siteArchive.enabled ? 'выключены' : cfg.siteArchive.apiKey ? `${cfg.siteArchive.apiUrl} (ожидание до ${cfg.siteArchive.jobTimeoutMs / 1000} с, файлы ${cfg.siteArchive.keepMs / 60_000} мин)` : 'имитация (нет api-key)'}${cfg.siteArchive.enabled ? `; Google Диск: ${cfg.drive.clientId ? `OAuth, папка «${cfg.drive.folderName}»` : 'имитация в памяти'}; плеер WACZ: ${cfg.siteArchive.playerUrl ? `${cfg.siteArchive.playerUrl}${cfg.siteArchive.playerPort ? ` (свой, порт ${cfg.siteArchive.playerPort})` : ''}` : 'нет'}` : ''}`,
     `алертинг:  ${cfg.alerting.enabled ? `${cfg.alerting.apiUrl} → ${[cfg.alerting.userAlias && `пользователь ${cfg.alerting.userAlias}`, cfg.alerting.groupAlias && `группа ${cfg.alerting.groupAlias}`].filter(Boolean).join(', ')}` : 'выключен (нет секции [alerting])'}`,
   ];
 }

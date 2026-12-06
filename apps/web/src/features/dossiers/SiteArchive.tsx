@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Archive, CloudUpload, Download, ExternalLink } from 'lucide-react';
+import { Archive, CloudUpload, Download, ExternalLink, Eye } from 'lucide-react';
 import {
   ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, isArchiveActive, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
   type DriveStatusView, type LinkArchive,
@@ -18,6 +18,8 @@ export interface ArchiveCfg {
   formats: ArchiveFormat[];
   demo: boolean;
   keepMin: number;
+  /** Есть плеер WACZ ([site-archive] player-url): у веб-архивов кнопка «Просмотр». */
+  player: boolean;
 }
 
 const PART_STATUS: Record<ArchivePartStatus, string> = {
@@ -117,10 +119,18 @@ export function ArchiveProgress({ job, onHide, onCancel, cancelling }: { job: Ar
   );
 }
 
-/** Ссылки «открыть» (PDF) и «скачать» одного файла. */
-function FileLinks({ format, href, inlineHref }: { format: ArchiveFormat; href: string; inlineHref: string }) {
+/** Что открыть в плеере WACZ: сохранённый на Диск архив ссылки или файл задания, ещё лежащий в службе. */
+export type ArchiveViewTarget = { dossierId: string; itemId: string; archiveId: string } | { jobId: string };
+
+/** Ссылки «просмотр» (WACZ, если есть плеер), «открыть» (PDF) и «скачать» одного файла. */
+function FileLinks({ format, href, inlineHref, onView }: { format: ArchiveFormat; href: string; inlineHref: string; onView?: () => void }) {
   return (
     <>
+      {format === 'wacz' && onView && (
+        <button type="button" onClick={onView} className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs text-mint hover:bg-mint/10">
+          <Eye size={12} /> {t('Просмотр')}
+        </button>
+      )}
       {format === 'pdf' && (
         <a href={inlineHref} target="_blank" rel="noopener" title={t('Открыть в новой вкладке')} className="text-mute hover:text-mint">
           <ExternalLink size={13} />
@@ -143,9 +153,9 @@ function Sha({ value }: { value: string }) {
 }
 
 /** Итог: по каждому формату — файл или почему не получился; сохранение на Google Диск. */
-export function ArchiveResultDialog({ job, cfg, drive, onClose, onDismiss, onSave, saving }: {
+export function ArchiveResultDialog({ job, cfg, drive, onClose, onDismiss, onSave, saving, onView }: {
   job: ArchiveJobView | null; cfg: ArchiveCfg; drive: DriveStatusView | null; onClose: () => void; onDismiss: (id: string) => void;
-  onSave: (id: string) => void; saving: boolean;
+  onSave: (id: string) => void; saving: boolean; onView?: (target: ArchiveViewTarget) => void;
 }) {
   const saved = job?.drive.status === 'saved' ? job.drive.archiveId : null;
   const url = (p: ArchiveFormat, inline = false) => (saved ? savedFileUrl(job!.dossierId, job!.itemId, saved, p, inline) : archiveFileUrl(job!.id, p, inline));
@@ -173,7 +183,12 @@ export function ArchiveResultDialog({ job, cfg, drive, onClose, onDismiss, onSav
                   {p.status === 'ok' ? (
                     <>
                       {p.size !== null && <span className="font-mono text-[10px] text-mute">{fmtBytes(p.size)}</span>}
-                      <FileLinks format={p.format} href={url(p.format)} inlineHref={url(p.format, true)} />
+                      <FileLinks
+                        format={p.format}
+                        href={url(p.format)}
+                        inlineHref={url(p.format, true)}
+                        onView={onView && (() => onView(saved ? { dossierId: job.dossierId, itemId: job.itemId, archiveId: saved } : { jobId: job.id }))}
+                      />
                     </>
                   ) : (
                     <Tag tone={p.status === 'failed' ? 'danger' : 'dim'}>{t(PART_STATUS[p.status])}</Tag>
@@ -238,8 +253,9 @@ export function ArchiveChip({ job, onOpen }: { job: ArchiveJobView; onOpen: () =
 }
 
 /** Сохранённые на Google Диск архивы ссылки (LinkArchive): новые сверху, файлы — с Диска того, кто снял. */
-export function SavedArchives({ dossierId, itemId, archives, editable, meId, onRemove }: {
+export function SavedArchives({ dossierId, itemId, archives, editable, meId, onRemove, onView }: {
   dossierId: string; itemId: string; archives: LinkArchive[]; editable: boolean; meId: string | null; onRemove: (archiveId: string) => void;
+  onView?: (target: ArchiveViewTarget) => void;
 }) {
   const [all, setAll] = useState(false);
   const list = [...archives].reverse();
@@ -256,7 +272,12 @@ export function SavedArchives({ dossierId, itemId, archives, editable, meId, onR
             {a.files.map((f) => (
               <span key={f.format} className="inline-flex items-center gap-1.5">
                 <span className="font-mono text-[10px] text-mute">{formatShort(f.format)} · {fmtBytes(f.size)}</span>
-                <FileLinks format={f.format} href={savedFileUrl(dossierId, itemId, a.id, f.format)} inlineHref={savedFileUrl(dossierId, itemId, a.id, f.format, true)} />
+                <FileLinks
+                  format={f.format}
+                  href={savedFileUrl(dossierId, itemId, a.id, f.format)}
+                  inlineHref={savedFileUrl(dossierId, itemId, a.id, f.format, true)}
+                  onView={onView && (() => onView({ dossierId, itemId, archiveId: a.id }))}
+                />
               </span>
             ))}
             {editable && (
@@ -304,6 +325,37 @@ export function ArchiveStartDialog({ url, cfg, drive, onClose, onStart, onDiscon
             <Button type="submit" variant="primary" disabled={busy || !formats.length}><Archive size={13} /> {t('Снять архив')}</Button>
           </div>
         </form>
+      )}
+    </Dialog>
+  );
+}
+
+/**
+ * Просмотр WACZ «как в браузере»: плеер на своём поддомене ([site-archive] player-url) во фрейме. Архивный JS
+ * исполняется там, на чужом origin, — к сессии сайта у него доступа нет; ссылка с токеном живёт ограниченное время.
+ */
+export function ArchiveViewerDialog({ view, onClose }: { view: { url: string; title: string } | null; onClose: () => void }) {
+  return (
+    // stacked — поверх окна итога архива, из которого его открывают.
+    <Dialog open={!!view} onOpenChange={(v) => !v && onClose()} title={view?.title ?? ''} width="max-w-[min(96vw,1600px)]" stacked>
+      {view && (
+        <div className="space-y-2">
+          <iframe
+            src={view.url}
+            title={view.title}
+            className="h-[78vh] w-full rounded-lg border border-line bg-bg"
+            // Плееру нужны скрипты и свой origin (service worker); остальное — нет.
+            sandbox="allow-scripts allow-same-origin allow-downloads"
+            referrerPolicy="no-referrer"
+            allow=""
+          />
+          <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-mute">
+            <span>{t('Архивная страница открыта в изолированном плеере: её скрипты не видят сайт и не выходят в интернет.')}</span>
+            <a href={view.url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 text-mint hover:underline">
+              <ExternalLink size={11} /> {t('в новой вкладке')}
+            </a>
+          </div>
+        </div>
       )}
     </Dialog>
   );

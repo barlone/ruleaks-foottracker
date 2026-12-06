@@ -1,0 +1,9 @@
+Плеер веб-архивов WACZ (поддомен waczplayer) — страница public/index.html + public/player.js и сборка ReplayWeb.page.
+
+ReplayWeb.page 2.5.6 — https://github.com/webrecorder/replayweb.page (Webrecorder Software), AGPL-3.0-or-later.
+Файлы взяты из npm-пакета replaywebpage@2.5.6 без изменений (npm pack replaywebpage@2.5.6):
+  public/replay/ui.js   ← package/ui.js   sha256 abcc789688558f355ef28676e9a732e695db78548524f7d954b43cde7929632b
+  public/replay/sw.js   ← package/sw.js   sha256 71141813193ebf40b42fd7add12e6aaa06693c57290d519d7bf337b04ea5c0c7
+Текст лицензии — public/LICENSE.replaywebpage.txt; ссылка на исходники этой версии — в подвале страницы плеера.
+Обновление: заменить оба файла из нового пакета, обновить версию и sha256 здесь и в index.html / player.js.
+Изменять сами файлы нельзя без публикации изменённых исходников (AGPL) — настраивать плеер только атрибутами в player.js.

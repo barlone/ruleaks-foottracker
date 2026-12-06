@@ -7,6 +7,7 @@
 |---|---|
 | `foottracker-security.conf` | Сниппет `add_header`: X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy, COOP, HSTS, CSP |
 | `foottracker.conf.example` | Образец `server { }`: где подключать сниппет, real_ip от Cloudflare, кэш сборки |
+| `waczplayer.conf.example` | Поддомен плеера веб-архивов WACZ: внешний nginx (TLS, отказ неизвестным именам) и nginx в LXC (свои заголовки, только файлы плеера и `/wacz/`) |
 
 ## Установка
 
@@ -44,6 +45,33 @@
   это в nginx можно только строгим `img-src` (вариант описан в конце сниппета): внешние картинки перестанут
   показываться. На проде их 3 (dossier.center, archive.is, occrp.org) — перезалить файлами или положить на Диск.
   Без потери внешних картинок это решается только в коде: сервер скачивает картинку при сохранении в медиа.
+
+## Плеер веб-архивов: waczplayer
+
+Плеер WACZ исполняет JS архивных страниц, поэтому живёт на своём поддомене (`waczplayer.dsstalker.online`), а не на
+origin сайта. `waczplayer.conf.example` — два блока:
+
+1. **Внешний nginx** — свой сертификат (`certbot certonly --nginx -d waczplayer.dsstalker.online`), прокси на
+   отдельный порт LXC (8081), cookie вырезаются в обе стороны, WACZ потоком. Плюс `default_server` с
+   `ssl_reject_handshake`: без него имя без своего блока попало бы в основной сайт.
+2. **nginx в LXC** — отдельный `server` на 8081: только файлы плеера и `/wacz/` → приложение; маршрутов
+   приложения (`/trpc`, `/scans`, `/geo`, `/site-archive`) там нет. Сниппет `foottracker-security.conf` сюда **не**
+   подключать: в нём `X-Frame-Options DENY`, а плеер встраивается во фрейм сайта. Своя CSP держит сеть закрытой
+   (`connect-src`, `img-src`, `media-src` — только `'self'`): архивный JS не ходит на живые сайты.
+
+Плеер — `apps/waczplayer/public` прямо из репозитория (сборки нет; ReplayWeb.page 2.5.6 лежит там готовым,
+`apps/waczplayer/NOTICE`). Чтобы он заработал: в `config.ini` `[site-archive] player-url = https://waczplayer.dsstalker.online`,
+`player-port = 0`; в `frame-src` сниппета — `https://waczplayer.dsstalker.online` (место отмечено в комментарии к CSP).
+Исключать `/wacz/` из хука `same-origin.ts` не нужно: страница плеера и файл архива на одном origin.
+
+Проверка после `nginx -t && reload`:
+```bash
+curl -sI https://waczplayer.dsstalker.online/ | grep -iE 'content-security|x-frame'   # своя CSP, без X-Frame-Options
+curl -sI https://waczplayer.dsstalker.online/trpc/auth.mode | head -1                 # 404: маршрутов приложения нет
+curl -sI https://waczplayer.dsstalker.online/replay/sw.js | grep -i service-worker     # Service-Worker-Allowed: /
+curl -s  https://waczplayer.dsstalker.online/wacz/x.y/archive.wacz                     # «Ссылка на просмотр устарела…» (403)
+curl -skI https://<внешний IP>/ -H 'Host: unknown.example' ; echo $?                  # TLS отвергнут
+```
 
 ## Связанное
 

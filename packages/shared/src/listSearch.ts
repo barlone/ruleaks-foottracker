@@ -15,6 +15,16 @@ import { LEAK_FIELDS, parseNameQuery, type LeakCard, type LeakField, type LeakTu
 export const ListTargetMode = z.enum(['clear', 'append']);
 export type ListTargetMode = z.infer<typeof ListTargetMode>;
 
+/**
+ * Условие фильтра строк результата — строка дописывается в список результатов, только если выполнены все:
+ * возраст (по колонке даты рождения) больше / меньше years полных лет; колонка пуста / заполнена.
+ */
+export const ListRowCheck = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('age'), op: z.enum(['gt', 'lt']), years: z.number().int().min(0).max(150) }),
+  z.object({ kind: z.literal('column'), op: z.enum(['empty', 'filled']), columnId: Id }),
+]);
+export type ListRowCheck = z.infer<typeof ListRowCheck>;
+
 /** Запуск «Поиска списком» (listSearch.start). */
 export const ListSearchRequest = z.object({
   sourceId: Id,
@@ -33,6 +43,8 @@ export const ListSearchRequest = z.object({
   columns: z.array(Id).min(1).max(50),
   /** Колонка — текстовый список → поле ответа шлюза, значения которого она собирает. */
   mapping: z.record(Id, z.string().max(32)),
+  /** Фильтр строк результата: в список попадают только строки, прошедшие все условия. */
+  checks: z.array(ListRowCheck).max(20).default([]),
 });
 export type ListSearchRequest = z.infer<typeof ListSearchRequest>;
 
@@ -54,6 +66,8 @@ export interface ListSearchJobView {
   written: number;
   /** Строк, пропущенных отбором: не прошли условие допуска или нет значения для отмеченных вариантов поиска. */
   skipped: number;
+  /** Строк результата, отсеянных фильтром (в список не записаны). */
+  rejected: number;
   /** Поисков, на которые шлюз ответил ошибкой. */
   errors: number;
   /** Почему задание остановилось (failed) — по-русски, как отвечает сервер. */
@@ -185,6 +199,45 @@ export function chosenListVariants(columns: readonly Pick<ListColumn, 'id' | 'ty
 /** Колонка условия допуска строки существует и годится (флаг или цветовая метка). */
 export const listConditionValid = (columns: readonly Pick<ListColumn, 'id' | 'type'>[], columnId: string): boolean =>
   listConditionColumns(columns).some((c) => c.id === columnId);
+
+// ---------- Фильтр строк результата ----------
+
+/** Колонка списка результатов с датой рождения — по ней считается возраст; null — такой колонки нет. */
+export const listAgeColumn = (cols: readonly ListResultColumn[]): ListResultColumn | null => cols.find((c) => c.field === 'bdays') ?? null;
+
+/** Полных лет на момент now по дате из ячейки (у текстового списка — по первой дате); не дата — null. */
+export function listAge(cell: string | undefined, now: Date): number | null {
+  const date = listDate((cell ?? '').split(';')[0]!);
+  if (!date) return null;
+  const [d, m, y] = date.split('.').map(Number) as [number, number, number];
+  const before = now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d);
+  const age = now.getFullYear() - y - (before ? 1 : 0);
+  return age >= 0 ? age : null;
+}
+
+/**
+ * Почему условия фильтра нельзя применить к этим колонкам: 'age' — нет колонки даты рождения, 'column' — условие
+ * ссылается на колонку, которую поиск не заполняет (она пуста у всех строк). null — всё применимо.
+ */
+export function listChecksProblem(checks: readonly ListRowCheck[], cols: readonly ListResultColumn[]): 'age' | 'column' | null {
+  if (checks.some((c) => c.kind === 'age') && !listAgeColumn(cols)) return 'age';
+  if (checks.some((c) => c.kind === 'column' && !cols.some((x) => x.id === c.columnId))) return 'column';
+  return null;
+}
+
+/**
+ * Проходит ли строка результата (ячейки по id колонки) все условия фильтра. Возраст — строго больше / меньше;
+ * строка без даты рождения условие по возрасту не проходит: проверить его не по чему.
+ */
+export function listRowPasses(cells: Readonly<Record<string, string>>, checks: readonly ListRowCheck[], cols: readonly ListResultColumn[], now: Date): boolean {
+  if (!checks.length) return true;
+  const ageColumn = listAgeColumn(cols);
+  const age = ageColumn ? listAge(cells[ageColumn.id], now) : null;
+  return checks.every((c) => {
+    if (c.kind === 'column') return (c.op === 'filled') === !!cells[c.columnId];
+    return age !== null && (c.op === 'gt' ? age > c.years : age < c.years);
+  });
+}
 
 // ---------- Свёртка записей утечек в строки списка результатов ----------
 // Записи (кортежи) всех утечек, найденные по одной строке исходного списка, сводятся в строки списка результатов.

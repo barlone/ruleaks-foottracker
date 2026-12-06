@@ -351,6 +351,21 @@ const en: Record<string, string> = {
   'Настройки поиска списком не прошли проверку — обновите страницу и выберите списки заново': 'The list search settings failed validation — reload the page and choose the lists again',
   'В отобранных строках нет значений для отмеченных вариантов поиска. Отметьте другой вариант или измените отбор строк': 'The selected rows have no values for the chosen search variants. Choose another variant or change the row selection',
   'Если в строке нет даты рождения, поиск идёт только по ФИО.': 'If the row has no date of birth, the search uses the name only.',
+  'Заполните условия фильтра строк результата: возраст или колонку.': 'Fill in the result row filter conditions: the age or the column.',
+  'Условию по возрасту нужна отмеченная колонка «Дата рождения» в списке результатов.': 'The age condition needs a selected “Date of birth” column in the results list.',
+  'Условие фильтра ссылается на колонку, которую поиск не заполняет.': 'A filter condition refers to a column the search does not fill.',
+  'отсеяно фильтром: {n}': 'filtered out: {n}',
+  'Возраст больше': 'Age over',
+  'Возраст меньше': 'Age under',
+  'Колонка заполнена': 'Column is filled',
+  'Колонка пуста': 'Column is empty',
+  'Фильтр строк результата — необязательно': 'Result row filter — optional',
+  'В список результатов попадут только строки, для которых выполнены все условия. Строка без даты рождения условие по возрасту не проходит.': 'Only rows that meet all the conditions go to the results list. A row without a date of birth fails an age condition.',
+  'Условий нет — в список результатов записываются все найденные строки.': 'No conditions — all found rows are written to the results list.',
+  'лет': 'years',
+  '— выберите колонку —': '— choose a column —',
+  'Убрать условие': 'Remove the condition',
+  'Добавить условие': 'Add a condition',
 };
 
 export default en;

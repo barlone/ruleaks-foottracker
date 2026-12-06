@@ -1,4 +1,4 @@
-import { LEAK_FIELDS, LIST_ROW_FILTER_ALL, LIST_TEXTLIST, type LeakField, type ListColumn, type ListRowFilter, type ListTargetMode } from '@ft/shared';
+import { LEAK_FIELDS, LIST_ROW_FILTER_ALL, LIST_TEXTLIST, type LeakField, type ListColumn, type ListRowCheck, type ListRowFilter, type ListTargetMode } from '@ft/shared';
 
 // «Поиск списком» (вкладка поиска по атрибутам): общее без разметки.
 
@@ -16,10 +16,32 @@ export interface ListSetup {
   targetColumns: Set<string> | null;
   /** Колонка — текстовый список → поле ответа шлюза; нет записи — догадка по названию (guessListField). */
   mapping: Record<string, string>;
+  /** Фильтр строк результата: условия, которые строка должна пройти, чтобы попасть в список. */
+  checks: ListCheckDraft[];
+}
+
+/** Условие фильтра в форме: как ListRowCheck, но возраст может быть ещё не введён (null), колонка — не выбрана (''). */
+export type ListCheckDraft =
+  | { kind: 'age'; op: 'gt' | 'lt'; years: number | null }
+  | { kind: 'column'; op: 'empty' | 'filled'; columnId: string };
+
+/** Условия формы → условия запроса; null — какое-то условие не заполнено. */
+export function listChecks(drafts: readonly ListCheckDraft[]): ListRowCheck[] | null {
+  const out: ListRowCheck[] = [];
+  for (const c of drafts) {
+    if (c.kind === 'age') {
+      if (c.years === null) return null;
+      out.push({ kind: 'age', op: c.op, years: c.years });
+    } else {
+      if (!c.columnId) return null;
+      out.push(c);
+    }
+  }
+  return out;
 }
 
 export const EMPTY_LIST_SETUP: ListSetup = {
-  sourceId: '', targetId: '', variants: null, filter: LIST_ROW_FILTER_ALL, targetMode: null, targetColumns: null, mapping: {},
+  sourceId: '', targetId: '', variants: null, filter: LIST_ROW_FILTER_ALL, targetMode: null, targetColumns: null, mapping: {}, checks: [],
 };
 
 /** Название колонки → поле шлюза: «Телефоны» → phones, «Email-ы» → emails. Порядок важен: «Email-адреса» — почта. */

@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import {
-  LIST_MAX_ROWS, aggregateLeakTuples, chosenListVariants, findKind, listConditionValid, listResultColumns, newId, planListRows,
-  rawSearchPath, searchParams,
-  type LeakCard, type ListResultColumn, type ListRow, type ListRowQuery, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
+  LIST_MAX_ROWS, aggregateLeakTuples, chosenListVariants, findKind, listChecksProblem, listConditionValid, listResultColumns, listRowPasses, newId,
+  planListRows, rawSearchPath, searchParams,
+  type LeakCard, type ListResultColumn, type ListRow, type ListRowCheck, type ListRowQuery, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
 } from '@ft/shared';
 import { alert, errorLine } from '../alerting.ts';
 import { can } from '../authz.ts';
@@ -37,6 +37,8 @@ interface Job {
   view: ListSearchJobView;
   rows: PlannedListRow[];
   cols: ListResultColumn[];
+  /** Фильтр строк результата: в список пишутся только прошедшие все условия. */
+  checks: ListRowCheck[];
   /** Сколько строк сейчас в списке результатов (предел — LIST_MAX_ROWS). */
   targetRows: number;
   ctrl: AbortController;
@@ -61,7 +63,7 @@ function finish(job: Job, state: Exclude<ListSearchJobView['state'], 'running'>,
   job.view.finishedAt = new Date().toISOString();
   job.touched = Date.now();
   const v = job.view;
-  console.log(`list-search ${job.id}: ${state} — строк ${v.done} из ${v.total}, найдено по ${v.found}, записано ${v.written}, ошибок ${v.errors}${error ? ` — ${error}` : ''}`);
+  console.log(`list-search ${job.id}: ${state} — строк ${v.done} из ${v.total}, найдено по ${v.found}, записано ${v.written}, отсеяно фильтром ${v.rejected}, ошибок ${v.errors}${error ? ` — ${error}` : ''}`);
 }
 
 /** Один поиск по значению строки: записи утечек или ошибка шлюза (code — его код, если он отказал по делу). */
@@ -100,7 +102,11 @@ async function run(deps: Deps, job: Job, token: string) {
       await sleep(FAIL_PAUSE_MS);
     }
 
-    const found = aggregateLeakTuples(leaks, job.cols);
+    const folded = aggregateLeakTuples(leaks, job.cols);
+    // Фильтр строк результата: возраст считается на момент записи строки.
+    const now = new Date();
+    const found = folded.filter((cells) => listRowPasses(cells, job.checks, job.cols, now));
+    v.rejected += folded.length - found.length;
     if (found.length) {
       const fit = found.slice(0, Math.max(0, LIST_MAX_ROWS - job.targetRows));
       if (fit.length) {
@@ -145,6 +151,9 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   if (req.filter.cond && !listConditionValid(source.columns, req.filter.cond.columnId)) throw bad('колонки условия допуска нет в исходном списке');
   const cols = listResultColumns(target.columns, new Set(req.columns), req.mapping);
   if (!cols.length) throw bad('в списке результатов нет колонок, которые заполняет поиск');
+  const checksProblem = listChecksProblem(req.checks, cols);
+  if (checksProblem === 'age') throw bad('для условия по возрасту в списке результатов нужна колонка даты рождения');
+  if (checksProblem === 'column') throw bad('условие фильтра ссылается на колонку, которую поиск не заполняет');
   if (target.rows.length && !req.targetMode) throw bad('список результатов не пуст');
 
   // Строки без значения для отмеченных вариантов и не прошедшие условие в поиск не идут.
@@ -164,11 +173,12 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
     view: {
       id: '', state: 'running',
       sourceId: source.id, sourceTitle: source.title, targetId: target.id, targetTitle: target.title,
-      total: rows.length, done: 0, lastRow: null, found: 0, written: 0, skipped, errors: 0, error: null,
+      total: rows.length, done: 0, lastRow: null, found: 0, written: 0, skipped, rejected: 0, errors: 0, error: null,
       startedAt: new Date().toISOString(), finishedAt: null,
     },
     rows,
     cols,
+    checks: req.checks,
     targetRows: req.targetMode === 'clear' ? 0 : target.rows.length,
     ctrl: new AbortController(),
     touched: Date.now(),

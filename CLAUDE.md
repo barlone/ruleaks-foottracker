@@ -292,7 +292,9 @@ row selection — start row, how many rows, admission condition by a flag or a c
 `planListRows`; rows failing the condition or having no value for the chosen variants are skipped and not counted) — and the results list (editable ones only,
 not the source; its columns to write into are toggle buttons, all on by default; every chosen text-list column needs
 the leak field it collects — guessed from its title, `guessListField`; a non-empty list needs «очистить» or «дописать в
-конец» — `ListTargetMode`). «Искать по списку» starts a server job (`routers/listSearch.ts` → `search/listSearch.ts`:
+конец» — `ListTargetMode`), plus an optional result-row filter next to the button (`ListRowCheck[]`: age over / under N
+years by the date-of-birth column, a column empty / filled; all must hold — `listRowPasses`, a row without a date
+fails an age check; rejected rows are counted, not written). «Искать по списку» starts a server job (`routers/listSearch.ts` → `search/listSearch.ts`:
 in memory, one per user, `MAX_RUNNING` per process, driven by the server, not by polls; no snapshots in «История»):
 for each picked source row it runs the chosen raw searches, folds all leak tuples into rows with
 `aggregateLeakTuples` (`@ft/shared` `listSearch.ts`) and appends them to the results list at once, so a stopped job

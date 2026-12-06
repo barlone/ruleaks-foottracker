@@ -213,6 +213,8 @@ const en: Record<string, string> = {
   'колонки условия допуска нет в исходном списке': 'the admission condition column is not in the source list',
   'в списке результатов нет колонок, которые заполняет поиск': 'the results list has no columns the search fills',
   'список результатов не пуст': 'the results list is not empty',
+  'для условия по возрасту в списке результатов нужна колонка даты рождения': 'the age condition needs a date of birth column in the results list',
+  'условие фильтра ссылается на колонку, которую поиск не заполняет': 'a filter condition refers to a column the search does not fill',
 };
 
 export default en;

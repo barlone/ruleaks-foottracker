@@ -15,6 +15,7 @@ import { settingsRouter } from './routers/settings.ts';
 import { siteArchiveRouter } from './routers/siteArchive.ts';
 import { listsRouter } from './routers/lists.ts';
 import { listSearchRouter } from './routers/listSearch.ts';
+import { workersRouter } from './routers/workers.ts';
 
 export const appRouter = router({
   auth: authRouter,
@@ -33,6 +34,7 @@ export const appRouter = router({
   siteArchive: siteArchiveRouter,
   lists: listsRouter,
   listSearch: listSearchRouter,
+  workers: workersRouter,
 });
 
 /** Тип импортирует фронтенд (только тип — код сервера в бандл не попадает). */

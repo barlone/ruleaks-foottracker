@@ -1,0 +1,225 @@
+import { alert, errorLine } from '../alerting.ts';
+import type { Deps, Task, WorkerRecord } from '../ports.ts';
+import { LEASE_MS, MAX_ATTEMPTS, TOO_MANY_ATTEMPTS, settleTask, waitQueued, wakeTasks } from './runner.ts';
+import { isStepRun, type StepHandler, type StepRun, type StepUnit } from './steps.ts';
+
+// Задания у внешних воркеров (маршруты /worker/v1 — worker-api.ts). Воркер исполняет только шаг — «выполни работу
+// и верни результат»; всё остальное делает сайт, здесь: захват задания на имя воркера, выдача шагов, применение
+// результатов (StepRun.apply: свёртка, запись, ход), продление аренды, отмена и итог — по тем же правилам очереди,
+// что у исполнителя сайта (tasks/runner.ts).
+//   • имя исполнителя — worker:<id воркера>:<запуск>: «запуск» воркер придумывает при старте процесса, поэтому после
+//     его перезапуска прежние задания ему не принадлежат — их аренда истечёт, и задания подхватят заново;
+//   • состояние идущего задания (StepRun) живёт в памяти сайта; после перезапуска сайта оно открывается заново по
+//     первому же обращению воркера — задание в базе по-прежнему записано на него;
+//   • результат шага применяется один раз: повтор уже применённого шага (ответ сайта не дошёл) просто получает
+//     следующий шаг;
+//   • личный воркер получает только задания своего владельца, общий — любые.
+
+/** Воркер «на связи», если обращался не позже этого (ждущий claim отвечает каждые ~25 с). */
+export const WORKER_ONLINE_MS = 60_000;
+/** Сколько длинный опрос claim ждёт задания, прежде чем ответить «пусто». Меньше таймаутов прокси (nginx — 60 с). */
+const CLAIM_WAIT_MS = 25_000;
+/** Как часто ждущий claim заглядывает в очередь сам: задание с истёкшей арендой события не даёт. */
+const CLAIM_RECHECK_MS = 5_000;
+/** Состояние задания, к которому воркер не обращался дольше этого, забывается (откроется заново при обращении). */
+const RUN_IDLE_MS = 10 * 60_000;
+
+/** Задание для воркера: вид работы, что нужно на всё задание и первый шаг. */
+export interface WorkerJob {
+  taskId: string;
+  capability: string;
+  context: unknown;
+  unit: StepUnit;
+}
+
+/** Ответ воркеру по заданию: работать дальше (unit — следующий шаг), задание кончилось, отменено или уже не его. */
+export type WorkerReply = { state: 'continue'; unit?: StepUnit } | { state: 'done' } | { state: 'cancel' } | { state: 'lost' };
+
+interface Entry {
+  runner: string;
+  task: Task;
+  handler: StepHandler;
+  run: StepRun;
+  touched: number;
+}
+
+export class RemoteTasks {
+  private handlers = new Map<string, StepHandler>();
+  private entries = new Map<string, Entry>();
+  /** Обращения по одному заданию идут по очереди. */
+  private chains = new Map<string, Promise<unknown>>();
+
+  constructor(private deps: Deps, handlers: readonly StepHandler[], private log: (msg: string) => void) {
+    for (const h of handlers) if (h.remote) this.handlers.set(h.kind, h);
+    setInterval(() => this.sweep(), 60_000).unref();
+  }
+
+  private sweep() {
+    const old = Date.now() - RUN_IDLE_MS;
+    for (const [id, e] of this.entries) if (e.touched < old) this.entries.delete(id);
+  }
+
+  private runner(worker: WorkerRecord, boot: string): string {
+    return `worker:${worker.id}:${boot}`;
+  }
+
+  private serial<T>(taskId: string, fn: () => Promise<T>): Promise<T> {
+    const run = (this.chains.get(taskId) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => undefined);
+    this.chains.set(taskId, tail);
+    void tail.then(() => {
+      if (this.chains.get(taskId) === tail) this.chains.delete(taskId);
+    });
+    return run;
+  }
+
+  private async settle(e: Entry, out: { state: 'done' | 'failed' | 'cancelled'; error?: string | null; progress: unknown }) {
+    this.entries.delete(e.task.id);
+    await settleTask(this.deps, e.handler, e.task, e.runner, out, this.log);
+  }
+
+  /** Готовит захваченное задание: открывает его и берёт первый шаг. null — задание тут же и закончилось. */
+  private async begin(task: Task, runner: string): Promise<WorkerJob | null> {
+    const handler = this.handlers.get(task.kind)!;
+    if (task.attempts > MAX_ATTEMPTS) {
+      await settleTask(this.deps, handler, task, runner, { state: 'failed', error: TOO_MANY_ATTEMPTS, progress: task.progress }, this.log);
+      return null;
+    }
+    const run = await handler.open(task);
+    if (!isStepRun(run)) {
+      await settleTask(this.deps, handler, task, runner, run, this.log);
+      return null;
+    }
+    const e: Entry = { runner, task, handler, run, touched: Date.now() };
+    const unit = run.next();
+    if (!unit) {
+      await this.settle(e, { state: 'done', progress: run.progress() });
+      return null;
+    }
+    this.entries.set(task.id, e);
+    return { taskId: task.id, capability: handler.capability, context: run.context, unit };
+  }
+
+  /** Задание в памяти или, после перезапуска сайта, открытое заново; null — оно не этого исполнителя. */
+  private async entry(taskId: string, runner: string): Promise<Entry | null> {
+    const e = this.entries.get(taskId);
+    if (e?.runner === runner) {
+      e.touched = Date.now();
+      return e;
+    }
+    const task = await this.deps.tasks.get(taskId);
+    const handler = task && this.handlers.get(task.kind);
+    if (!task || !handler || task.state !== 'running' || task.runner !== runner) return null;
+    const run = await handler.open(task);
+    if (!isStepRun(run)) {
+      await settleTask(this.deps, handler, task, runner, run, this.log);
+      return null;
+    }
+    const fresh: Entry = { runner, task, handler, run, touched: Date.now() };
+    this.entries.set(taskId, fresh);
+    return fresh;
+  }
+
+  /**
+   * Захват заданий для воркера: до free штук тех видов, чью работу он умеет. Длинный опрос — ждёт задания до
+   * CLAIM_WAIT_MS; gone() — воркер отключился, ждать больше некого.
+   */
+  async claim(worker: WorkerRecord, boot: string, free: number, gone: () => boolean): Promise<WorkerJob[]> {
+    const kinds = [...this.handlers.values()].filter((h) => worker.capabilities.includes(h.capability)).map((h) => h.kind);
+    if (!kinds.length || free <= 0) return [];
+    const runner = this.runner(worker, boot);
+    const deadline = Date.now() + CLAIM_WAIT_MS;
+    for (;;) {
+      const tasks = await this.deps.tasks.claim(runner, kinds, free, LEASE_MS, { ownerId: worker.ownerId });
+      const jobs: WorkerJob[] = [];
+      for (const task of tasks) {
+        this.log(`задание ${task.kind} ${task.id}: взял воркер «${worker.name}»${task.attempts ? ` (после сбоя исполнителя, подряд: ${task.attempts})` : ''}`);
+        try {
+          const job = await this.serial(task.id, () => this.begin(task, runner));
+          if (job) jobs.push(job);
+        } catch (e) {
+          // Задание останется за воркером без шага: аренда истечёт, его подхватят заново.
+          this.log(`задание ${task.kind} ${task.id}: не открылось — ${errorLine(e)}`);
+          alert(`task:${task.kind}`, `Задание ${task.kind} не открылось для воркера: ${errorLine(e)}`);
+        }
+      }
+      const left = deadline - Date.now();
+      if (jobs.length || left <= 0 || gone()) return jobs;
+      await waitQueued(Math.min(left, CLAIM_RECHECK_MS));
+    }
+  }
+
+  /** Результат шага от воркера: применить, записать ход, выдать следующий шаг. */
+  result(worker: WorkerRecord, boot: string, taskId: string, seq: number, result: unknown): Promise<WorkerReply> {
+    const runner = this.runner(worker, boot);
+    return this.serial(taskId, async (): Promise<WorkerReply> => {
+      const e = await this.entry(taskId, runner);
+      if (!e) return { state: 'lost' };
+      const expected = e.run.next();
+      if (!expected) {
+        await this.settle(e, { state: 'done', progress: e.run.progress() });
+        return { state: 'done' };
+      }
+      // Не тот шаг: повтор уже применённого (ответ не дошёл) или воркер сбился — отдаём тот, что ждём.
+      if (seq !== expected.seq) return { state: 'continue', unit: expected };
+
+      let end;
+      try {
+        end = await e.run.apply(seq, result);
+      } catch (err) {
+        this.log(`задание ${e.task.kind} ${taskId}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+        alert(`task:${e.task.kind}`, `Задание ${e.task.kind} прервалось (шаг от воркера): ${errorLine(err)}`);
+        // Ход — последний записанный: счётчики недоделанного шага в итог не идут.
+        const saved = (await this.deps.tasks.get(taskId))?.progress ?? e.task.progress;
+        await this.settle(e, { state: 'failed', error: 'Задание прервалось из-за ошибки на сервере', progress: saved });
+        return { state: 'done' };
+      }
+      if (end) {
+        await this.settle(e, end);
+        return { state: 'done' };
+      }
+      const beat = await this.deps.tasks.beat(taskId, runner, LEASE_MS, e.run.progress());
+      if (beat === 'lost') {
+        this.entries.delete(taskId);
+        return { state: 'lost' };
+      }
+      if (beat === 'cancel') {
+        await this.settle(e, { state: 'cancelled', progress: e.run.progress() });
+        return { state: 'cancel' };
+      }
+      const unit = e.run.next();
+      if (!unit) {
+        await this.settle(e, { state: 'done', progress: e.run.progress() });
+        return { state: 'done' };
+      }
+      return { state: 'continue', unit };
+    });
+  }
+
+  /** Продление аренды, пока воркер занят шагом; здесь же он узнаёт об отмене. */
+  beat(worker: WorkerRecord, boot: string, taskId: string): Promise<WorkerReply> {
+    const runner = this.runner(worker, boot);
+    return this.serial(taskId, async (): Promise<WorkerReply> => {
+      const beat = await this.deps.tasks.beat(taskId, runner, LEASE_MS);
+      if (beat === 'ok') return { state: 'continue' };
+      const e = this.entries.get(taskId);
+      if (beat === 'lost') {
+        if (e?.runner === runner) this.entries.delete(taskId);
+        return { state: 'lost' };
+      }
+      // Отмена владельцем: итог — с ходом на последний применённый шаг.
+      const known = e?.runner === runner ? e : await this.entry(taskId, runner);
+      if (known) await this.settle(known, { state: 'cancelled', progress: known.run.progress() });
+      return { state: 'cancel' };
+    });
+  }
+
+  /** Воркер останавливается штатно: его задания — обратно в очередь, сайт может взять их сразу. */
+  async release(worker: WorkerRecord, boot: string): Promise<void> {
+    const runner = this.runner(worker, boot);
+    for (const [id, e] of this.entries) if (e.runner === runner) this.entries.delete(id);
+    await this.deps.tasks.release(runner);
+    wakeTasks();
+    this.log(`воркер «${worker.name}» остановлен штатно: его задания возвращены в очередь`);
+  }
+}

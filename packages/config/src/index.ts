@@ -96,6 +96,11 @@ const SECTIONS = {
      * false — службы нет: кнопок архивации в досье не видно.
      */
     'site-archive': bool(false),
+    /**
+     * Внешние воркеры длительных заданий (служба dsStalkerWorker на серверах и компьютерах пользователей; секция
+     * [workers]). false — маршрутов /worker/v1 нет, задания исполняет только сам сервер.
+     */
+    workers: bool(false),
   }),
   server: z.object({
     host: str('127.0.0.1'),
@@ -154,6 +159,13 @@ const SECTIONS = {
     /** api_token хранилища (Authorization: Bearer); в браузер не уходит. */
     token: str(),
     'timeout-sec': int(30, 1, 600),
+  }),
+  workers: z.object({
+    /**
+     * Адрес шлюза, по которому к нему ходят воркеры (они работают вне сервера сайта). Пусто — [api] base-url;
+     * задаётся, когда сайт ходит к шлюзу по внутреннему адресу.
+     */
+    'gateway-url': str(),
   }),
   'pages-search': z.object({
     /** Сколько ждать ответа одного сайта. */
@@ -271,6 +283,7 @@ const Schema = z.object({
   api: SECTIONS.api.prefault({}),
   'geo-search': SECTIONS['geo-search'].prefault({}),
   'scanstore-api': SECTIONS['scanstore-api'].prefault({}),
+  workers: SECTIONS.workers.prefault({}),
   'pages-search': SECTIONS['pages-search'].prefault({}),
   'google-search': SECTIONS['google-search'].prefault({}),
   'email-search': SECTIONS['email-search'].prefault({}),
@@ -342,6 +355,8 @@ export interface AppConfig {
   };
   /** scanstore-api-gate: картинки сканов документов (ключ scans в записях утечек). */
   scanstore: { enabled: boolean; url: string; token: string; timeoutMs: number };
+  /** Внешние воркеры длительных заданий. gatewayUrl — адрес шлюза для них. */
+  workers: { enabled: boolean; gatewayUrl: string };
   /** Поиск личных страниц по имени пользователя (манифест сайтов Sherlock). */
   pages: { enabled: boolean; timeoutMs: number; concurrency: number; sideEffectProbes: boolean };
   /** Поиск по Google (перенос GHunt). masterToken пуст — имитация с вымышленными данными. В браузер токен не уходит. */
@@ -536,6 +551,10 @@ export function loadConfig(): AppConfig {
       url: c['scanstore-api'].url.replace(/\/+$/, ''),
       token: c['scanstore-api'].token,
       timeoutMs: c['scanstore-api']['timeout-sec'] * 1000,
+    },
+    workers: {
+      enabled: c.config.workers,
+      gatewayUrl: (c.workers['gateway-url'].trim() || c.api['base-url']).replace(/\/+$/, ''),
     },
     pages: {
       enabled: c.config['pages-search'],

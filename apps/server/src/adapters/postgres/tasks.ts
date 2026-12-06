@@ -1,5 +1,5 @@
 import { isUuid } from '@ft/shared';
-import { TaskBusy, type BotNotification, type Task, type TaskEnd, type TaskRepo, type TaskState } from '../../ports.ts';
+import { TaskBusy, type BotNotification, type Task, type TaskClaimer, type TaskEnd, type TaskRepo, type TaskState } from '../../ports.ts';
 import { iso, json, tx, type Db } from './db.ts';
 
 // Очередь длительных заданий в базе сайта (миграция 20261206180000_tasks). Захват и продление аренды — по одному
@@ -15,13 +15,14 @@ interface Row {
   progress: unknown;
   error: string | null;
   attempts: number;
+  runner: string | null;
   created_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
 }
 
 /** Всё, кроме plan: он бывает в мегабайты и читается отдельно. */
-const COLS = 'id, kind, owner_id, state, params, progress, error, attempts, created_at, started_at, finished_at';
+const COLS = 'id, kind, owner_id, state, params, progress, error, attempts, runner, created_at, started_at, finished_at';
 
 const task = (r: Row): Task => ({
   id: r.id,
@@ -32,6 +33,7 @@ const task = (r: Row): Task => ({
   progress: r.progress,
   error: r.error,
   attempts: r.attempts,
+  runner: r.runner,
   createdAt: r.created_at.toISOString(),
   startedAt: iso(r.started_at),
   finishedAt: iso(r.finished_at),
@@ -40,12 +42,13 @@ const task = (r: Row): Task => ({
 export class PgTasks implements TaskRepo {
   constructor(private db: Db) {}
 
-  async create(t: Pick<Task, 'id' | 'kind' | 'ownerId' | 'params' | 'progress'> & { plan: unknown }) {
+  async create(t: Pick<Task, 'id' | 'kind' | 'ownerId' | 'params' | 'progress'> & { plan: unknown; siteDelayMs?: number }) {
     try {
       const r = await this.db.query<Row>(
-        `INSERT INTO tasks (id, kind, owner_id, params, plan, progress) VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb)
+        `INSERT INTO tasks (id, kind, owner_id, params, plan, progress, site_after)
+         VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, now() + $7::int * interval '1 millisecond')
          RETURNING ${COLS}`,
-        [t.id, t.kind, t.ownerId, json(t.params), json(t.plan), json(t.progress)],
+        [t.id, t.kind, t.ownerId, json(t.params), json(t.plan), json(t.progress), Math.max(0, Math.round(t.siteDelayMs ?? 0))],
       );
       return task(r.rows[0]!);
     } catch (e) {
@@ -54,6 +57,12 @@ export class PgTasks implements TaskRepo {
       if (err.code === '23505' && err.constraint === 'tasks_one_active_idx') throw new TaskBusy();
       throw e;
     }
+  }
+
+  async get(id: string) {
+    if (!isUuid(id)) return null;
+    const r = await this.db.query<Row>(`SELECT ${COLS} FROM tasks WHERE id = $1`, [id]);
+    return r.rows[0] ? task(r.rows[0]) : null;
   }
 
   async latest(ownerId: string, kind: string) {
@@ -66,14 +75,19 @@ export class PgTasks implements TaskRepo {
     return row && !row.dismissed_at ? task(row) : null;
   }
 
-  async claim(runner: string, kinds: readonly string[], limit: number, leaseMs: number) {
+  async claim(runner: string, kinds: readonly string[], limit: number, leaseMs: number, who: TaskClaimer) {
     if (limit <= 0 || !kinds.length) return [];
+    const site = 'site' in who;
+    const owner = site ? null : who.ownerId;
+    if (owner !== null && !isUuid(owner)) return [];
     // Отбор — отдельным шагом (MATERIALIZED): LIMIT с SKIP LOCKED внутри IN (…) планировщик вправе выполнить не раз.
     // В SET справа — прежние значения строки: attempts растёт только у задания, взятого после истёкшей аренды.
     const r = await this.db.query<Row>(
       `WITH pick AS MATERIALIZED (
          SELECT id FROM tasks
-         WHERE kind = ANY($2::text[]) AND (state = 'queued' OR (state = 'running' AND lease_until < now()))
+         WHERE kind = ANY($2::text[])
+           AND ((state = 'queued' AND (NOT $5::boolean OR site_after <= now())) OR (state = 'running' AND lease_until < now()))
+           AND ($6::uuid IS NULL OR owner_id = $6::uuid)
          ORDER BY created_at LIMIT $3 FOR UPDATE SKIP LOCKED
        )
        UPDATE tasks t SET
@@ -81,7 +95,7 @@ export class PgTasks implements TaskRepo {
          attempts = t.attempts + (t.state = 'running')::int, started_at = COALESCE(t.started_at, now())
        FROM pick WHERE t.id = pick.id
        RETURNING ${COLS.split(', ').map((c) => `t.${c}`).join(', ')}`,
-      [runner, [...kinds], limit, leaseMs],
+      [runner, [...kinds], limit, leaseMs, site, owner],
     );
     return r.rows.map(task).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
@@ -140,6 +154,7 @@ export class PgTasks implements TaskRepo {
          state = CASE WHEN cancel_requested THEN 'cancelled'::task_state ELSE 'queued'::task_state END,
          finished_at = CASE WHEN cancel_requested THEN now() ELSE finished_at END,
          plan = CASE WHEN cancel_requested THEN NULL ELSE plan END,
+         site_after = now(),
          runner = NULL, lease_until = NULL
        WHERE runner = $1 AND state = 'running'`,
       [runner],

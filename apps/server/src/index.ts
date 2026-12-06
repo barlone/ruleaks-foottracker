@@ -12,9 +12,11 @@ import { registerArchiveFiles } from './archive-files.ts';
 import { initArchiveJobs } from './archive/jobs.ts';
 import { registerWaczRoute } from './archive/player.ts';
 import { startPlayerServer } from './player-server.ts';
-import { listSearchHandler } from './search/listSearch.ts';
+import { listSearchSteps } from './search/listSearch.ts';
+import { stepTaskHandler } from './tasks/steps.ts';
 import { startTasks, stopTasks } from './tasks/runner.ts';
 import { makeCreateContext } from './trpc.ts';
+import { registerWorkerApi } from './worker-api.ts';
 import { appVersion, versionLine } from './version.ts';
 import { alert, errorLine, finalAlert, startAlerter } from './alerting.ts';
 
@@ -84,7 +86,10 @@ registerArchiveFiles(app, deps);
 // Плеер WACZ: на проде nginx поддомена проксирует сюда /wacz/; в разработке — свой сервер плеера (ниже).
 if (deps.siteArchive && appConfig.siteArchive.playerUrl) registerWaczRoute(app, deps);
 // Длительные задания: исполнитель подхватывает и незавершённые задания прошлого запуска.
-startTasks(deps, [listSearchHandler(deps)], (m) => app.log.info(m));
+const steps = [listSearchSteps(deps)];
+startTasks(deps, steps.map(stepTaskHandler), (m) => app.log.info(m));
+// Те же задания для внешних воркеров ([config] workers).
+registerWorkerApi(app, deps, steps);
 
 // Штатная остановка (systemd, Ctrl+C): задания возвращаются в очередь и после запуска идут дальше сразу, а не по
 // истечении аренды. Без обработчика процесс по сигналу завершился бы так же, только молча.

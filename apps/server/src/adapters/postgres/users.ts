@@ -43,6 +43,12 @@ export class PgUsers implements UserRepo {
     return r.rows[0] ? { ...toUser(r.rows[0]), settings: resolveUserSettings(r.rows[0].settings) } : null;
   }
 
+  async isBotAdmin(id: string) {
+    if (!isUuid(id)) return false;
+    const r = await this.db.query<{ botadmin: boolean }>(`SELECT botadmin FROM users WHERE id = $1`, [id]);
+    return r.rows[0]?.botadmin === true;
+  }
+
   async findByUsername(username: string) {
     const r = await this.db.query<UserRow>(
       `SELECT id, tg_id::text, display_name, username FROM users WHERE lower(username) = lower($1)`,

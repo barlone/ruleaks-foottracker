@@ -109,6 +109,8 @@ export interface ListSearchJobView {
   sourceTitle: string;
   targetId: string;
   targetTitle: string;
+  /** Имя внешнего воркера, который исполняет задание; null — его исполняет сервер сайта. */
+  worker: string | null;
   /** Сколько строк исходного списка отмечено флагом «обработано» (markColumnId). */
   marked: number;
   /** Строк исходного списка, по которым идёт поиск (пропущенные отбором не входят), и сколько из них обработано. */

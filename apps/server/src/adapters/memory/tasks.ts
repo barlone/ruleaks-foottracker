@@ -1,12 +1,13 @@
-import { TaskBusy, type BotNotification, type Task, type TaskEnd, type TaskRepo, type UserNotifier } from '../../ports.ts';
+import { TaskBusy, type BotNotification, type Task, type TaskClaimer, type TaskEnd, type TaskRepo, type UserNotifier } from '../../ports.ts';
 
 // Очередь длительных заданий в памяти — без [project-db]: перезапуск сервера задания обрывает (как и всё остальное
 // хранилище в памяти). Правила те же, что в adapters/postgres/tasks.ts: аренда, запись только своим исполнителем.
 
 interface Stored extends Task {
   plan: unknown;
-  runner: string | null;
   leaseUntil: number;
+  /** С какого времени задание из очереди может взять сам сайт. */
+  siteAfter: number;
   cancelRequested: boolean;
   dismissed: boolean;
 }
@@ -15,7 +16,7 @@ const clone = <T,>(v: T): T => structuredClone(v);
 const active = (t: Stored) => t.state === 'queued' || t.state === 'running';
 
 function out(t: Stored): Task {
-  const { plan: _plan, runner: _runner, leaseUntil: _lease, cancelRequested: _cancel, dismissed: _dismissed, ...task } = t;
+  const { plan: _plan, leaseUntil: _lease, siteAfter: _site, cancelRequested: _cancel, dismissed: _dismissed, ...task } = t;
   return clone(task);
 }
 
@@ -26,7 +27,7 @@ export class MemoryTasks implements TaskRepo {
   /** notifier — куда уходит уведомление об итоге (в базе оно пишется вместе с итогом); null — некому. */
   constructor(private notifier: UserNotifier | null) {}
 
-  async create(t: Pick<Task, 'id' | 'kind' | 'ownerId' | 'params' | 'progress'> & { plan: unknown }) {
+  async create(t: Pick<Task, 'id' | 'kind' | 'ownerId' | 'params' | 'progress'> & { plan: unknown; siteDelayMs?: number }) {
     if (this.list.some((x) => x.ownerId === t.ownerId && x.kind === t.kind && active(x))) throw new TaskBusy();
     // Завершённые задания этого вида у владельца больше не нужны: страница показывает только последнее.
     this.list = this.list.filter((x) => x.ownerId !== t.ownerId || x.kind !== t.kind);
@@ -35,10 +36,15 @@ export class MemoryTasks implements TaskRepo {
       plan: clone(t.plan),
       state: 'queued', error: null, attempts: 0,
       createdAt: new Date().toISOString(), startedAt: null, finishedAt: null,
-      runner: null, leaseUntil: 0, cancelRequested: false, dismissed: false,
+      runner: null, leaseUntil: 0, siteAfter: Date.now() + (t.siteDelayMs ?? 0), cancelRequested: false, dismissed: false,
     };
     this.list.push(s);
     return out(s);
+  }
+
+  async get(id: string) {
+    const t = this.list.find((x) => x.id === id);
+    return t ? out(t) : null;
   }
 
   async latest(ownerId: string, kind: string) {
@@ -47,14 +53,17 @@ export class MemoryTasks implements TaskRepo {
     return last && !last.dismissed ? out(last) : null;
   }
 
-  async claim(runner: string, kinds: readonly string[], limit: number, leaseMs: number) {
+  async claim(runner: string, kinds: readonly string[], limit: number, leaseMs: number, who: TaskClaimer) {
     const now = Date.now();
+    const site = 'site' in who;
     const got: Task[] = [];
     for (const t of this.list) {
       if (got.length >= limit) break;
       if (!kinds.includes(t.kind)) continue;
       const expired = t.state === 'running' && t.leaseUntil < now;
       if (t.state !== 'queued' && !expired) continue;
+      if (t.state === 'queued' && site && t.siteAfter > now) continue;
+      if (!site && who.ownerId !== null && t.ownerId !== who.ownerId) continue;
       if (expired) t.attempts++;
       t.state = 'running';
       t.runner = runner;
@@ -104,6 +113,7 @@ export class MemoryTasks implements TaskRepo {
       // Задание, которое владелец уже просил отменить, в очередь не возвращается.
       if (!t.cancelRequested) {
         t.state = 'queued';
+        t.siteAfter = 0;
         continue;
       }
       t.state = 'cancelled';

@@ -1,7 +1,7 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
-import { ArrowUp, Asterisk, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, Table2, UserSearch } from 'lucide-react';
+import { ArrowUp, Asterisk, Cpu, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, Table2, UserSearch } from 'lucide-react';
 import type { Lang, Theme } from '@ft/shared';
 import { trpc } from '../lib/trpc.ts';
 import { toasts } from '../lib/toast.ts';
@@ -12,6 +12,7 @@ import { applyTheme } from '../lib/theme.ts';
 import { isLangReady, LANGS, loadLang, setLang, storedLang, t, tx } from '../lib/i18n.ts';
 import { LoginPage } from './LoginPage.tsx';
 import { Button, Dialog, Field, Segmented, Spinner } from './ui.tsx';
+import { WorkersDialog } from './Workers.tsx';
 
 // feature — раздел есть только если включён в config.ini (geo — [config] geo-search, pages — [config] pages-search,
 // email — [config] email-search, google — [config] google-search).
@@ -233,6 +234,9 @@ function Sidebar() {
   const user = me.data!;
   const userOpen = useStore(userDialog);
   const setUserOpen = userDialog.set;
+  // Внешние воркеры ([config] workers): кнопка в окне пользователя открывает их окно.
+  const workers = trpc.workers.config.useQuery(undefined, { staleTime: Infinity });
+  const [workersOpen, setWorkersOpen] = useState(false);
 
   return (
     <aside className={clsx('relative z-10 flex shrink-0 flex-col border-r border-line bg-panel/80 backdrop-blur', compact ? 'w-16' : 'w-64')}>
@@ -306,12 +310,20 @@ function Sidebar() {
             : t('○ нет доступа')}
         </div>
         <UserSettingsFields />
+        {workers.data && (
+          <Button variant="ghost" size="sm" className="w-full justify-start" onClick={() => { setUserOpen(false); setWorkersOpen(true); }}>
+            <Cpu size={14} /> {t('Воркеры')}
+          </Button>
+        )}
         {mode.data !== 'none' && (
           <Button variant="ghost" size="sm" className="w-full justify-start" onClick={() => { setUserOpen(false); logout.mutate(); }}>
             <LogOut size={14} /> {t('Выйти')}
           </Button>
         )}
       </Dialog>
+      {workers.data && (
+        <WorkersDialog open={workersOpen} onClose={() => setWorkersOpen(false)} canShare={workers.data.canShare} canPair={user.access.active} />
+      )}
     </aside>
   );
 }

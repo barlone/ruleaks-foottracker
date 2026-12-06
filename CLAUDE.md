@@ -15,6 +15,8 @@ Related projects (separate repos, read them when integrating):
 - `D:\PyProjs\dsStalker-bot` — the site's own Telegram bot (polling, Python), works on the site DB: creates tokens
   (`/iamadmin`), binds one to a user (`/set_token`), `/webauth` login link, user notifications from the
   `bot_notifications` queue.
+- `D:\PyProjs\dsStalkerWorker` — headless Python worker for long tasks (`/worker/v1` client; see «Long tasks» →
+  workers). Its `executors/gateway.py` is a port of `adapters/http/gateway.ts` + `tasks/gatewayWork.ts` — keep in step.
 - `D:\PyProjs\pyruleaks-bot` — the old Python Telegram bot. The site no longer reads its DB; still the reference for
   the search menu and gateway client (`app/api/endpoints.py`, `app/api/client.py`).
 - `D:\HtmlProjs\ruleaks-link` — landing page the visual style is taken from.
@@ -89,6 +91,10 @@ dossiers. `[site-archive]` holds its API URL and key (empty key — fake demo fi
 long finished files stay downloadable; `[google-drive]` — the OAuth client for saving archives to the users' own Google
 Drives (empty `client-id` — an in-memory fake Drive) and `token-secret` that encrypts their refresh tokens (see «Site
 archives» below).
+
+`[config] workers` (default `false`) switches the external workers (dsStalkerWorker): the `/worker/v1` routes and the
+«Воркеры» dialog; `[workers] gateway-url` is the gateway address handed to them (empty — `[api] base-url`). They only
+get work when `[api] enabled = true` (see «Long tasks»).
 
 `[server] secure-cookie` (default `true`) sets the cookies' Secure flag; it no longer depends on `host`, because
 production listens on 127.0.0.1 behind nginx (browsers accept Secure cookies on http://localhost, so dev works).
@@ -576,12 +582,33 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   runner's own task is aborted immediately by `abortTask`).
 - The result and the bot notification are written in one transaction (`TaskRepo.finish(…, notify)`), so the message is
   neither lost nor sent twice; no message for a cancelled task, one shorter than two minutes, or in solo modes.
-- A new kind = a `TaskHandler` (`run(task, ctl)`: start from `task.progress`, stop on `ctl.signal` returning
-  `{ state: 'stopped' }`, save with `ctl.save()`; must be idempotent per step — the last step is repeated after a
-  crash; optional `notification`) added to the list in `index.ts`. No migration: `kind` is text.
-- Claim / lease / fencing / cancel flag are the future protocol of external workers (dsStalkerWorker): they will call
-  the same operations over the network, while planning and writing results stay on the site. Today the only runner is
-  inside the server, so task requests share the per-token gateway queue with interactive search.
+- A kind is a `StepHandler` (`tasks/steps.ts`), so the site's runner and an external worker execute the same task:
+  `open(task)` → `StepRun` (re-reads token, rights, plan; `context` = what the executor needs for the whole task),
+  `run.next()` → `{ seq, work }`, `run.apply(seq, result)` (fold, write, counters — the result is foreign data,
+  validate it; must be idempotent: the last step is repeated after a crash), `exec()` = the step done on the site,
+  `capability` = what the executor must be able to do, `remote` = may go to workers. `stepTaskHandler(h)` adapts it
+  to the runner's `TaskHandler` (`run(task, ctl)`), and the list of step handlers in `index.ts` feeds both
+  `startTasks` and `registerWorkerApi`. No migration for a new kind: `kind` is text. The only capability is
+  `gateway` (`tasks/gatewayWork.ts`: `work = { calls, maxFails }`, `result = { outcomes }`, `context` = gateway URL,
+  the owner's token, intervals) — its shapes are part of the worker protocol.
+- **External workers** (`[config] workers`; migration `20261206200000_workers`: table `workers`, `tasks.site_after`):
+  `worker-api.ts` registers `POST /worker/v1/{pair,hello,claim,tasks/:id/result,tasks/:id/beat,release}` (Bearer
+  `<worker id>.<secret>`, sha256 in the DB, timing-safe compare; requests with `Origin` / `Sec-Fetch-Site` / a
+  cookie are refused; failed pairings are rate-limited per IP and per process). `tasks/remote.ts` (`RemoteTasks`)
+  runs the same queue rules for them: runner name `worker:<id>:<boot>` (`boot` = random per worker process start),
+  lease + fencing, `settleTask` for the result and notification, per-task serialization, the `StepRun` kept in
+  memory and reopened from the DB after a site restart, a result with an unexpected `seq` (a repeat after a lost
+  answer) just gets the expected unit. `claim` is a long poll (≤ 25 s, woken by `wakeTasks` through `waitQueued`).
+  A personal worker (`owner_id`) claims only its owner's tasks, a shared one (`owner_id NULL`) any — so only an admin
+  (`users.isBotAdmin`, or the solo user) pairs or revokes a shared one (`routers/workers.ts`: `config` → null when
+  off, `list`, `pair` → one-time code kept 10 min in memory by `adapters/worker-pairings.ts`, `revoke`).
+  Routing: if a worker for the owner was seen within `WORKER_ONLINE_MS` (60 s), the task is queued with
+  `site_after = now + 30 s` and the site's own runner (`claim(…, { site: true })`) skips it until then; a released
+  task goes back with `site_after = now`. The worker gets the owner's gateway token in `context` and calls the
+  gateway itself; a clash with the site's own requests on that token is the gateway's code 5, which both retry.
+  UI: `components/Workers.tsx` (opened from the user dialog), the running worker's name on the list-search card
+  (`ListSearchJobView.worker`). nginx needs `location /worker/` (and no bot challenge in front of it); Vite proxies
+  `/worker`. ARCHITECTURE.md §5.7.
 
 ### Site archives
 

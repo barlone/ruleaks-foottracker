@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { hostname } from 'node:os';
 import type { Lang } from '@ft/shared';
 import { alert, errorLine } from '../alerting.ts';
@@ -14,18 +15,21 @@ import type { BotNotification, Deps, Task } from '../ports.ts';
 //   • штатная остановка сервера (stopTasks) возвращает задания в очередь — после запуска они идут дальше с
 //     записанного хода. После падения то же самое происходит по истечении аренды.
 // Обработчик вида (TaskHandler) обязан быть идемпотентным на шаг: после падения последний шаг повторяется.
-// Захват, аренда и флаг отмены — будущий протокол внешних воркеров: они будут вызывать те же операции по сети.
+// Внешние воркеры (tasks/remote.ts, маршруты /worker/v1) исполняют задания по тем же правилам: захват, аренда,
+// запись под своим именем, флаг отмены — и тем же итогом (settleTask).
 
 /** Сколько заданий идёт одновременно во всём процессе: каждое — непрерывный поток запросов к шлюзу. */
 const SLOTS = 3;
 /** Срок аренды: через столько после падения исполнителя задание подхватят. */
-const LEASE_MS = 60_000;
+export const LEASE_MS = 60_000;
 /** Как часто аренда продлевается (и проверяется флаг отмены). */
 const BEAT_MS = 20_000;
 /** Как часто исполнитель смотрит в очередь сам: задания с истёкшей арендой никто не «будит». */
 const POLL_MS = 15_000;
 /** Столько подхватов подряд без продвижения — задание роняет исполнитель: оно останавливается. */
-const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 5;
+/** Чем заканчивается такое задание. */
+export const TOO_MANY_ATTEMPTS = 'Задание остановлено: оно несколько раз подряд прерывалось сбоем сервера';
 /** Сколько stopTasks ждёт, пока обработчики остановятся сами. */
 const STOP_WAIT_MS = 3_000;
 /** Задание короче этого завершается без сообщения в Telegram: владелец ещё на странице. */
@@ -62,6 +66,56 @@ interface Running {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+type Log = (msg: string) => void;
+
+/** Сообщение владельцу об итоге; его отсутствие (бота нет, задание короткое, сбой) итогу не мешает. */
+async function notificationFor(
+  deps: Deps, handler: Pick<TaskHandler, 'notification'>, task: Task, end: { state: 'done' | 'failed'; progress: unknown }, log: Log,
+): Promise<BotNotification | undefined> {
+  if (!deps.notifier || !handler.notification) return undefined;
+  if (Date.now() - Date.parse(task.createdAt) < NOTIFY_MIN_MS) return undefined;
+  try {
+    const owner = await deps.users.get(task.ownerId);
+    return handler.notification(task, end, owner?.settings.lang ?? 'ru') ?? undefined;
+  } catch (e) {
+    log(`задание ${task.kind} ${task.id}: уведомление не составлено — ${errorLine(e)}`);
+    return undefined;
+  }
+}
+
+/**
+ * Итог задания от имени его исполнителя (сайт или воркер): завершено, остановлено ошибкой или отменено владельцем.
+ * Сообщение владельцу пишется вместе с итогом. false — задание уже не этого исполнителя, ничего не записано.
+ */
+export async function settleTask(
+  deps: Deps, handler: Pick<TaskHandler, 'notification'>, task: Task, runner: string,
+  out: { state: 'done' | 'failed' | 'cancelled'; error?: string | null; progress: unknown }, log: Log,
+): Promise<boolean> {
+  const end = { state: out.state, error: out.error ?? null, progress: out.progress };
+  const note = out.state === 'cancelled' ? undefined : await notificationFor(deps, handler, task, { state: out.state, progress: out.progress }, log);
+  const written = await deps.tasks.finish(task.id, runner, end, note);
+  const what = out.state === 'cancelled' ? 'отменено' : out.state;
+  log(`задание ${task.kind} ${task.id}: ${written ? what : 'перехвачено другим исполнителем, итог не записан'}${end.error ? ` — ${end.error}` : ''}`);
+  return written;
+}
+
+/** Событие «в очереди появилось задание»: его ждут длинные опросы воркеров. */
+const queued = new EventEmitter();
+queued.setMaxListeners(0);
+
+/** Ждёт появления задания в очереди, но не дольше ms. */
+export function waitQueued(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      queued.off('queued', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    queued.once('queued', done);
+  });
+}
+
 class Runner {
   /** Имя исполнителя: своё у каждого запуска процесса — задания прошлого запуска не считаются своими. */
   readonly id = `site:${hostname()}:${process.pid}:${randomBytes(4).toString('hex')}`;
@@ -91,7 +145,7 @@ class Runner {
         this.again = false;
         const free = SLOTS - this.active.size;
         if (free <= 0) break;
-        const tasks = await this.deps.tasks.claim(this.id, [...this.handlers.keys()], free, LEASE_MS);
+        const tasks = await this.deps.tasks.claim(this.id, [...this.handlers.keys()], free, LEASE_MS, { site: true });
         for (const t of tasks) this.launch(t);
       } while (this.again && !this.stopping);
     } catch (e) {
@@ -144,7 +198,7 @@ class Runner {
       if (run.stop) {
         out = { state: 'stopped', progress: saved };
       } else if (task.attempts > MAX_ATTEMPTS) {
-        out = { state: 'failed', error: 'Задание остановлено: оно несколько раз подряд прерывалось сбоем сервера', progress: saved };
+        out = { state: 'failed', error: TOO_MANY_ATTEMPTS, progress: saved };
       } else {
         out = await handler.run(task, { signal: run.ctrl.signal, save: (p) => beat(p) });
       }
@@ -160,28 +214,11 @@ class Runner {
       // Остановка сервера — задание вернёт в очередь stopTasks; перехваченное уже не наше. Остановившийся без причины
       // обработчик приравнен к отмене: иначе задание вечно ходило бы по кругу.
       if (run.stop === 'shutdown' || run.stop === 'lost') return;
-      await this.deps.tasks.finish(task.id, this.id, { state: 'cancelled', error: null, progress: out.progress });
-      this.log(`задание ${task.kind} ${task.id}: отменено`);
+      await settleTask(this.deps, handler, task, this.id, { state: 'cancelled', progress: out.progress }, this.log);
       return;
     }
     if (run.stop === 'lost') return;
-    const end = { state: out.state, error: out.error ?? null, progress: out.progress };
-    const note = await this.notification(handler, task, end);
-    const written = await this.deps.tasks.finish(task.id, this.id, end, note);
-    this.log(`задание ${task.kind} ${task.id}: ${written ? end.state : 'перехвачено другим исполнителем, итог не записан'}${end.error ? ` — ${end.error}` : ''}`);
-  }
-
-  /** Сообщение владельцу об итоге; его отсутствие (бота нет, задание короткое, сбой) итогу не мешает. */
-  private async notification(handler: TaskHandler, task: Task, end: { state: 'done' | 'failed'; progress: unknown }): Promise<BotNotification | undefined> {
-    if (!this.deps.notifier || !handler.notification) return undefined;
-    if (Date.now() - Date.parse(task.createdAt) < NOTIFY_MIN_MS) return undefined;
-    try {
-      const owner = await this.deps.users.get(task.ownerId);
-      return handler.notification(task, end, owner?.settings.lang ?? 'ru') ?? undefined;
-    } catch (e) {
-      this.log(`задание ${task.kind} ${task.id}: уведомление не составлено — ${errorLine(e)}`);
-      return undefined;
-    }
+    await settleTask(this.deps, handler, task, this.id, out, this.log);
   }
 
   /** Прерывает задание, если оно идёт в этом процессе (отмена владельцем — не ждать продления аренды). */
@@ -210,8 +247,9 @@ export function startTasks(deps: Deps, handlers: readonly TaskHandler[], log: (m
   void runner.tick();
 }
 
-/** В очереди появилось задание — взять его, не дожидаясь опроса. */
+/** В очереди появилось задание — взять его, не дожидаясь опроса (и разбудить ждущих воркеров). */
 export function wakeTasks() {
+  queued.emit('queued');
   void runner?.tick();
 }
 

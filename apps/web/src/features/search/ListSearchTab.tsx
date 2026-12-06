@@ -256,9 +256,9 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         title={t('Поиск списком')}
         value={job && job.state === 'running' && job.total ? job.done / job.total : null}
         status={!job ? t('Запуск…')
-          : job.state === 'queued' ? t('В очереди: поиск пойдёт, когда сервер освободится')
+          : job.state === 'queued' ? t('В очереди: поиск пойдёт, когда освободится исполнитель')
           : t('Обработано строк: {done} из {total}', { done: job.done, total: job.total })}
-        detail={job ? jobStats(job) : undefined}
+        detail={job ? [jobStats(job), jobWorker(job)].filter(Boolean).join(' · ') : undefined}
         startedAt={job ? new Date(job.startedAt).getTime() : null}
         onCancel={() => job && cancel.mutate({ id: job.id })}
         cancelling={cancel.isPending}
@@ -278,6 +278,11 @@ function jobStats(job: ListSearchJobView): string {
     job.skipped ? t('пропущено: {n}', { n: job.skipped }) : '',
     job.errors ? t('ошибок: {n}', { n: job.errors }) : '',
   ].filter(Boolean).join(' · ');
+}
+
+/** «исполняет воркер «Домашний»» — когда задание идёт не на сервере сайта, а у внешнего воркера. */
+function jobWorker(job: ListSearchJobView): string {
+  return job.worker && job.state === 'running' ? t('исполняет воркер «{name}»', { name: job.worker }) : '';
 }
 
 /** Состояние поиска списком над настройками: идущий со свёрнутым окном или итог последнего. */
@@ -315,6 +320,7 @@ function JobCard({ job, onShow, onCancel, onDismiss, busy }: {
       </div>
       <div className="mt-2 font-mono text-xs text-dim">
         {t('Обработано строк: {done} из {total}', { done: job.done, total: job.total })} · {jobStats(job)}
+        {jobWorker(job) && <> · {jobWorker(job)}</>}
       </div>
       {job.error && <Note tone="danger">{tx(job.error)}</Note>}
       {!running && job.lastRow !== null && job.done < job.total && (

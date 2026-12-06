@@ -41,6 +41,9 @@ export class MemoryUsers implements UserRepo {
     const u = this.byId.get(id);
     return u ? { ...u, settings: resolveUserSettings(this.settings.get(id)) } : null;
   }
+  async isBotAdmin() {
+    return false;
+  }
   async findByUsername(username: string) {
     const n = username.replace(/^@/, '').toLowerCase();
     return [...this.byId.values()].find((u) => u.username?.toLowerCase() === n) ?? null;

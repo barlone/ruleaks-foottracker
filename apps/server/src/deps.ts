@@ -29,6 +29,8 @@ import { PgRelations } from './adapters/postgres/relations.ts';
 import { PgLists } from './adapters/postgres/lists.ts';
 import { PgTasks } from './adapters/postgres/tasks.ts';
 import { MemoryTasks } from './adapters/memory/tasks.ts';
+import { PgWorkers } from './adapters/postgres/workers.ts';
+import { MemoryWorkers } from './adapters/memory/workers.ts';
 import { PgNotifier } from './adapters/postgres/notifications.ts';
 import { LogNotifier } from './adapters/memory/notifier.ts';
 
@@ -74,7 +76,7 @@ const drive = (cfg: AppConfig, store: Store) =>
   !cfg.siteArchive.enabled ? null
     : cfg.drive.clientId ? new HttpDriveStorage(cfg.drive, store.driveAccounts) : new DemoDriveStorage(store.driveAccounts, cfg.drive.folderName, DRIVE_CALLBACK_PATH);
 
-type Store = Pick<Deps, 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'lists' | 'tasks'>;
+type Store = Pick<Deps, 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'lists' | 'tasks' | 'workers'>;
 
 /** notifier — куда задания в памяти шлют уведомление об итоге (в базе оно пишется вместе с итогом). */
 function memoryStore(notifier: Deps['notifier']): Store {
@@ -90,6 +92,7 @@ function memoryStore(notifier: Deps['notifier']): Store {
     driveAccounts: new MemoryDriveAccounts(),
     lists: new MemoryLists(tags),
     tasks: new MemoryTasks(notifier),
+    workers: new MemoryWorkers(),
   };
 }
 
@@ -120,6 +123,7 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     driveAccounts: new PgDriveAccounts(pool),
     lists: new PgLists(pool),
     tasks: new PgTasks(pool),
+    workers: new PgWorkers(pool),
   };
   return { store, userAccess: new PgUserAccess(pool), notifier: new PgNotifier(pool) };
 }

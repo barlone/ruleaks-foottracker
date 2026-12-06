@@ -110,6 +110,28 @@ const en: Record<string, string> = {
   'Файлы не выбраны': 'No files chosen',
   'Файл не выбран': 'No file chosen',
   'выбрано файлов: {n}': 'files chosen: {n}',
+  // Workers.tsx
+  'Воркеры': 'Workers',
+  'Воркер «{name}» привязан': 'Worker “{name}” paired',
+  'Воркер — служба dsStalkerWorker на вашем компьютере или сервере. Пока она на связи, длительные задания (поиск списком) исполняет она, а не сервер сайта. Без воркера всё работает как прежде.': 'A worker is the dsStalkerWorker service on your computer or server. While it is online, it runs long tasks (search by list) instead of the site server. Without a worker everything works as before.',
+  'Воркеров пока нет': 'No workers yet',
+  'на связи': 'online',
+  'не на связи': 'offline',
+  'общий': 'shared',
+  'был на связи {when}': 'last seen {when}',
+  'ещё не подключался': 'has not connected yet',
+  'версия {v}': 'version {v}',
+  'слотов: {n}': 'slots: {n}',
+  'Отозвать привязку': 'Revoke pairing',
+  'Код привязки · действует до {time}': 'Pairing code · valid until {time}',
+  'Выполните в папке воркера': 'Run in the worker folder',
+  'Код одноразовый. Как только воркер привяжется, он появится в списке выше.': 'The code is single-use. Once the worker is paired, it appears in the list above.',
+  'Привязать воркер можно только при действующем доступе': 'A worker can be paired only with active access',
+  'Личный': 'Personal',
+  'Общий': 'Shared',
+  'Привязать воркер': 'Pair a worker',
+  'Общий воркер исполняет задания всех пользователей сайта — через него проходят их токены API. Ставьте его только на сервер, которому доверяете.': 'A shared worker runs the tasks of every site user — their API tokens pass through it. Install it only on a server you trust.',
+  'Личный воркер исполняет только ваши задания. Вместе с заданием он получает ваш токен API и держит его только в памяти.': 'A personal worker runs only your tasks. With a task it receives your API token and keeps it in memory only.',
 };
 
 export default en;

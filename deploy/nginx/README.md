@@ -15,7 +15,7 @@
    без этого CSP заблокирует его, и светлая тема будет мигать тёмной при загрузке.
 2. `sudo cp deploy/nginx/foottracker-security.conf /etc/nginx/snippets/`
 3. В своём `server { }` добавить `include /etc/nginx/snippets/foottracker-security.conf;`
-   - на уровне `server` — для `/trpc/`, `/geo/`, `/scans/`;
+   - на уровне `server` — для `/trpc/`, `/geo/`, `/scans/`, `/site-archive/`, `/worker/`;
    - **и внутрь каждого `location` со своим `add_header`** (у нас `location /` с `Cache-Control`): nginx не наследует
      `add_header` с уровня выше, если в `location` есть хоть один свой. Это самая частая ошибка — проверить шагом 5.
 4. `sudo nginx -t && sudo systemctl reload nginx`

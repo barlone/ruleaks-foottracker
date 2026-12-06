@@ -210,6 +210,8 @@ export interface UserRepo {
   findByTgId(tgId: string): Promise<Omit<User, 'access' | 'settings'> | null>;
   /** set — записать ключи, reset — убрать (вернуть значение по умолчанию). Ответ — полные настройки после изменения. */
   updateSettings(id: string, set: Record<string, unknown>, reset: string[]): Promise<UserSettings>;
+  /** Администратор бота (users.botadmin): ему можно привязывать общие воркеры. В памяти — никто. */
+  isBotAdmin(id: string): Promise<boolean>;
 }
 
 export interface SessionRepo {
@@ -423,6 +425,8 @@ export interface Task {
   error: string | null;
   /** Сколько раз подряд задание подхватывали после падения исполнителя без продвижения. */
   attempts: number;
+  /** Кто исполняет (running): «site:…» — сервер сайта, «worker:<id>:<запуск>» — внешний воркер; иначе null. */
+  runner: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -434,6 +438,9 @@ export class TaskBusy extends Error {
     super('TASK_BUSY');
   }
 }
+
+/** Кто захватывает задания: сам сайт (только те, чьё site_after наступило) или воркер (личный — только задания владельца). */
+export type TaskClaimer = { site: true } | { ownerId: string | null };
 
 /** Чем закончилось задание: запись итога (TaskRepo.finish). */
 export interface TaskEnd {
@@ -449,15 +456,20 @@ export interface TaskEnd {
  * задание, которое уже перехватили, он изменить не может.
  */
 export interface TaskRepo {
-  /** Новое задание в очереди. У владельца уже есть незавершённое этого вида — TaskBusy. */
-  create(t: Pick<Task, 'id' | 'kind' | 'ownerId' | 'params' | 'progress'> & { plan: unknown }): Promise<Task>;
+  /**
+   * Новое задание в очереди. У владельца уже есть незавершённое этого вида — TaskBusy. siteDelayMs — через сколько
+   * его может взять сам сайт (фора воркерам, по часам базы); нет — сразу.
+   */
+  create(t: Pick<Task, 'id' | 'kind' | 'ownerId' | 'params' | 'progress'> & { plan: unknown; siteDelayMs?: number }): Promise<Task>;
+  get(id: string): Promise<Task | null>;
   /** Последнее задание владельца этого вида; null — нет или его итог убран (dismiss). */
   latest(ownerId: string, kind: string): Promise<Task | null>;
   /**
    * Захват: до limit заданий этих видов — из очереди и идущих с истёкшей арендой (такому растёт attempts) —
-   * в порядке постановки. Захваченные — running с арендой на leaseMs.
+   * в порядке постановки. Захваченные — running с арендой на leaseMs. who — кому: сайт не берёт из очереди задания,
+   * чья фора воркерам (site_after) не вышла, личный воркер берёт только задания своего владельца.
    */
-  claim(runner: string, kinds: readonly string[], limit: number, leaseMs: number): Promise<Task[]>;
+  claim(runner: string, kinds: readonly string[], limit: number, leaseMs: number, who: TaskClaimer): Promise<Task[]>;
   /** План задания (снимок работы, записанный при создании); null — задания нет или оно завершено. */
   plan(id: string): Promise<unknown>;
   /**
@@ -470,12 +482,51 @@ export interface TaskRepo {
    * (одной транзакцией — не теряется и не дублируется). false — задание уже не этого исполнителя, ничего не записано.
    */
   finish(id: string, runner: string, end: TaskEnd, notify?: BotNotification): Promise<boolean>;
-  /** Штатная остановка исполнителя: его задания возвращаются в очередь и продолжатся с записанного хода (с флагом отмены — отменяются). */
+  /**
+   * Штатная остановка исполнителя: его задания возвращаются в очередь и продолжатся с записанного хода (с флагом
+   * отмены — отменяются). Возвращённое задание сайт может взять сразу.
+   */
   release(runner: string): Promise<void>;
   /** Отмена владельцем: задание из очереди отменяется сразу (cancelled), идущему ставится флаг (requested). */
   cancel(id: string, ownerId: string): Promise<'cancelled' | 'requested' | null>;
   /** Убирает итог завершённого задания со страницы. */
   dismiss(id: string, ownerId: string): Promise<boolean>;
+}
+
+// ---------- Внешние воркеры ----------
+
+/** Привязанный воркер dsStalkerWorker (таблица workers). Отозванные не выдаются. */
+export interface WorkerRecord {
+  id: string;
+  /** Чьи задания исполняет; null — общий (любые). */
+  ownerId: string | null;
+  name: string;
+  /** Что умеет (сообщает сам): 'gateway' — запросы к шлюзу. */
+  capabilities: string[];
+  slots: number;
+  version: string | null;
+  platform: string | null;
+  createdAt: string;
+  lastSeenAt: string | null;
+}
+
+/** Что воркер сообщает о себе при подключении. */
+export type WorkerInfo = Pick<WorkerRecord, 'capabilities' | 'slots' | 'version' | 'platform'>;
+
+/** Привязки воркеров: adapters/postgres/workers.ts при [project-db], иначе adapters/memory/workers.ts. */
+export interface WorkerRepo {
+  create(w: { id: string; ownerId: string | null; name: string; secretHash: string; createdBy: string }): Promise<WorkerRecord>;
+  get(id: string): Promise<WorkerRecord | null>;
+  /** Для проверки секрета запроса воркера. */
+  auth(id: string): Promise<(WorkerRecord & { secretHash: string }) | null>;
+  /** Воркер обратился: last_seen_at = сейчас; с info — ещё и то, что он о себе сообщил. */
+  seen(id: string, info?: WorkerInfo): Promise<void>;
+  /** Воркеры пользователя; withShared — и общие (их видит администратор). */
+  list(ownerId: string, withShared: boolean): Promise<WorkerRecord[]>;
+  /** Отзыв привязки; false — такого действующего воркера нет. */
+  revoke(id: string): Promise<boolean>;
+  /** Есть ли на связи (обращался не позже withinMs назад) воркер с этой возможностью, которому можно отдать задание владельца: его личный или общий. */
+  online(ownerId: string, capability: string, withinMs: number): Promise<boolean>;
 }
 
 export interface Deps {
@@ -502,6 +553,7 @@ export interface Deps {
   relations: RelationRepo;
   lists: DataListRepo;
   tasks: TaskRepo;
+  workers: WorkerRepo;
 }
 
 /** Конфликт версий (оптимистичная блокировка) — роутер превращает в CONFLICT. */

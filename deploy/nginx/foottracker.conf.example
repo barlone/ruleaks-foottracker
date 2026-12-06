@@ -36,7 +36,7 @@ server {
     real_ip_header CF-Connecting-IP;
 
     # --- Заголовки безопасности (аудит, пункты 7 и 8) -----------------------------------------------------------
-    # Уровень server — для всех location без своих add_header (ниже это /trpc/, /geo/, /scans/, /site-archive/).
+    # Уровень server — для всех location без своих add_header (ниже это /trpc/, /geo/, /scans/, /site-archive/, /worker/).
     include /etc/nginx/snippets/foottracker-security.conf;
 
     # Общие настройки проксирования к приложению.
@@ -64,6 +64,16 @@ server {
         proxy_pass http://127.0.0.1:3001;
         proxy_buffering off;
         proxy_read_timeout 300s;
+    }
+
+    # Внешние воркеры ([config] workers): служба dsStalkerWorker ходит сюда за заданиями. claim — длинный опрос
+    # (ответ до 25 с), результат шага — ответы шлюза по строке списка. Перед nginx (Cloudflare) этот путь не должен
+    # попадать под проверку ботов: воркер — не браузер.
+    location /worker/ {
+        proxy_pass http://127.0.0.1:3001;
+        proxy_buffering off;
+        proxy_read_timeout 90s;
+        client_max_body_size 16m;
     }
 
     # Сборка Vite: имена файлов с хешем — кэш на год.

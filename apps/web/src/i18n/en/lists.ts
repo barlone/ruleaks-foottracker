@@ -91,6 +91,9 @@ const en: Record<string, string> = {
   'Текстовый список': 'Text list',
   'Флаг': 'Flag',
   'Цветовая метка': 'Colour mark',
+  'Вернуть колонкам ширину по их типу': 'Restore the column widths by their type',
+  'Сбросить ширины': 'Reset widths',
+  'Потяните, чтобы изменить ширину колонки; двойной щелчок — по содержимому': 'Drag to change the column width; double-click to fit the content',
 };
 
 export default en;

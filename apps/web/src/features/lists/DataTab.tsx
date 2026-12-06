@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import clsx from 'clsx';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
-import { Check, ClipboardPaste, Copy, Plus, Trash2 } from 'lucide-react';
+import { Check, ClipboardPaste, Copy, MoveHorizontal, Plus, Trash2 } from 'lucide-react';
 import {
   LIST_MAX_ROWS,
   LIST_TEXTLIST,
@@ -20,7 +20,10 @@ import { Button, Empty, Input, Spinner } from '../../components/ui.tsx';
 import { copyText } from '../../lib/clipboard.ts';
 import { toast } from '../../lib/toast.ts';
 import { t, tn } from '../../lib/i18n.ts';
-import { cellText, columnTitle, columnTypeLabel, columnWidth, rowsLimitText, toClipboardTable, useListOps, type ListData } from './lists.ts';
+import {
+  COLUMN_MAX_W, COLUMN_MIN_W, cellText, columnTitle, columnTypeLabel, fitColumnWidth, rowsLimitText, toClipboardTable, useColumnWidths, useListOps,
+  type ListData,
+} from './lists.ts';
 
 // Вкладка «Данные»: таблица списка в духе Excel. Одна активная ячейка (стрелки, Tab, Enter), правка по двойному
 // щелчку / Enter / набору текста, Delete — очистить, Ctrl+C — значение ячейки, Ctrl+V — таблица из буфера обмена
@@ -33,8 +36,11 @@ const ROW_H = 34;
 const LINE_H = 20;
 const rowHeight = (k: number) => Math.max(ROW_H, k * LINE_H + 14);
 const HEAD_H = 46;
-/** Ширина первой колонки: отметка строки и её номер. */
-const NUM_W = 84;
+/**
+ * Ширина первой колонки (отметка строки и её номер), px: ровно под флажок и самый длинный номер — поля по 6,
+ * флажок 13, зазор 6, знак номера ~6,7 (моноширинный, 11 px).
+ */
+const numWidth = (rowCount: number) => 12 + 13 + 6 + Math.ceil(String(Math.max(1, rowCount)).length * 6.7) + 2;
 const OVERSCAN = 12;
 
 type Cell = { row: string; col: string };
@@ -100,8 +106,13 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     return lo;
   };
 
-  const widths = columns.map((c) => columnWidth(c.type));
-  const total = NUM_W + widths.reduce((a, b) => a + b, 0);
+  // Ширины — по типу колонки или свои (граница в шапке перетаскивается; двойной щелчок — по содержимому).
+  const colWidths = useColumnWidths(list.id);
+  /** Перетаскиваемая сейчас граница: ширина меняется на лету, запоминается при отпускании. */
+  const [drag, setDrag] = useState<{ col: string; from: number; x: number; width: number } | null>(null);
+  const widths = columns.map((c) => (drag?.col === c.id ? drag.width : colWidths.widthOf(c)));
+  const numW = numWidth(rows.length);
+  const total = numW + widths.reduce((a, b) => a + b, 0);
 
   // Активная ячейка всегда на виду (шапка и колонка номеров закреплены и её не закрывают).
   const selRow = sel ? indexOf.get(sel.row) : undefined;
@@ -116,7 +127,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     if (top < box.scrollTop) box.scrollTop = top;
     else if (top + h > box.scrollTop + bodyH) box.scrollTop = top + h - bodyH;
     const left = widths.slice(0, selCol).reduce((a, b) => a + b, 0);
-    const bodyW = box.clientWidth - NUM_W;
+    const bodyW = box.clientWidth - numW;
     if (left < box.scrollLeft) box.scrollLeft = left;
     else if (left + widths[selCol]! > box.scrollLeft + bodyW) box.scrollLeft = left + widths[selCol]! - bodyW;
     // Только при смене активной ячейки: прокрутка колесом её не возвращает.
@@ -320,6 +331,11 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
               }}
             />
           )}
+          {colWidths.customized && (
+            <Button size="sm" variant="ghost" onClick={colWidths.reset} title={t('Вернуть колонкам ширину по их типу')}>
+              <MoveHorizontal size={14} /> {t('Сбросить ширины')}
+            </Button>
+          )}
           <Button size="sm" onClick={() => void copyRows()} disabled={!visible.length} title={t('Скопировать строки в буфер обмена — отмеченные или все показанные — таблицей, как в Excel')}>
             <Copy size={14} /> {marked.length ? t('Копировать отмеченные') : t('Копировать все')}
           </Button>
@@ -345,13 +361,13 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
       >
         <table className="table-fixed border-separate border-spacing-0 select-none text-sm" style={{ width: total }}>
           <colgroup>
-            <col style={{ width: NUM_W }} />
+            <col style={{ width: numW }} />
             {columns.map((c, i) => <col key={c.id} style={{ width: widths[i] }} />)}
           </colgroup>
           <thead>
             <tr style={{ height: HEAD_H }}>
-              <th className="sticky left-0 top-0 z-30 border-b border-r border-line bg-panel px-2.5 text-left">
-                <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] font-normal text-mute">
+              <th className="sticky left-0 top-0 z-30 border-b border-r border-line bg-panel px-1.5 text-left">
+                <label className="flex cursor-pointer items-center gap-1.5 font-mono text-[11px] font-normal text-mute">
                   <input
                     type="checkbox"
                     checked={allMarked}
@@ -363,13 +379,44 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                 </label>
               </th>
               {columns.map((c) => (
-                <th key={c.id} className="sticky top-0 z-20 border-b border-r border-line bg-panel px-2.5 text-left font-normal">
+                <th key={c.id} className="group/col sticky top-0 z-20 border-b border-r border-line bg-panel px-2.5 text-left font-normal">
                   <span className="flex items-center gap-1.5 font-semibold" title={columnTitle(c)}>
                     <AttrGlyph field={c.type} size={13} className="text-mint/70" />
                     <span className="truncate">{columnTitle(c)}</span>
                   </span>
                   {/* Тип — второй строкой, когда у колонки своё название. */}
                   {c.title && <span className="block truncate font-mono text-[10px] uppercase tracking-wider text-mute">{columnTypeLabel(c.type)}</span>}
+                  {/* Граница колонки: тянуть — своя ширина (запоминается), двойной щелчок — по содержимому. */}
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    title={t('Потяните, чтобы изменить ширину колонки; двойной щелчок — по содержимому')}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      const from = colWidths.widthOf(c);
+                      setDrag({ col: c.id, from, x: e.clientX, width: from });
+                    }}
+                    onPointerMove={(e) => {
+                      if (drag?.col === c.id) setDrag({ ...drag, width: Math.min(COLUMN_MAX_W, Math.max(COLUMN_MIN_W, drag.from + e.clientX - drag.x)) });
+                    }}
+                    onPointerUp={() => {
+                      if (drag?.col !== c.id) return;
+                      if (drag.width !== drag.from) colWidths.setWidth(c.id, drag.width);
+                      setDrag(null);
+                    }}
+                    onPointerCancel={() => setDrag(null)}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      colWidths.setWidth(c.id, fitColumnWidth(c, rows));
+                    }}
+                    className={clsx(
+                      'absolute -right-1 top-0 z-10 h-full w-2 cursor-col-resize touch-none',
+                      'after:absolute after:inset-y-1.5 after:left-1/2 after:w-px after:-translate-x-1/2 after:transition',
+                      drag?.col === c.id ? 'after:bg-mint' : 'after:bg-transparent group-hover/col:after:bg-mint/50 hover:after:bg-mint',
+                    )}
+                  />
                 </th>
               ))}
             </tr>
@@ -378,8 +425,8 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
             {start > 0 && <tr style={{ height: topOf(start) }}><td colSpan={columns.length + 1} /></tr>}
             {visible.slice(start, end).map(({ row, n }, i) => (
               <tr key={row.id} className={clsx('group', checked.has(row.id) && 'bg-mint/5')} style={{ height: topOf(start + i + 1) - topOf(start + i) }}>
-                <td className="sticky left-0 z-10 border-b border-r border-line-soft bg-panel px-2.5">
-                  <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-mute">
+                <td className="sticky left-0 z-10 border-b border-r border-line-soft bg-panel px-1.5">
+                  <label className="flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-mute">
                     <input type="checkbox" checked={checked.has(row.id)} onChange={() => toggleRow(row.id)} className="accent-[var(--color-mint)]" />
                     {n}
                   </label>

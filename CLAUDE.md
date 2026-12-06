@@ -601,7 +601,11 @@ restart, each user gets a fictional demo list on first access). The port takes `
 Web: `features/lists/` — `ListsPage` (like the investigations
 list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a button, warns about erased values),
 `DataTab` (Excel-like grid: one active cell, keyboard, paste of a TSV table from the clipboard, windowed rows),
-`lists.ts` (`useListOps`: optimistic cache update + sequential requests). `lists.exportXlsx` (authed, read access;
+`lists.ts` (`useListOps`: optimistic cache update + sequential requests). Data-grid column widths come from the
+column type (`columnWidth` in `lists.ts`: a date or a number is narrow, a name wider, an address widest; a text /
+text-list column takes the width of the attribute guessed from its title — `guessListField`); the user drags the
+header border (double click fits the content, «Сбросить ширины» returns the defaults) and the widths are remembered
+per list in localStorage `ft.list.widths.<list id>` (`useColumnWidths`) — a per-browser view setting, not list data. `lists.exportXlsx` (authed, read access;
 «Excel» button in the list header) → `xlsx/listBook.ts`: the whole list as a sheet (text cells, flag = «да», colour
 mark = cell fill) plus an «О списке» sheet. Import («Импорт» button, editors only → `ImportXlsxDialog.tsx`) is
 browser-only, no new procedures and no library: `xlsxRead.ts` reads the `.xlsx` (own ZIP reader +

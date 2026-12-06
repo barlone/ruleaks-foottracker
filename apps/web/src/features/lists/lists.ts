@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { LIST_MAX_ROWS, applyListCells, listColumnTypeLabel, type ListCellEdit, type ListColumn, type ListRow } from '@ft/shared';
+import { LIST_MAX_ROWS, applyListCells, listColumnTypeLabel, type LeakField, type ListCellEdit, type ListColumn, type ListRow } from '@ft/shared';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
@@ -15,10 +15,112 @@ export const columnTypeLabel = (type: string) => t(listColumnTypeLabel(type));
 /** Название колонки на языке интерфейса: своё или подпись типа. */
 export const columnTitle = (c: Pick<ListColumn, 'title' | 'type'>) => c.title || columnTypeLabel(c.type);
 
-const WIDE = new Set(['names', 'addrs', 'birthaddrs', 'regaddrs', 'liveaddrs', 'works', 'educs', 'infos', 'weblinks', 'text', 'textlist', 'pbnames', 'milunits']);
+// ---------- Ширины колонок таблицы данных ----------
 
-/** Ширина колонки таблицы данных, px: флаг и метка узкие, ФИО / адреса / текст широкие. */
-export const columnWidth = (type: string) => (type === 'flag' || type === 'color' ? 104 : WIDE.has(type) ? 280 : 176);
+/** Название колонки → поле шлюза: «Телефоны» → phones, «Email-ы» → emails. Порядок важен: «Email-адреса» — почта. */
+const GUESSES: [RegExp, LeakField][] = [
+  [/mail|почт|мейл/i, 'emails'], // i18n-ignore
+  [/телефон|phone|моб/i, 'phones'], // i18n-ignore
+  [/адрес|address/i, 'addrs'], // i18n-ignore
+  [/загран/i, 'forpasps'], // i18n-ignore
+  [/паспорт/i, 'pasps'], // i18n-ignore
+  [/снилс/i, 'snilss'], // i18n-ignore
+  [/инн/i, 'inns'], // i18n-ignore
+  [/telegram|телеграм/i, 'tgids'], // i18n-ignore
+  [/ссылк|соцсет|link|url/i, 'weblinks'], // i18n-ignore
+  [/госномер|номер.*авто|plate/i, 'plates'], // i18n-ignore
+  [/авто|транспорт|машин/i, 'vehicles'], // i18n-ignore
+  [/карт/i, 'bankcards'], // i18n-ignore
+  [/организац/i, 'orgs'], // i18n-ignore
+  [/работ/i, 'works'], // i18n-ignore
+  [/уч[её]б|образован/i, 'educs'], // i18n-ignore
+  [/фио|им[яе]н|name/i, 'names'], // i18n-ignore
+  [/ник/i, 'niks'], // i18n-ignore
+  [/проч|инфо|примеч/i, 'infos'], // i18n-ignore
+];
+
+/** Поле шлюза для колонки — текстового списка по её названию; '' — не угадалось, выберет пользователь. */
+export function guessListField(title: string): LeakField | '' {
+  return GUESSES.find(([re]) => re.test(title))?.[1] ?? '';
+}
+
+/** Ширина знака моноширинного шрифта ячеек (JetBrains Mono, 14 px) и поля ячейки по горизонтали, px. */
+const CHAR_W = 8.4;
+const CELL_PAD = 24;
+export const COLUMN_MIN_W = 64;
+export const COLUMN_MAX_W = 900;
+
+/** Ширина колонки по типу, px — под типичное значение: дата и номер узкие, ФИО шире, адрес и текст — самые широкие. */
+const TYPE_WIDTHS: Readonly<Record<string, number>> = {
+  names: 300, bdays: 124, ddays: 124, regdates: 124, inns: 156, snilss: 148, pasps: 140, forpasps: 132, bsvids: 156, ogrnips: 172,
+  phones: 136, emails: 240, niks: 168, tgids: 132, skypes: 168, weblinks: 320, ips: 152, plates: 124, vehicles: 260, vins: 184,
+  bankcards: 196, works: 320, positions: 260, orgs: 320, educs: 320, geolocs: 220, milpns: 124, milranks: 168, milposs: 240,
+  milunits: 260, pbnames: 260, addrs: 420, regaddrs: 420, liveaddrs: 420, birthaddrs: 320, infos: 380,
+};
+
+const clampWidth = (px: number) => Math.round(Math.min(COLUMN_MAX_W, Math.max(COLUMN_MIN_W, px)));
+
+/**
+ * Ширина колонки таблицы данных по её типу, px. Текст и текстовый список своего типа значений не имеют — для них
+ * он угадывается по названию («Телефоны» — как телефон, «Адреса» — как адрес). Название колонки в шапке тоже
+ * должно помещаться, если оно не слишком длинное.
+ */
+export function columnWidth(c: Pick<ListColumn, 'type' | 'title'>): number {
+  if (c.type === 'flag' || c.type === 'color') return 104;
+  const typed = c.type === 'text' || c.type === 'textlist' ? TYPE_WIDTHS[guessListField(c.title)] ?? 240 : TYPE_WIDTHS[c.type] ?? 176;
+  const title = Math.min(260, columnTitle(c).length * 8.5 + 48);
+  return clampWidth(Math.max(typed, title));
+}
+
+/** Ширина колонки по содержимому: самое длинное значение (у текстового списка — элемент) помещается целиком, px. */
+export function fitColumnWidth(c: Pick<ListColumn, 'id' | 'type' | 'title'>, rows: readonly ListRow[]): number {
+  if (c.type === 'flag' || c.type === 'color') return columnWidth(c);
+  let max = 0;
+  for (const row of rows) {
+    const v = row.cells[c.id];
+    if (!v) continue;
+    if (c.type !== 'textlist') max = Math.max(max, v.length);
+    else for (const item of v.split(/[;\n]/)) max = Math.max(max, item.trim().length);
+  }
+  const title = Math.min(260, columnTitle(c).length * 8.5 + 48);
+  return clampWidth(Math.max(max * CHAR_W + CELL_PAD, title, 96));
+}
+
+/** Свои ширины колонок списка: id колонки → px. Хранятся в браузере (localStorage), отдельно для каждого списка. */
+function readWidths(key: string): Record<string, number> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(key) ?? '{}');
+    if (!raw || typeof raw !== 'object') return {};
+    return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'number' && Number.isFinite(v)).map(([k, v]) => [k, clampWidth(v as number)]));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Ширины колонок таблицы данных: по типу колонки, пока пользователь не задал свою (перетащил границу в шапке).
+ * Свои ширины запоминаются в браузере для этого списка; без localStorage — живут до перезагрузки.
+ */
+export function useColumnWidths(listId: string) {
+  const key = `ft.list.widths.${listId}`;
+  const [custom, setCustom] = useState<Record<string, number>>(() => readWidths(key));
+  const save = (next: Record<string, number>) => {
+    setCustom(next);
+    try {
+      if (Object.keys(next).length) localStorage.setItem(key, JSON.stringify(next));
+      else localStorage.removeItem(key);
+    } catch {
+      /* приватный режим — ширины живут до перезагрузки */
+    }
+  };
+  return {
+    widthOf: (c: Pick<ListColumn, 'id' | 'type' | 'title'>) => custom[c.id] ?? columnWidth(c),
+    /** Есть ли у списка свои ширины (тогда их можно сбросить). */
+    customized: Object.keys(custom).length > 0,
+    setWidth: (columnId: string, px: number) => save({ ...custom, [columnId]: clampWidth(px) }),
+    reset: () => save({}),
+  };
+}
 
 const ROWS_CHUNK = 2000;
 const CELLS_CHUNK = 20_000;

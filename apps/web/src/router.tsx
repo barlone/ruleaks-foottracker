@@ -38,7 +38,11 @@ export const searchRoute = createRoute({
   path: '/search',
   // from — id досье, из которого пришли по иконке «Искать»: в заголовке появляется возврат в него.
   // full — сохранённые данные поиска во весь экран: без бокового меню, формы и истории (AppShell, SearchLayout).
-  validateSearch: z.object({ kind: text, q: text, deep: z.boolean().optional().catch(undefined), from: text, full: z.boolean().optional().catch(undefined) }),
+  validateSearch: z.object({
+    kind: text, q: text, deep: z.boolean().optional().catch(undefined), from: text, full: z.boolean().optional().catch(undefined),
+    // tab — вкладка: интерактивный поиск (по умолчанию) или поиск списком.
+    tab: z.enum(['list']).optional().catch(undefined),
+  }),
   component: AttrSearchPage,
 });
 

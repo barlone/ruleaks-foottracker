@@ -279,6 +279,10 @@ searches answer `job.state = "need-db-request"` and are polled via `/<service>/v
 throttles each token to one API request per `min-msec-between-reqs` (1 s) and each job poll to once per second —
 the client queues requests per token and skips polls that are too early instead of getting refused.
 
+The attribute search page has two tabs: «Интерактивный поиск» (the form above) and «Поиск списком» (`?tab=list`,
+`features/search/ListSearchTab.tsx`) — batch search over a list from «Списки»; so far it only picks the source list
+(any readable) and the results list (editable ones only), nothing is searched yet.
+
 Job progress is advanced only when the browser polls `search.job` (TanStack Query, also in background tabs); a job
 nobody polls stays `running` until `[api] job-timeout-sec`. A server-side poller is planned.
 

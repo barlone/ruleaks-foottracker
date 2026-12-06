@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Plus, Table2 } from 'lucide-react';
-import type { ListColumn } from '@ft/shared';
 import { VisibilityTag } from '../../components/Sharing.tsx';
 import { ViewToggle } from '../../components/ListView.tsx';
 import { rememberedScope, tableCls, useListView } from '../../lib/listView.ts';
@@ -12,7 +11,7 @@ import { trpc } from '../../lib/trpc.ts';
 import { ago, fmtDate } from '../../lib/format.ts';
 import { errorText } from '../../lib/errors.ts';
 import { t, tn } from '../../lib/i18n.ts';
-import { columnTitle } from './lists.ts';
+import { ColumnChips } from './ColumnChips.tsx';
 
 // Раздел «Списки» (пакетные операции): свои и доступные списки — как списки досье и расследований.
 
@@ -127,20 +126,6 @@ export function ListsPage() {
       )}
 
       <CreateDialog open={creating} onOpenChange={setCreating} />
-    </div>
-  );
-}
-
-/** Колонки списка одной строкой: из чего он состоит, видно не открывая. */
-function ColumnChips({ columns, className }: { columns: ListColumn[]; className?: string }) {
-  if (!columns.length) return <div className={`font-mono text-[11px] text-mute ${className ?? ''}`}>{t('структура не задана')}</div>;
-  const shown = columns.slice(0, 6);
-  return (
-    <div className={`flex flex-wrap gap-1 ${className ?? ''}`}>
-      {shown.map((c) => (
-        <span key={c.id} className="rounded-sm border border-line-soft px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-dim">{columnTitle(c)}</span>
-      ))}
-      {columns.length > shown.length && <span className="px-1 py-0.5 font-mono text-[10px] text-mute">+{columns.length - shown.length}</span>}
     </div>
   );
 }

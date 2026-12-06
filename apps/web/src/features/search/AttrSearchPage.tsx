@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import clsx from 'clsx';
-import { ArrowLeft, Check, Expand, ChevronDown, ChevronUp, CornerDownRight, FileSpreadsheet, FileText, Filter, Layers, List, ListChecks, MapPin, Network, Save, Search as SearchIcon, SearchCheck, ShieldCheck, Undo2, Zap } from 'lucide-react';
+import { ArrowLeft, Check, Expand, ListOrdered, MousePointerClick, ChevronDown, ChevronUp, CornerDownRight, FileSpreadsheet, FileText, Filter, Layers, List, ListChecks, MapPin, Network, Save, Search as SearchIcon, SearchCheck, ShieldCheck, Undo2, Zap } from 'lucide-react';
 import {
   FIELD_TO_KIND, SCANS_FIELD, STEP2_FIELDS, STEP2_KINDS, STEP2_MAX_SEARCHES, STEP2_SOURCES, attrCopyValue, attrDisplayValue, deepField, parseGeoloc, LEAK_FIELDS, SEARCH_KINDS, detectKinds,
   isUkrainianPhone, leakLive, parseNameQuery, withNameAddr, removeSavedValues, restoreSavedValues, step2ByText, step2Summary, tupleLive, type DeepRow, type LeakCard, type LeakField, type LeakTuple, type SavedValueRestore, type Step2Info,
@@ -20,8 +20,15 @@ import { BackToDossier } from './BackToDossier.tsx';
 import type { FoundGeoPoint } from './GeoPointsMap.tsx';
 import { ScansBox } from './ScansBox.tsx';
 import { useFoundScans } from './foundScans.ts';
+import { ListSearchTab } from './ListSearchTab.tsx';
 
 type Job = RouterOutputs['search']['job'];
+
+/** Вкладки страницы: поиск по одному значению и пакетный — по списку из раздела «Списки». */
+const SEARCH_TABS = [
+  { id: 'interactive', label: 'Интерактивный поиск', icon: MousePointerClick },
+  { id: 'list', label: 'Поиск списком', icon: ListOrdered },
+] as const;
 
 /** «Поиск по атрибутам» — /search и /deepsearch бота. */
 export function AttrSearchPage() {
@@ -37,7 +44,12 @@ export function AttrSearchPage() {
   const [step2By, setStep2By] = useState<Set<string>>(() => new Set(STEP2_KINDS));
   const [step2Fields, setStep2Fields] = useState<Set<string>>(() => new Set(STEP2_FIELDS));
   const [jobId, setJobId] = useState<string | null>(null);
+  // «Поиск списком»: исходный список и список результатов (раздел «Списки»).
+  const [listSource, setListSource] = useState('');
+  const [listTarget, setListTarget] = useState('');
   const utils = trpc.useUtils();
+  const tab = params.tab ?? 'interactive';
+  const setTab = (next: 'interactive' | 'list') => void navigate({ search: (prev) => ({ ...prev, tab: next === 'list' ? next : undefined }) });
 
   // Варианты «Авто: …» — подходящие по маске виды поиска в порядке вероятности (как кнопки в боте).
   // kind: 'auto' — самый вероятный; 'auto:<вид>' — выбранный вариант «Авто»; '<вид>' — выбран вручную.
@@ -105,11 +117,31 @@ export function AttrSearchPage() {
       titleExtra={params.from && <BackToDossier id={params.from} />}
       subtitle={t('Телефон, email, ФИО, документы, авто, Telegram ID… Найденное можно сразу перенести в досье.')}
       activeId={jobId}
-      onOpen={setJobId}
+      onOpen={(id) => {
+        setJobId(id);
+        if (tab !== 'interactive') setTab('interactive');
+      }}
       full={full}
     >
+        <nav className={clsx('-mt-2 flex gap-1 border-b border-line', full && 'hidden')}>
+          {SEARCH_TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={clsx(
+                '-mb-px flex cursor-pointer items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition',
+                tab === id ? 'border-mint text-mint' : 'border-transparent text-dim hover:text-text',
+              )}
+            >
+              <Icon size={15} /> {t(label)}
+            </button>
+          ))}
+        </nav>
 
-        <Card className={clsx('animate-fade-up', full && 'hidden')}>
+        {tab === 'list' && <ListSearchTab sourceId={listSource} targetId={listTarget} onSource={setListSource} onTarget={setListTarget} />}
+
+        <Card className={clsx('animate-fade-up', (full || tab !== 'interactive') && 'hidden')}>
           <form
             className="space-y-4"
             onSubmit={(e) => {
@@ -224,10 +256,10 @@ export function AttrSearchPage() {
           </form>
         </Card>
 
-      {jobId && (
+      {tab === 'interactive' && jobId && (
         <JobView job={job.data} loading={job.isLoading} error={job.error ? errorText(job.error) : null} onPivot={pivot} fullscreen={full} onFullscreen={setFull} />
       )}
-      {!jobId && (
+      {tab === 'interactive' && !jobId && (
         <Empty>
           {t('Введите значение — тип определится автоматически.')}
           <br />

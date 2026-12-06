@@ -285,6 +285,19 @@ const en: Record<string, string> = {
   'Доступ «всем, у кого есть ссылка» делает файл доступным любому, кто узнает ссылку. Для сканов документов и другого чувствительного материала лучше встраивать файл в досье или не давать ссылку в общий доступ.':
     '“Anyone with the link” access makes the file available to anyone who learns the link. For document scans and other sensitive material, better embed the file in the dossier or do not share the link.',
   'В файл экспорта (.ftx) видео попадает как картинка-кадр: ссылку на плеер экспорт пока не переносит.': 'In the export file (.ftx) a video becomes a still image: export does not carry the player link yet.',
+  // AttrSearchPage.tsx — вкладки, ListSearchTab.tsx
+  'Интерактивный поиск': 'Interactive search',
+  'Поиск списком': 'Search by list',
+  'Списков пока нет.': 'There are no lists yet.',
+  'Создайте список в разделе «Списки»': 'Create a list in the “Lists” section',
+  'Исходный список': 'Source list',
+  'Значения, по которым будет идти поиск.': 'The values to search by.',
+  'Список результатов': 'Results list',
+  'Куда записывать найденное. Только списки, которые вы можете изменять.': 'Where to write what is found. Only lists you can edit.',
+  'Это тот же список, что и исходный: найденное допишется в него.': 'This is the same list as the source: the results will be appended to it.',
+  '— выберите список —': '— choose a list —',
+  'Нет списков, которые вы можете изменять.': 'There are no lists you can edit.',
+  'Открыть список': 'Open the list',
 };
 
 export default en;

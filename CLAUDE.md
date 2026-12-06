@@ -286,7 +286,8 @@ source list (any readable; not empty, with at least one column of a searchable t
 «ФИО + дата рождения» for every names × bdays column pair (`listSearchVariants`; name without date is off by default
 when a date column exists), an optional row selection — start row, how many rows, admission condition by a flag or a
 colour-mark column (`ListRowFilter`, applied by `pickListRows`; rows failing the condition are skipped and not
-counted) — and the results list (editable ones only, not the source; a non-empty
+counted) — and the results list (editable ones only, not the source; its columns to write into are toggle buttons,
+all on by default; a non-empty
 one needs «очистить» or «дописать в конец» — `ListTargetMode`), nothing is searched yet.
 
 Job progress is advanced only when the browser polls `search.job` (TanStack Query, also in background tabs); a job

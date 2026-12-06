@@ -21,6 +21,7 @@ import type { FoundGeoPoint } from './GeoPointsMap.tsx';
 import { ScansBox } from './ScansBox.tsx';
 import { useFoundScans } from './foundScans.ts';
 import { ListSearchTab } from './ListSearchTab.tsx';
+import { chip } from './chip.ts';
 import type { ListTargetMode } from './listSearch.ts';
 
 type Job = RouterOutputs['search']['job'];
@@ -51,6 +52,7 @@ export function AttrSearchPage() {
   const [listTargetMode, setListTargetMode] = useState<ListTargetMode | null>(null);
   const [listVariants, setListVariants] = useState<Set<string> | null>(null);
   const [listFilter, setListFilter] = useState<ListRowFilter>(LIST_ROW_FILTER_ALL);
+  const [listTargetColumns, setListTargetColumns] = useState<Set<string> | null>(null);
   const utils = trpc.useUtils();
   const tab = params.tab ?? 'interactive';
   const setTab = (next: 'interactive' | 'list') => void navigate({ search: (prev) => ({ ...prev, tab: next === 'list' ? next : undefined }) });
@@ -160,10 +162,13 @@ export function AttrSearchPage() {
             onVariants={setListVariants}
             onTarget={(id) => {
               setListTarget(id);
-              // Выбор «очистить / дописать» относится к конкретному списку — для другого его надо сделать заново.
+              // Выбор «очистить / дописать» и колонки относятся к конкретному списку — для другого всё заново.
               setListTargetMode(null);
+              setListTargetColumns(null);
             }}
             onTargetMode={setListTargetMode}
+            targetColumns={listTargetColumns}
+            onTargetColumns={setListTargetColumns}
           />
         )}
 
@@ -804,13 +809,6 @@ const dateKey = (d: string) => d.split('.').reverse().join('');
 
 /** Подпись атрибута на текущем языке (вызывать при отрисовке). */
 const fieldLabel = (f: string) => (f === SCANS_FIELD ? t('Сканы документов') : t(LEAK_FIELDS[f as LeakField] ?? f));
-
-/** Кнопка-переключатель (фильтр результата, атрибуты второго шага, базы и даты на карте). */
-const chip = (on: boolean) =>
-  clsx(
-    'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[11px] uppercase tracking-wide transition',
-    on ? 'border-mint bg-mint/15 text-mint' : 'border-line-soft text-dim hover:border-line hover:text-text',
-  );
 
 /** Ошибки поисков второго шага — подсказкой к его итогу. */
 function step2Errors(info: Step2Info): string | undefined {

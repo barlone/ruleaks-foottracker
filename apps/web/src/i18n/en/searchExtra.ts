@@ -323,6 +323,8 @@ const en: Record<string, string> = {
   'метка цвета…': 'mark of colour…',
   'Строки, не прошедшие условие, пропускаются и в количество не входят.': 'Rows that fail the condition are skipped and do not count towards the number.',
   'Начальная строка больше числа строк в списке ({n}).': 'The start row is beyond the number of rows in the list ({n}).',
+  'Колонки, в которые записывать найденное:': 'Columns to write the results into:',
+  'Отметьте хотя бы одну колонку.': 'Select at least one column.',
 };
 
 export default en;

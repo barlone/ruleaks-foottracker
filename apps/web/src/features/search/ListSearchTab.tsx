@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import clsx from 'clsx';
-import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, ExternalLink, Filter, OctagonX, SearchCheck, Table2 } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, Columns3, ExternalLink, Filter, OctagonX, SearchCheck, Table2 } from 'lucide-react';
 import {
   LIST_SEARCH_KINDS, SEARCH_KINDS, TAG_COLORS, listConditionColumns, listSearchColumns, listSearchVariants,
   type DataListSummary, type ListColumn, type ListRowFilter, type ListSearchVariant,
@@ -15,13 +15,17 @@ import { t, tn } from '../../lib/i18n.ts';
 import { ColumnChips } from '../lists/ColumnChips.tsx';
 import { columnTitle, columnTypeLabel } from '../lists/lists.ts';
 import type { ListTargetMode } from './listSearch.ts';
+import { chip } from './chip.ts';
 
 // Вкладка «Поиск списком» поиска по атрибутам: значения для поиска берутся из одного списка раздела «Списки»,
 // найденное пишется в другой. Пока здесь только выбор обоих списков и их проверка; сам пакетный поиск — следующим шагом.
 
 export function ListSearchTab({
-  sourceId, targetId, targetMode, variants, filter, onSource, onTarget, onTargetMode, onVariants, onFilter,
+  sourceId, targetId, targetMode, variants, filter, targetColumns, onSource, onTarget, onTargetMode, onVariants, onFilter, onTargetColumns,
 }: {
+  /** Колонки списка результатов, в которые пишет поиск; null — все. */
+  targetColumns: ReadonlySet<string> | null;
+  onTargetColumns: (ids: Set<string>) => void;
   sourceId: string;
   targetId: string;
   /** Какие строки исходного списка идут в поиск. */
@@ -94,6 +98,9 @@ export function ListSearchTab({
         disabledId={source?.id}
       >
         {sameList && <Note tone="danger">{t('Исходный список и список результатов не могут быть одним и тем же списком.')}</Note>}
+        {target && !sameList && target.columns.length > 0 && (
+          <ColumnToggle columns={target.columns} value={targetColumns ?? new Set(target.columns.map((c) => c.id))} onChange={onTargetColumns} />
+        )}
         {target && !sameList && target.rowCount > 0 && (
           <>
             <Note tone="warn">
@@ -257,6 +264,35 @@ function RowFilterBox({ columns, rowCount, value, onChange }: { columns: ListCol
         {t('Строки, не прошедшие условие, пропускаются и в количество не входят.')}
       </p>
       {tooFar && <Note tone="danger">{t('Начальная строка больше числа строк в списке ({n}).', { n: rowCount })}</Note>}
+    </div>
+  );
+}
+
+/** Колонки списка результатов кнопками: в какие из них пишет поиск; изначально все, «Все» включает или снимает разом. */
+function ColumnToggle({ columns, value, onChange }: { columns: ListColumn[]; value: ReadonlySet<string>; onChange: (ids: Set<string>) => void }) {
+  const all = columns.every((c) => value.has(c.id));
+  const toggle = (id: string) => {
+    const next = new Set(value);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    onChange(next);
+  };
+  return (
+    <div className="mt-4">
+      <div className="mb-2 flex items-center gap-2 font-mono text-xs text-dim">
+        <Columns3 size={13} className="text-mint" /> {t('Колонки, в которые записывать найденное:')}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => onChange(all ? new Set() : new Set(columns.map((c) => c.id)))} className={chip(all)}>
+          {t('Все')}
+        </button>
+        {columns.map((c) => (
+          <button key={c.id} type="button" onClick={() => toggle(c.id)} className={chip(value.has(c.id))} title={columnTypeLabel(c.type)}>
+            {columnTitle(c)}
+          </button>
+        ))}
+      </div>
+      {!columns.some((c) => value.has(c.id)) && <Note tone="danger">{t('Отметьте хотя бы одну колонку.')}</Note>}
     </div>
   );
 }

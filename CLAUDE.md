@@ -559,7 +559,9 @@ Archives are not in `.ftx` export or the PDF report.
 
 «Списки» (sidebar hint «пакетные операции», `/lists`, `/lists/$id?tab=structure|data`): named tables of typed columns
 for batch work. `@ft/shared` `lists.ts` holds the schemas and the cell rules: a column type is an `ATTR_TYPES` key or
-an auxiliary one (`LIST_AUX_TYPES`: `text`, `flag`, `color`); a cell is always a string (`'1'` for a flag, `#rrggbb`
+an auxiliary one (`LIST_AUX_TYPES`: `text`, `textlist`, `flag`, `color`); a cell is always a string (a `textlist` cell
+is its unique items joined with `; ` — `textListItems` / `joinTextList`, a `;` inside an item becomes `,`; the grid
+shows one item per line, so row heights vary and `DataTab` windows rows by prefix sums; `'1'` for a flag, `#rrggbb`
 for a colour mark, empty ones are not stored — `normalizeListCell`, `applyListCells`, `rowsForColumns`,
 `parseClipboardTable`). Access is like dossiers (`private | shared`, never public), tags from the users' dictionaries.
 `routers/lists.ts`: properties and structure are versioned (`update`, `saveColumns`), row edits are not

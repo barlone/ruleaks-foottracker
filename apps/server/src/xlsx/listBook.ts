@@ -1,11 +1,12 @@
-import { listColumnTitle, listColumnTypeLabel, type DataList } from '@ft/shared';
+import { LIST_TEXTLIST, listColumnTitle, listColumnTypeLabel, textListItems, type DataList } from '@ft/shared';
 import { exportFileName } from '../export/build.ts';
 import { APP } from '../pdf/theme.ts';
 import { writeXlsx, type XCell, type XSheet, type XStyle } from './xlsx.ts';
 
 // Excel по списку («Списки»). Лист «Список» — таблица как на вкладке «Данные»: колонка списка = колонка листа,
 // шапка закреплена, автофильтр. Значения — текст (ИНН и телефоны не превращаются в числа, формулой значение стать
-// не может); флаг — «да»; цветовая метка — заливка ячейки этим цветом (в Excel по ней работает «фильтр по цвету»).
+// не может); флаг — «да»; цветовая метка — заливка ячейки этим цветом (в Excel по ней работает «фильтр по цвету»);
+// текстовый список — элементы с новой строки в одной ячейке (импорт читает их обратно).
 // Лист «О списке» — название, описание, теги, колонки с типами, когда изменён и когда сформирован файл.
 
 const MINT = '0F7A5C';
@@ -36,10 +37,11 @@ export async function listXlsx(list: DataList, req: { timeZone: string }) {
 
   const { columns } = list;
   const titles = columns.map(listColumnTitle);
+  const textOf = (type: string, v: string) => (type === LIST_TEXTLIST ? textListItems(v).join('\n') : v);
   const data: XSheet = {
     name: 'Список',
     cols: columns.map((c, i) =>
-      c.type === 'flag' || c.type === 'color' ? Math.max(10, titles[i]!.length + 4) : widthOf([titles[i]!, ...list.rows.map((r) => r.cells[c.id] ?? '')]),
+      c.type === 'flag' || c.type === 'color' ? Math.max(10, titles[i]!.length + 4) : widthOf([titles[i]!, ...list.rows.map((r) => textOf(c.type, r.cells[c.id] ?? ''))]),
     ),
     rows: [
       titles.map((title) => cell(title, S.head)),
@@ -49,7 +51,7 @@ export async function listXlsx(list: DataList, req: { timeZone: string }) {
           if (c.type === 'flag') return v ? cell('да', S.value) : null;
           // Метка — пустая ячейка с заливкой; значение в хранилище — '#rrggbb'.
           if (c.type === 'color') return v ? cell('', { fill: v.slice(1).toUpperCase() }) : null;
-          return v ? cell(v, S.value) : null;
+          return v ? cell(textOf(c.type, v), S.value) : null;
         }),
       ),
     ],

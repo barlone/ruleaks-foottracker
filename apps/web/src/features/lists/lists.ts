@@ -15,7 +15,7 @@ export const columnTypeLabel = (type: string) => t(listColumnTypeLabel(type));
 /** Название колонки на языке интерфейса: своё или подпись типа. */
 export const columnTitle = (c: Pick<ListColumn, 'title' | 'type'>) => c.title || columnTypeLabel(c.type);
 
-const WIDE = new Set(['names', 'addrs', 'birthaddrs', 'regaddrs', 'liveaddrs', 'works', 'educs', 'infos', 'weblinks', 'text', 'pbnames', 'milunits']);
+const WIDE = new Set(['names', 'addrs', 'birthaddrs', 'regaddrs', 'liveaddrs', 'works', 'educs', 'infos', 'weblinks', 'text', 'textlist', 'pbnames', 'milunits']);
 
 /** Ширина колонки таблицы данных, px: флаг и метка узкие, ФИО / адреса / текст широкие. */
 export const columnWidth = (type: string) => (type === 'flag' || type === 'color' ? 104 : WIDE.has(type) ? 280 : 176);

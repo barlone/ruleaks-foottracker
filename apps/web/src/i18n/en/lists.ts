@@ -22,7 +22,7 @@ const en: Record<string, string> = {
   'все списки': 'all lists',
   'Описания нет': 'No description',
   // StructureTab.tsx
-  'Колонка — это атрибут (ФИО, ИНН, телефон…) или вспомогательное поле: текст без типа, флаг, цветовая метка. Название можно не задавать — тогда колонка называется по типу.': 'A column is an attribute (full name, INN, phone…) or an auxiliary field: untyped text, a flag, a colour mark. The name is optional — without it the column is named after its type.',
+  'Колонка — это атрибут (ФИО, ИНН, телефон…) или вспомогательное поле: текст без типа, текстовый список (несколько значений в ячейке через «;»), флаг, цветовая метка. Название можно не задавать — тогда колонка называется по типу.': 'A column is an attribute (full name, INN, phone…) or an auxiliary field: untyped text, a text list (several values in a cell separated by “;”), a flag, a colour mark. The name is optional — without it the column is named after its type.',
   'В списке пока нет колонок — добавьте первую': 'The list has no columns yet — add the first one',
   'Структура списка не задана': 'The list has no structure yet',
   'Заполнено': 'Filled',
@@ -84,9 +84,11 @@ const en: Record<string, string> = {
   'Добавлено строк: {n} из {total}': 'Rows added: {n} of {total}',
   'Импортирована {n} строка|Импортированы {n} строки|Импортировано {n} строк': '{n} row imported|{n} rows imported',
   'Импорт прерван: уже добавленные строки остались в списке': 'Import interrupted: the rows already added stay in the list',
+  'Каждое значение — с новой строки (Shift+Enter)': 'One value per line (Shift+Enter)',
   // lists.ts
   'да': 'yes',
   // @ft/shared lists.ts — вспомогательные типы колонок
+  'Текстовый список': 'Text list',
   'Флаг': 'Flag',
   'Цветовая метка': 'Colour mark',
 };

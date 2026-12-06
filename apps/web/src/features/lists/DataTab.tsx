@@ -1,7 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import clsx from 'clsx';
 import { Check, ClipboardPaste, Copy, Plus, Trash2 } from 'lucide-react';
-import { LIST_MAX_ROWS, newId, normalizeListCell, parseClipboardTable, parseListCell, type ListCellEdit, type ListRow } from '@ft/shared';
+import {
+  LIST_MAX_ROWS,
+  LIST_TEXTLIST,
+  newId,
+  normalizeListCell,
+  parseClipboardTable,
+  parseListCell,
+  textListCount,
+  textListItemText,
+  textListItems,
+  type ListCellEdit,
+  type ListRow,
+} from '@ft/shared';
 import { ColorMark } from '../../components/ColorMark.tsx';
 import { Button, Empty, Input, Spinner } from '../../components/ui.tsx';
 import { copyText } from '../../lib/clipboard.ts';
@@ -12,14 +24,22 @@ import { cellText, columnTitle, columnTypeLabel, columnWidth, rowsLimitText, toC
 // Вкладка «Данные»: таблица списка в духе Excel. Одна активная ячейка (стрелки, Tab, Enter), правка по двойному
 // щелчку / Enter / набору текста, Delete — очистить, Ctrl+C — значение ячейки, Ctrl+V — таблица из буфера обмена
 // от активной ячейки (строк не хватает — добавляются). Строк могут быть тысячи: рисуются только видимые.
+// Ячейка «текстового списка» многострочная — каждый элемент с новой строки, поэтому высота строки таблицы считается
+// по числу элементов (сам элемент в одну строку, длинный обрезается), а окно видимых строк — по суммам высот.
 
 const ROW_H = 34;
+/** Высота строки текста в ячейке и высота строки таблицы с k элементами списка. */
+const LINE_H = 20;
+const rowHeight = (k: number) => Math.max(ROW_H, k * LINE_H + 14);
 const HEAD_H = 46;
 /** Ширина первой колонки: отметка строки и её номер. */
 const NUM_W = 84;
 const OVERSCAN = 12;
 
 type Cell = { row: string; col: string };
+
+/** Щелчок / клавиша пришли из поля ввода (правка ячейки, свой цвет метки), а не из самой таблицы. */
+const inField = (el: EventTarget) => ['INPUT', 'TEXTAREA'].includes((el as HTMLElement).tagName);
 
 export function DataTab({ list, editable, onOpenStructure }: { list: ListData; editable: boolean; onOpenStructure: () => void }) {
   const ops = useListOps(list.id);
@@ -53,6 +73,32 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
   }, [rows, columns, query]);
   const indexOf = useMemo(() => new Map(visible.map((v, i) => [v.row.id, i])), [visible]);
 
+  /** Верхние края строк (и низ последней), когда в списке есть колонки-списки; без них все строки одной высоты. */
+  const tops = useMemo(() => {
+    const listCols = columns.filter((c) => c.type === LIST_TEXTLIST).map((c) => c.id);
+    if (!listCols.length) return null;
+    const out = new Float64Array(visible.length + 1);
+    visible.forEach(({ row }, i) => {
+      let k = 1;
+      for (const id of listCols) k = Math.max(k, textListCount(row.cells[id]));
+      out[i + 1] = out[i]! + rowHeight(k);
+    });
+    return out;
+  }, [visible, columns]);
+  const topOf = (i: number) => (tops ? tops[i]! : i * ROW_H);
+  /** Строка, в которую попадает отступ y от начала таблицы (за концом — число строк). */
+  const rowAt = (y: number) => {
+    if (!tops) return Math.max(0, Math.min(visible.length, Math.floor(y / ROW_H)));
+    let lo = 0;
+    let hi = visible.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (tops[mid]! <= y) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+
   const widths = columns.map((c) => columnWidth(c.type));
   const total = NUM_W + widths.reduce((a, b) => a + b, 0);
 
@@ -62,10 +108,12 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
   useEffect(() => {
     const box = boxRef.current;
     if (!box || selRow === undefined || selCol < 0) return;
-    const top = selRow * ROW_H;
+    const top = topOf(selRow);
+    // Строка выше экрана (длинный список в ячейке) показывается с начала.
     const bodyH = box.clientHeight - HEAD_H;
+    const h = Math.min(topOf(selRow + 1) - top, bodyH);
     if (top < box.scrollTop) box.scrollTop = top;
-    else if (top + ROW_H > box.scrollTop + bodyH) box.scrollTop = top + ROW_H - bodyH;
+    else if (top + h > box.scrollTop + bodyH) box.scrollTop = top + h - bodyH;
     const left = widths.slice(0, selCol).reduce((a, b) => a + b, 0);
     const bodyW = box.clientWidth - NUM_W;
     if (left < box.scrollLeft) box.scrollLeft = left;
@@ -92,7 +140,9 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
   const startEdit = (c: Cell, initial?: string) => {
     if (!editable || isMark(c.col)) return;
     setSel(c);
-    setEdit({ ...c, value: initial ?? valueOf(c) });
+    // Список правится по элементу на строку.
+    const list = typeOf(c.col) === LIST_TEXTLIST;
+    setEdit({ ...c, value: list ? textListItemText(initial ?? textListItems(valueOf(c)).join('\n')) : initial ?? valueOf(c) });
   };
   const toggleFlag = (c: Cell) => editable && ops.setCells([{ rowId: c.row, columnId: c.col, value: valueOf(c) ? '' : '1' }]);
 
@@ -181,8 +231,10 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     }
   };
 
-  const onEditKey = (e: KeyboardEvent<HTMLInputElement>) => {
+  const onEditKey = (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     e.stopPropagation();
+    // В списке Shift+Enter — следующий элемент (новая строка поля).
+    if (e.key === 'Enter' && e.shiftKey && e.currentTarget.tagName === 'TEXTAREA') return;
     if (e.key === 'Escape') {
       cancel();
       focusBox();
@@ -199,12 +251,12 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
   };
 
   const onCopy = (e: ClipboardEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).tagName === 'INPUT' || !sel) return;
+    if (inField(e.target) || !sel) return;
     e.preventDefault();
     e.clipboardData.setData('text/plain', cellText(typeOf(sel.col), valueOf(sel)));
   };
   const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).tagName === 'INPUT' || !editable) return;
+    if (inField(e.target) || !editable) return;
     e.preventDefault();
     pasteTable(e.clipboardData.getData('text/plain'), sel);
   };
@@ -243,9 +295,10 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
 
   // Строк стало меньше (поиск, удаление), а прокрутка осталась ниже их конца: окно считается от последнего экрана,
   // иначе таблица пуста, а распорка над ней не даёт браузеру самому вернуть прокрутку.
-  const top = Math.min(scrollTop, Math.max(0, visible.length * ROW_H + HEAD_H - boxH));
-  const start = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
-  const end = Math.min(visible.length, Math.ceil((top + boxH) / ROW_H) + OVERSCAN);
+  const bodyH = topOf(visible.length);
+  const top = Math.min(scrollTop, Math.max(0, bodyH + HEAD_H - boxH));
+  const start = Math.max(0, rowAt(top) - OVERSCAN);
+  const end = Math.min(visible.length, rowAt(top + boxH) + 1 + OVERSCAN);
 
   return (
     <div className="flex h-full flex-col gap-3 pb-4 pl-6 pr-[30px] pt-4">
@@ -318,9 +371,9 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
             </tr>
           </thead>
           <tbody>
-            {start > 0 && <tr style={{ height: start * ROW_H }}><td colSpan={columns.length + 1} /></tr>}
-            {visible.slice(start, end).map(({ row, n }) => (
-              <tr key={row.id} className={clsx('group', checked.has(row.id) && 'bg-mint/5')} style={{ height: ROW_H }}>
+            {start > 0 && <tr style={{ height: topOf(start) }}><td colSpan={columns.length + 1} /></tr>}
+            {visible.slice(start, end).map(({ row, n }, i) => (
+              <tr key={row.id} className={clsx('group', checked.has(row.id) && 'bg-mint/5')} style={{ height: topOf(start + i + 1) - topOf(start + i) }}>
                 <td className="sticky left-0 z-10 border-b border-r border-line-soft bg-panel px-2.5">
                   <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-mute">
                     <input type="checkbox" checked={checked.has(row.id)} onChange={() => toggleRow(row.id)} className="accent-[var(--color-mint)]" />
@@ -331,17 +384,20 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                   const cell = { row: row.id, col: c.id };
                   const value = row.cells[c.id] ?? '';
                   const active = sel?.row === row.id && sel.col === c.id;
+                  const text = c.type !== 'flag' && c.type !== 'color';
                   return (
                     <td
                       key={c.id}
                       onMouseDown={() => !active && (commit(), setSel(cell))}
                       // Фокус — на таблицу (клавиши), кроме щелчка в поле правки и в выбор своего цвета.
-                      onClick={(e) => (e.target as HTMLElement).tagName !== 'INPUT' && focusBox()}
+                      onClick={(e) => !inField(e.target) && focusBox()}
                       onDoubleClick={() => startEdit(cell)}
                       className={clsx(
                         'relative border-b border-r border-line-soft px-2.5',
                         active && 'outline outline-2 -outline-offset-2 outline-mint',
                         editable && c.type !== 'color' && 'cursor-cell',
+                        // Рядом с многострочными ячейками текст читается от верха строки.
+                        tops && text && 'py-1.5 align-top',
                       )}
                     >
                       {c.type === 'flag' ? (
@@ -364,6 +420,29 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                           onChange={(color) => ops.setCells([{ rowId: row.id, columnId: c.id, value: color ?? '' }])}
                           className="justify-center"
                         />
+                      ) : active && edit && c.type === LIST_TEXTLIST ? (
+                        <div className="absolute inset-x-0 top-0 z-10 bg-bg shadow-lg outline-2 -outline-offset-2 outline-mint">
+                          <textarea
+                            autoFocus
+                            rows={edit.value.split('\n').length + 1}
+                            value={edit.value}
+                            onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
+                            onChange={(e) => setEdit({ ...edit, value: textListItemText(e.target.value) })}
+                            onPaste={(e) => {
+                              // В буфере список обычно через «;» — в поле каждый элемент встаёт на свою строку.
+                              const pasted = e.clipboardData.getData('text/plain');
+                              if (!pasted.includes(';')) return;
+                              e.preventDefault();
+                              const el = e.currentTarget;
+                              const value = el.value.slice(0, el.selectionStart) + pasted.replace(/\s*;\s*/g, '\n') + el.value.slice(el.selectionEnd);
+                              setEdit({ ...edit, value });
+                            }}
+                            onKeyDown={onEditKey}
+                            onBlur={commit}
+                            className="block w-full resize-none select-text bg-transparent px-2.5 py-1.5 font-mono text-sm leading-5 text-text outline-none"
+                          />
+                          <div className="px-2.5 pb-1 text-[10px] text-mute">{t('Каждое значение — с новой строки (Shift+Enter)')}</div>
+                        </div>
                       ) : active && edit ? (
                         <input
                           autoFocus
@@ -373,15 +452,19 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                           onBlur={commit}
                           className="absolute inset-0 w-full select-text bg-bg px-2.5 font-mono text-sm text-text outline-2 -outline-offset-2 outline-mint"
                         />
+                      ) : c.type === LIST_TEXTLIST ? (
+                        textListItems(value).map((item) => (
+                          <span key={item} className="block truncate font-mono leading-5" title={item}>{item}</span>
+                        ))
                       ) : (
-                        <span className="block truncate font-mono" title={value || undefined}>{value}</span>
+                        <span className="block truncate font-mono leading-5" title={value || undefined}>{value}</span>
                       )}
                     </td>
                   );
                 })}
               </tr>
             ))}
-            {end < visible.length && <tr style={{ height: (visible.length - end) * ROW_H }}><td colSpan={columns.length + 1} /></tr>}
+            {end < visible.length && <tr style={{ height: bodyH - topOf(end) }}><td colSpan={columns.length + 1} /></tr>}
           </tbody>
         </table>
         {visible.length === 0 && (

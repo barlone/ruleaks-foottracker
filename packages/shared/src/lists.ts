@@ -3,12 +3,14 @@ import { ATTR_TYPES, attrTypeLabel } from './attrTypes.ts';
 import { DossierVisibility, Id, Share, Tag } from './domain.ts';
 
 // Списки («пакетные операции»): именованная таблица из одной или нескольких колонок. У колонки — тип: атрибут
-// (те же ключи, что у атрибутов досье, — ATTR_TYPES) или вспомогательный: текст без типа, флаг, цветовая метка.
-// Значение ячейки — всегда строка: у флага '1' / '', у цветовой метки '#rrggbb' / ''.
+// (те же ключи, что у атрибутов досье, — ATTR_TYPES) или вспомогательный: текст без типа, текстовый список, флаг,
+// цветовая метка. Значение ячейки — всегда строка: у флага '1' / '', у цветовой метки '#rrggbb' / '', у текстового
+// списка — его элементы через «; ».
 
 /** Вспомогательные типы колонок (не атрибуты). */
 export const LIST_AUX_TYPES = [
   { key: 'text', label: 'Текст' },
+  { key: 'textlist', label: 'Текстовый список' },
   { key: 'flag', label: 'Флаг' },
   { key: 'color', label: 'Цветовая метка' },
 ] as const;
@@ -76,11 +78,54 @@ export const listColumnTitle = (c: Pick<ListColumn, 'title' | 'type'>): string =
 
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
-/** Значение ячейки в виде, в каком оно хранится: флаг — '1' / '', метка — цвет / '', остальное — текст без краёв. */
+/** Тип колонки «Текстовый список»: несколько уникальных текстовых значений в одной ячейке. */
+export const LIST_TEXTLIST = 'textlist';
+
+/**
+ * Элементы текстового списка из значения ячейки: разделитель — «;» (и перевод строки: многострочная ячейка Excel,
+ * поле правки), края обрезаются, пустые и повторные элементы пропускаются. Порядок — как в значении.
+ */
+export function textListItems(value: string): string[] {
+  const out: string[] = [];
+  if (!value) return out;
+  const seen = new Set<string>();
+  for (const part of value.split(/[;\n]/)) {
+    const v = part.trim();
+    if (!v || seen.has(v)) continue;
+    seen.add(v);
+    out.push(v);
+  }
+  return out;
+}
+
+/** Сколько элементов в ячейке текстового списка (быстрый путь — без разбора, когда разделителей нет). */
+export const textListCount = (value: string | undefined): number =>
+  !value ? 0 : value.includes(';') || value.includes('\n') ? textListItems(value).length : 1;
+
+/** Текст одного элемента: «;» в нём быть не может (это разделитель) — заменяется запятой. */
+export const textListItemText = (text: string): string => text.replace(/;/g, ',');
+
+/** Элементы → значение ячейки; не помещающиеся в предел длины ячейки отбрасываются целиком. */
+export function joinTextList(items: readonly string[]): string {
+  let out = '';
+  for (const item of items) {
+    const next = out ? `${out}; ${item}` : item;
+    if (next.length > LIST_MAX_CELL) break;
+    out = next;
+  }
+  return out;
+}
+
+/**
+ * Значение ячейки в виде, в каком оно хранится: флаг — '1' / '', метка — цвет / '', текстовый список — уникальные
+ * элементы через «; », остальное — текст без краёв.
+ */
 export function normalizeListCell(type: string, value: string): string {
   if (type === 'flag') return value === '1' ? '1' : '';
   if (type === 'color') return COLOR_RE.test(value) ? value.toLowerCase() : '';
-  return value.replace(/\r\n?/g, '\n').trim().slice(0, LIST_MAX_CELL);
+  const text = value.replace(/\r\n?/g, '\n');
+  if (type === LIST_TEXTLIST) return joinTextList(textListItems(text).map((v) => v.slice(0, LIST_MAX_CELL)));
+  return text.trim().slice(0, LIST_MAX_CELL);
 }
 
 /** Слова, которые при вставке из буфера считаются поднятым флагом. */

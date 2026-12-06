@@ -9,6 +9,7 @@ import { ago } from '../../lib/format.ts';
 import { toast } from '../../lib/toast.ts';
 import { t, tx } from '../../lib/i18n.ts';
 import { kindLabel } from './job.ts';
+import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 
 // Общее для разделов поиска: раскладка «поиск + история», состояние задачи, панель действий (хуки — в job.ts).
 
@@ -85,7 +86,10 @@ function HistoryCard({ section, activeId, onOpen }: { section: SearchSection; ac
               )}
             </div>
             <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] text-mute">
-              <span className="truncate">{kindLabel(section, s.kind)}</span>
+              <span className="flex min-w-0 items-center gap-1">
+                {section === 'attr' && <AttrGlyph kind={s.kind} size={11} className="text-mint/70" />}
+                <span className="truncate">{kindLabel(section, s.kind)}</span>
+              </span>
               {s.deep && <span className="text-mint">deep</span>}
               {s.params.step2 && <span className="text-mint">{t('шаг²')}</span>}
               {s.state === 'failed' && <span className="text-danger">{t('ошибка')}</span>}

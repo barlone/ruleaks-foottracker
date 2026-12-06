@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
+import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { Button, Dialog, Field, Input, Select, Segmented, WarnNote } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
@@ -106,7 +107,7 @@ export function AddToDossierDialog({
           ))}
           {values.map((v, i) => (
             <div key={i} className="flex gap-2">
-              <span className="w-32 shrink-0 text-mute">{t(v.label)}</span>
+              <span className="flex w-32 shrink-0 items-center gap-1.5 text-mute"><AttrGlyph field={v.key} size={12} className="text-mint/70" />{t(v.label)}</span>
               <span className={valueDuplicates[i] ? 'text-mute line-through' : 'text-text'}>{v.value}</span>
               {valueDuplicates[i] && <span className="ml-auto shrink-0 text-warn">{t('дубликат')}</span>}
             </div>

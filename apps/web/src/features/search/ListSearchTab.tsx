@@ -16,6 +16,9 @@ import { ColumnChips } from '../lists/ColumnChips.tsx';
 import { columnTitle, columnTypeLabel } from '../lists/lists.ts';
 import type { ListTargetMode } from './listSearch.ts';
 import { chip } from './chip.ts';
+import { AttrGlyph } from '../../components/AttrGlyph.tsx';
+import { GlyphSelect } from '../../components/GlyphSelect.tsx';
+import { attrGlyph } from '../../lib/attrGlyphs.ts';
 
 // Вкладка «Поиск списком» поиска по атрибутам: значения для поиска берутся из одного списка раздела «Списки»,
 // найденное пишется в другой. Пока здесь только выбор обоих списков и их проверка; сам пакетный поиск — следующим шагом.
@@ -231,19 +234,18 @@ function RowFilterBox({ columns, rowCount, value, onChange }: { columns: ListCol
         {t('Условие допуска строки')}
         {!condColumns.length && <div className="mt-1 font-mono text-[11px] text-mute">{t('нет колонок «Флаг» и «Цветовая метка»')}</div>}
         <div className={clsx('mt-1 flex flex-wrap items-center gap-2', !condColumns.length && 'hidden')}>
-          <Select
+          <GlyphSelect
             value={condCol?.id ?? ''}
-            onChange={(e) => {
-              const col = condColumns.find((c) => c.id === e.target.value);
+            onChange={(id) => {
+              const col = condColumns.find((c) => c.id === id);
               onChange({ ...value, cond: col ? { columnId: col.id, value: 'set' } : null });
             }}
             className="h-9 min-w-0 flex-1"
-          >
-            <option value="">{t('без условия — все строки')}</option>
-            {condColumns.map((c) => (
-              <option key={c.id} value={c.id}>{columnTitle(c)} · {columnTypeLabel(c.type)}</option>
-            ))}
-          </Select>
+            items={[
+              { value: '', label: t('без условия — все строки') },
+              ...condColumns.map((c) => ({ value: c.id, label: `${columnTitle(c)} · ${columnTypeLabel(c.type)}`, icon: attrGlyph(c.type) })),
+            ]}
+          />
           {cond && (
             <Select
               value={colorValue ? 'color' : cond.value}
@@ -288,6 +290,7 @@ function ColumnToggle({ columns, value, onChange }: { columns: ListColumn[]; val
         </button>
         {columns.map((c) => (
           <button key={c.id} type="button" onClick={() => toggle(c.id)} className={chip(value.has(c.id))} title={columnTypeLabel(c.type)}>
+            <AttrGlyph field={c.type} size={12} />
             {columnTitle(c)}
           </button>
         ))}
@@ -331,7 +334,11 @@ function VariantPicker({
         {variants.map((v) => (
           <label key={v.id} className="flex cursor-pointer flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
             <input type="checkbox" checked={value.has(v.id)} onChange={() => toggle(v.id)} className="accent-[var(--color-mint)] self-center" />
-            <span className="font-semibold">{variantLabel(v)}</span>
+            <span className="inline-flex items-center gap-1.5 self-center font-semibold">
+              <AttrGlyph kind={v.kind} size={14} className="text-mint" />
+              {v.withBday && <AttrGlyph field="bdays" size={14} className="-ml-0.5 text-mint" />}
+              {variantLabel(v)}
+            </span>
             <span className="font-mono text-[11px] text-mute">
               {tn(v.columns.length, 'колонка|колонки|колонок')} {v.columns.map(title).join(' + ')}
             </span>

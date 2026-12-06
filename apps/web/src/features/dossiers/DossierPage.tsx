@@ -5,7 +5,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import {
-  ArrowLeft, Camera, ChevronDown, ChevronUp, ExternalLink, FileSearch, Link2, MailSearch, Maximize2, NotebookPen, Pencil, Plus, Trash2, X, ClipboardPaste,
+  ArrowLeft, Camera, ChevronDown, ChevronUp, ExternalLink, FileSearch, Link2, MailSearch, Maximize2, NotebookPen, Pencil, PenLine, Plus, Trash2, X, ClipboardPaste,
 } from 'lucide-react';
 import {
   ATTR_PAIRS, ATTR_TYPES, DOSSIER_MEDIA_MAX_BYTES, pairAllowed, LEAK_FIELDS, MEDIA_FILE_MAX_BYTES, attrCopyValue, attrDisplayValue, attrTypeLabel, dossierMediaBytes, FIELD_TO_KIND,
@@ -43,6 +43,9 @@ import { CoverBox } from './PhotosDialog.tsx';
 import { PostsCard } from './PostsCard.tsx';
 import { PHOTO_ALBUM, PLATFORM_LABELS, attrLabelOf, platformLabel } from './labels.ts';
 import { RelationsCard } from './RelationsCard.tsx';
+import { AttrGlyph } from '../../components/AttrGlyph.tsx';
+import { GlyphSelect } from '../../components/GlyphSelect.tsx';
+import { attrGlyph } from '../../lib/attrGlyphs.ts';
 
 type Of<T extends DossierItem['type']> = Extract<DossierItem, { type: T }>;
 type NewItem = RouterInputs['dossiers']['addItem']['item'];
@@ -381,6 +384,7 @@ export function DossierPage() {
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-mono text-sm">{s.query}</div>
                     <div className="font-mono text-[10px] text-mute">
+                      {s.section === 'attr' && <AttrGlyph kind={s.kind} size={11} className="mr-1 inline-block align-[-2px] text-mint/70" />}
                       {t(kindLabel(s.section, s.kind))} {s.deep && '· deep'} · {tx(s.summary)} · {fmtDate(s.createdAt)}
                     </div>
                   </div>
@@ -573,6 +577,7 @@ function AttrRow({ a, child, pair, mode, editable, linkable, onEdit, onRemove, o
             <Link2 size={12} className="-ml-[1.125rem] text-mint/70" />
           )
         )}
+        <AttrGlyph field={a.key} size={12} className="text-mint/70" />
         <span className="truncate">{attrLabelOf(a)}</span>
       </span>
       <div className="whitespace-pre-line break-words font-mono text-sm">{attrDisplayValue(a.key, a.value)}</div>
@@ -635,7 +640,12 @@ function PairActions({ parent, child }: { parent: Of<'attribute'>; child: Of<'at
           <FileSearch size={14} />
         </Link>
       )}
-      <span className="font-mono text-[10px] uppercase tracking-wider text-mute">{attrLabelOf(parent)} + {attrLabelOf(child)}</span>
+      <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-mute">
+        <AttrGlyph field={parent.key} size={11} className="text-mint/70" />
+        {attrLabelOf(parent)} +
+        <AttrGlyph field={child.key} size={11} className="text-mint/70" />
+        {attrLabelOf(child)}
+      </span>
     </div>
   );
 }
@@ -1083,11 +1093,16 @@ function EditMediaForm({ media, onSave }: { media: Of<'media'>; onSave: (item: O
 function AttrTypeSelect({ value, onChange, keep }: { value: string; onChange: (key: string) => void; keep?: string }) {
   const extra = keep && !ATTR_TYPES.some((x) => x.key === keep) ? attrTypeLabel(keep) : undefined;
   return (
-    <Select value={value} onChange={(e) => onChange(e.target.value)} className="w-full">
-      {ATTR_TYPES.map((x) => <option key={x.key} value={x.key}>{t(x.label)}</option>)}
-      {extra && <option value={keep}>{t(extra)}</option>}
-      <option value="custom">{t('Свой…')}</option>
-    </Select>
+    <GlyphSelect
+      value={value}
+      onChange={onChange}
+      className="w-full"
+      items={[
+        ...ATTR_TYPES.map((x) => ({ value: x.key, label: t(x.label), icon: attrGlyph(x.key) })),
+        ...(extra && keep ? [{ value: keep, label: t(extra), icon: attrGlyph(keep) }] : []),
+        { value: 'custom', label: t('Свой…'), icon: PenLine },
+      ]}
+    />
   );
 }
 

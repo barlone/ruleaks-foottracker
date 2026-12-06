@@ -634,6 +634,11 @@ is gone.
 - Dossier duplicates: `itemIdentity` in `@ft/shared` is the only definition, used by the router (`addItem`/`updateItem` →
   `CONFLICT DUPLICATE_ITEM`, `addItems` skips and returns `skipped`) and the web (`findDuplicate`, `markDuplicates`,
   `useTargetItems`, `WarnNote`). A new attribute field that is a number or a document goes into `COMPACT_FIELDS`. ARCHITECTURE.md §6.
+- Attribute glyphs: every place that names an attribute (value labels, filter/step-2 chips, card titles, dossier
+  attribute rows, list columns, search kinds, history) shows its glyph — the icons of the bot's HTML reports
+  (Font Awesome there, lucide here): `lib/attrGlyphs.ts` (`ATTR_GLYPHS` by field / attribute / column type, `attrGlyph`,
+  `kindGlyph`), `components/AttrGlyph.tsx`. A native `<select>` cannot draw icons, so attribute-type pickers use
+  `components/GlyphSelect.tsx` (Radix DropdownMenu, groups and separators). A new attribute type needs a glyph there.
 - Attribute types for manual entry are `ATTR_TYPES` in `@ft/shared` (`attrTypes.ts`): ordered list with its own labels,
   keyed by the gateway field from `LEAK_FIELDS` where one exists (so a hand-typed phone and a found one are the same
   type) and by site-only keys otherwise (`birthaddrs`, `regaddrs`, `liveaddrs`, `vins`). `LEAK_FIELDS` keeps the gateway's

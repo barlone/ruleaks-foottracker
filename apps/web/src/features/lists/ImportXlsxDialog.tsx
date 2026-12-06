@@ -8,6 +8,8 @@ import { trpc } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
 import { t, tn } from '../../lib/i18n.ts';
+import { GlyphSelect } from '../../components/GlyphSelect.tsx';
+import { attrGlyph } from '../../lib/attrGlyphs.ts';
 import { defaultTargets, fileColumns, guessHeader, planImport, type ImportTarget } from './importXlsx.ts';
 import { columnTitle, columnTypeLabel, rowsLimitText, type ListData } from './lists.ts';
 import { BadXlsx, readXlsx, type XlsxSheet } from './xlsxRead.ts';
@@ -161,26 +163,28 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
                       <span className="truncate" title={c.samples.join(' · ') || undefined}>{c.samples.join(' · ') || (c.fills.length ? '' : t('пусто'))}</span>
                     </span>
                     <ArrowRight size={14} className={target === 'skip' ? 'text-mute/40' : 'text-mint'} />
-                    <Select
+                    <GlyphSelect
                       value={target}
-                      onChange={(e) => setChosen(targets.map((x, j) => (j === i ? (e.target.value as ImportTarget) : x)))}
+                      onChange={(v) => setChosen(targets.map((x, j) => (j === i ? (v as ImportTarget) : x)))}
                       className={`h-9! w-full ${clash ? 'border-danger!' : ''} ${target === 'skip' ? 'text-mute!' : ''}`}
-                    >
-                      <option value="skip">{t('— не импортировать —')}</option>
-                      {list.columns.length > 0 && (
-                        <optgroup label={t('Колонки списка')}>
-                          {list.columns.map((lc) => (
-                            <option key={lc.id} value={`col:${lc.id}`}>{lc.title ? `${lc.title} (${columnTypeLabel(lc.type)})` : columnTitle(lc)}</option>
-                          ))}
-                        </optgroup>
-                      )}
-                      <optgroup label={t('Новая колонка: вспомогательная')}>
-                        {LIST_AUX_TYPES.map((x) => <option key={x.key} value={`new:${x.key}`}>{t(x.label)}</option>)}
-                      </optgroup>
-                      <optgroup label={t('Новая колонка: атрибут')}>
-                        {ATTR_TYPES.map((x) => <option key={x.key} value={`new:${x.key}`}>{t(x.label)}</option>)}
-                      </optgroup>
-                    </Select>
+                      items={[
+                        { value: 'skip', label: t('— не импортировать —') },
+                        ...(list.columns.length > 0
+                          ? [
+                              { group: t('Колонки списка') },
+                              ...list.columns.map((lc) => ({
+                                value: `col:${lc.id}`,
+                                label: lc.title ? `${lc.title} (${columnTypeLabel(lc.type)})` : columnTitle(lc),
+                                icon: attrGlyph(lc.type),
+                              })),
+                            ]
+                          : []),
+                        { group: t('Новая колонка: вспомогательная') },
+                        ...LIST_AUX_TYPES.map((x) => ({ value: `new:${x.key}`, label: t(x.label), icon: attrGlyph(x.key) })),
+                        { group: t('Новая колонка: атрибут') },
+                        ...ATTR_TYPES.map((x) => ({ value: `new:${x.key}`, label: t(x.label), icon: attrGlyph(x.key) })),
+                      ]}
+                    />
                   </div>
                 );
               })}

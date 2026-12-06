@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import clsx from 'clsx';
+import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { Check, ClipboardPaste, Copy, Plus, Trash2 } from 'lucide-react';
 import {
   LIST_MAX_ROWS,
@@ -363,7 +364,10 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
               </th>
               {columns.map((c) => (
                 <th key={c.id} className="sticky top-0 z-20 border-b border-r border-line bg-panel px-2.5 text-left font-normal">
-                  <span className="block truncate font-semibold" title={columnTitle(c)}>{columnTitle(c)}</span>
+                  <span className="flex items-center gap-1.5 font-semibold" title={columnTitle(c)}>
+                    <AttrGlyph field={c.type} size={13} className="text-mint/70" />
+                    <span className="truncate">{columnTitle(c)}</span>
+                  </span>
                   {/* Тип — второй строкой, когда у колонки своё название. */}
                   {c.title && <span className="block truncate font-mono text-[10px] uppercase tracking-wider text-mute">{columnTypeLabel(c.type)}</span>}
                 </th>

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { FileSpreadsheet, FileText } from 'lucide-react';
 import { LEAK_FIELDS, type LeakField, type SearchSection } from '@ft/shared';
 import { download } from '../../lib/download.ts';
+import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { ProcessDialog } from '../../components/ProgressDialog.tsx';
 import { isCancelled, useProcess } from '../../components/process.ts';
 import { Button, Dialog, Field, Input, Segmented, Spinner, Textarea } from '../../components/ui.tsx';
@@ -157,7 +158,16 @@ export function AttrExportDialog({
           {fields.length > 0 && (
             <Check checked={useFilter} onChange={setUseFilter}>
               <span>
-                {t('Только атрибуты из фильтра:')} <span className="text-dim">{fields.map(fieldLabel).join(', ')}</span>
+                {t('Только атрибуты из фильтра:')}{' '}
+                <span className="text-dim">
+                  {fields.map((f, i) => (
+                    <span key={f} className="whitespace-nowrap">
+                      {i > 0 && ', '}
+                      <AttrGlyph field={f} size={12} className="mr-1 inline-block align-[-2px] text-mint/70" />
+                      {fieldLabel(f)}
+                    </span>
+                  ))}
+                </span>
               </span>
             </Check>
           )}

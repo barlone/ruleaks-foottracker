@@ -5,11 +5,14 @@ import { CSS } from '@dnd-kit/utilities';
 import clsx from 'clsx';
 import { ArrowRight, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_COLUMNS, newId, retypedListColumns, type ListColumn } from '@ft/shared';
-import { Button, Empty, Input, Select, WarnNote } from '../../components/ui.tsx';
+import { Button, Empty, Input, WarnNote } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
 import { t, tn } from '../../lib/i18n.ts';
+import { AttrGlyph } from '../../components/AttrGlyph.tsx';
+import { GlyphSelect } from '../../components/GlyphSelect.tsx';
+import { attrGlyph } from '../../lib/attrGlyphs.ts';
 import { columnTitle, columnTypeLabel, type ListData } from './lists.ts';
 
 // Вкладка «Структура»: колонки списка — название, тип, порядок. Правки копятся в черновике и уходят на сервер
@@ -163,19 +166,25 @@ function ColumnRow({
             placeholder={columnTypeLabel(column.type)}
             className="h-9!"
           />
-          <Select value={column.type} onChange={(e) => onChange({ type: e.target.value })} className="h-9! w-full">
-            <optgroup label={t('Вспомогательные')}>
-              {LIST_AUX_TYPES.map((x) => <option key={x.key} value={x.key}>{t(x.label)}</option>)}
-            </optgroup>
-            <optgroup label={t('Атрибуты')}>
-              {ATTR_TYPES.map((x) => <option key={x.key} value={x.key}>{t(x.label)}</option>)}
-            </optgroup>
-          </Select>
+          <GlyphSelect
+            value={column.type}
+            onChange={(type) => onChange({ type })}
+            className="h-9! w-full"
+            items={[
+              { group: t('Вспомогательные') },
+              ...LIST_AUX_TYPES.map((x) => ({ value: x.key, label: t(x.label), icon: attrGlyph(x.key) })),
+              { group: t('Атрибуты') },
+              ...ATTR_TYPES.map((x) => ({ value: x.key, label: t(x.label), icon: attrGlyph(x.key) })),
+            ]}
+          />
         </>
       ) : (
         <>
           <span className="truncate text-sm font-semibold">{columnTitle(column)}</span>
-          <span className="truncate font-mono text-xs text-dim">{columnTypeLabel(column.type)}</span>
+          <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-dim">
+            <AttrGlyph field={column.type} size={12} className="text-mint/70" />
+            <span className="truncate">{columnTypeLabel(column.type)}</span>
+          </span>
         </>
       )}
       <span className="text-right font-mono text-xs text-mute" title={tn(filled, 'заполнена {n} строка|заполнены {n} строки|заполнено {n} строк')}>{filled || '—'}</span>

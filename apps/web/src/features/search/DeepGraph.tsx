@@ -5,6 +5,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import clsx from 'clsx';
+import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { Check, LayoutGrid, Move, Trash2, X } from 'lucide-react';
 import { LEAK_FIELDS, attrCopyValue, deepField, type DeepRow, type LeakField } from '@ft/shared';
 import { ConfirmDeleteBtn, CopyButton } from '../../components/ui.tsx';
@@ -80,7 +81,7 @@ function CardView({ data }: NodeProps<CardNode>) {
         className={clsx('ft-card-drag cursor-move rounded-xl border border-mint bg-panel px-4 py-3 text-center shadow-glow-sm', r.removed && 'opacity-60')}
         style={{ width: CARD_W }}
       >
-        <div className="flex items-center justify-center gap-2 font-mono text-[11px] uppercase tracking-wide text-mint"><Mark row={r} /> {label(r.prm)}:</div>
+        <div className="flex items-center justify-center gap-2 font-mono text-[11px] uppercase tracking-wide text-mint"><Mark row={r} /> <AttrGlyph field={r.prm} size={13} /> {label(r.prm)}:</div>
         <div className={clsx('mt-1 break-words font-mono text-base font-bold', r.removed && 'line-through')}>{r.val}</div>
         <Handle type="source" position={Position.Right} id={`r${r.val_id}`} isConnectable={false} className={dot} />
       </div>
@@ -136,7 +137,10 @@ function CardView({ data }: NodeProps<CardNode>) {
             )}
             <div className={clsx('relative flex items-start gap-2 rounded-md px-1.5 py-1', linked && 'bg-mint/10', r.removed && 'opacity-50')}>
               <Mark row={r} className="mt-0.5" />
-              <span className="w-[4.25rem] shrink-0 break-words pt-px font-mono text-[10px] uppercase tracking-wide text-mute">{label(r.prm)}:</span>
+              <span className="w-[4.25rem] shrink-0 break-words pt-px font-mono text-[10px] uppercase tracking-wide text-mute">
+                <AttrGlyph field={r.prm} size={11} className="mr-1 inline-block align-[-2px] text-mint/70" />
+                {label(r.prm)}:
+              </span>
               <span className={clsx('nodrag nopan min-w-0 flex-1 cursor-text select-text break-words font-mono text-xs', linked && 'font-bold', r.removed && 'line-through')}>
                 {isUrl(r.val) ? <a href={r.val} target="_blank" rel="noopener noreferrer" className="text-mint hover:underline">{r.val}</a> : r.val}
               </span>

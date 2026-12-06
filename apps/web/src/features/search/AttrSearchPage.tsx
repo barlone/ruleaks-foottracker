@@ -6,7 +6,7 @@ import {
   FIELD_TO_KIND, LIST_ROW_FILTER_ALL, SCANS_FIELD, STEP2_FIELDS, STEP2_KINDS, STEP2_MAX_SEARCHES, STEP2_SOURCES, attrCopyValue, attrDisplayValue, deepField, parseGeoloc, LEAK_FIELDS, SEARCH_KINDS, detectKinds,
   isUkrainianPhone, leakLive, parseNameQuery, withNameAddr, removeSavedValues, restoreSavedValues, step2ByText, step2Summary, tupleLive, type DeepRow, type LeakCard, type LeakField, type LeakTuple, type ListRowFilter, type SavedValueRestore, type Step2Info,
 } from '@ft/shared';
-import { Button, Card, ConfirmDeleteBtn, CopyButton, Empty, Input, Select, Spinner, Tag } from '../../components/ui.tsx';
+import { Button, Card, ConfirmDeleteBtn, CopyButton, Empty, Input, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
@@ -21,6 +21,9 @@ import type { FoundGeoPoint } from './GeoPointsMap.tsx';
 import { ScansBox } from './ScansBox.tsx';
 import { useFoundScans } from './foundScans.ts';
 import { ListSearchTab } from './ListSearchTab.tsx';
+import { AttrGlyph } from '../../components/AttrGlyph.tsx';
+import { GlyphSelect } from '../../components/GlyphSelect.tsx';
+import { kindGlyph } from '../../lib/attrGlyphs.ts';
 import { chip } from './chip.ts';
 import type { ListTargetMode } from './listSearch.ts';
 
@@ -192,16 +195,18 @@ export function AttrSearchPage() {
                   disabled={disabled}
                 />
               </div>
-              <Select value={selectValue} onChange={(e) => setKind(e.target.value)} className="h-12 md:w-60" disabled={disabled}>
-                {detected.length === 0 && <option value="auto">{t('Авто')}</option>}
-                {detected.map((id) => (
-                  <option key={`auto:${id}`} value={`auto:${id}`}>{t('Авто: {kind}', { kind: label(id) })}</option>
-                ))}
-                <option disabled>──────────────</option>
-                {SEARCH_KINDS.map((k) => (
-                  <option key={k.id} value={k.id}>{t(k.label)}</option>
-                ))}
-              </Select>
+              <GlyphSelect
+                value={selectValue}
+                onChange={setKind}
+                className="h-12 md:w-60"
+                disabled={disabled}
+                items={[
+                  ...(detected.length === 0 ? [{ value: 'auto', label: t('Авто') }] : []),
+                  ...detected.map((id) => ({ value: `auto:${id}`, label: t('Авто: {kind}', { kind: label(id) }), icon: kindGlyph(id) })),
+                  { separator: true as const },
+                  ...SEARCH_KINDS.map((k) => ({ value: k.id, label: t(k.label), icon: kindGlyph(k.id) })),
+                ]}
+              />
               <Button type="submit" variant="primary" className="h-12 px-6" disabled={disabled || !effectiveKind || !value.trim() || noStep2Fields || !!nameQuery?.problem || start.isPending}>
                 {start.isPending ? <Spinner className="border-mint-ink/30 border-t-mint-ink" /> : t('Искать')}
               </Button>
@@ -849,6 +854,7 @@ function ChipSet({
       </button>
       {options.map((o) => (
         <button key={o.id} type="button" onClick={() => toggle(o.id)} className={chip(value.has(o.id))}>
+          <AttrGlyph field={o.field} size={12} />
           {fieldLabel(o.field)}
         </button>
       ))}
@@ -876,6 +882,7 @@ function FieldFilter({
         const on = active.has(f);
         return (
           <button key={f} type="button" onClick={() => onToggle(f)} className={chip(on)}>
+            <AttrGlyph field={f} size={12} />
             {fieldLabel(f)}
             <span className={on ? 'text-mint/70' : 'text-mute'}>{counts.get(f)}</span>
           </button>
@@ -918,6 +925,7 @@ export function ValueRow({
         {checked && <Check size={11} strokeWidth={3} />}
       </button>
       <span className="w-32 shrink-0 font-mono text-[11px] uppercase tracking-wide text-mute">
+        <AttrGlyph field={field} size={12} className="mr-1.5 inline-block align-[-2px] text-mint/70" />
         {shownLabel}
         {by && (
           <>
@@ -956,7 +964,9 @@ function FoundVia({ row, parent }: { row: DeepRow; parent?: DeepRow }) {
   return (
     <div className="ml-8 flex min-w-0 flex-wrap items-center gap-x-1.5 font-mono text-[10px] text-mute">
       <CornerDownRight size={10} className="shrink-0" />
-      <span className="shrink-0">{t('найдено через {field}', { field: label })}</span>
+      <span className="shrink-0">
+        {tj('найдено через {field}', { field: <><AttrGlyph field={field} size={10} className="mx-0.5 inline-block align-[-1px]" />{label}</> })}
+      </span>
       {via && (
         <>
           <span className="break-all text-text/70">{via}</span>
@@ -996,7 +1006,7 @@ function DeepResult({
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       {groups.map(([prm, list]) => (
-        <Card key={prm} editing={!!onRemove} title={t(LEAK_FIELDS[prm as LeakField] ?? prm)} actions={<Tag tone="dim">{list.length}</Tag>}>
+        <Card key={prm} editing={!!onRemove} title={<><AttrGlyph field={prm} size={14} /> {t(LEAK_FIELDS[prm as LeakField] ?? prm)}</>} actions={<Tag tone="dim">{list.length}</Tag>}>
           {list.map((r) => (
             <div key={r.val_id}>
               <ValueRow

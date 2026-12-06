@@ -1,54 +1,68 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import clsx from 'clsx';
-import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, Columns3, ExternalLink, Filter, OctagonX, SearchCheck, Table2 } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, Columns3, ExternalLink, Filter, ListOrdered, OctagonX, Search as SearchIcon, SearchCheck, Table2 } from 'lucide-react';
 import {
-  LIST_SEARCH_KINDS, SEARCH_KINDS, TAG_COLORS, listConditionColumns, listSearchColumns, listSearchVariants,
-  type DataListSummary, type ListColumn, type ListRowFilter, type ListSearchVariant,
+  LEAK_FIELDS, LIST_SEARCH_KINDS, LIST_TEXTLIST, SEARCH_KINDS, TAG_COLORS, listConditionColumns, listResultColumns, listSearchColumns, listSearchVariants,
+  type DataListSummary, type LeakField, type ListColumn, type ListRowFilter, type ListSearchJobView, type ListSearchVariant, type ListTargetMode,
 } from '@ft/shared';
 import { ColorMark } from '../../components/ColorMark.tsx';
+import { ProgressDialog } from '../../components/ProgressDialog.tsx';
 import { VisibilityTag } from '../../components/Sharing.tsx';
-import { Card, Empty, Input, Select, Spinner, Tag } from '../../components/ui.tsx';
+import { Button, Card, Empty, Input, Select, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
-import { t, tn } from '../../lib/i18n.ts';
+import { toast } from '../../lib/toast.ts';
+import { t, tn, tx } from '../../lib/i18n.ts';
 import { ColumnChips } from '../lists/ColumnChips.tsx';
 import { columnTitle, columnTypeLabel } from '../lists/lists.ts';
-import type { ListTargetMode } from './listSearch.ts';
+import { effectiveMapping, type ListSetup } from './listSearch.ts';
 import { chip } from './chip.ts';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { attrGlyph } from '../../lib/attrGlyphs.ts';
 
 // Вкладка «Поиск списком» поиска по атрибутам: значения для поиска берутся из одного списка раздела «Списки»,
-// найденное пишется в другой. Пока здесь только выбор обоих списков и их проверка; сам пакетный поиск — следующим шагом.
+// найденное сворачивается в строки и пишется в другой. Здесь — выбор и проверка обоих списков, настройки и запуск;
+// сам поиск идёт заданием на сервере (listSearch.*), страница показывает его ход и итог.
 
-export function ListSearchTab({
-  sourceId, targetId, targetMode, variants, filter, targetColumns, onSource, onTarget, onTargetMode, onVariants, onFilter, onTargetColumns,
-}: {
-  /** Колонки списка результатов, в которые пишет поиск; null — все. */
-  targetColumns: ReadonlySet<string> | null;
-  onTargetColumns: (ids: Set<string>) => void;
-  sourceId: string;
-  targetId: string;
-  /** Какие строки исходного списка идут в поиск. */
-  filter: ListRowFilter;
-  onFilter: (f: ListRowFilter) => void;
-  /** Отмеченные варианты поиска (ListSearchVariant.id); null — изначальные (defaultOn). */
-  variants: ReadonlySet<string> | null;
-  onVariants: (ids: Set<string>) => void;
-  /** Что делать со строками непустого списка результатов; null — ещё не выбрано. */
-  targetMode: ListTargetMode | null;
-  onSource: (id: string) => void;
-  onTarget: (id: string) => void;
-  onTargetMode: (mode: ListTargetMode) => void;
+export function ListSearchTab({ setup, onSetup, canSearch }: {
+  setup: ListSetup;
+  onSetup: (next: ListSetup) => void;
+  /** Доступ активен: без него поиск не запускается. */
+  canSearch: boolean;
 }) {
+  const utils = trpc.useUtils();
   const lists = trpc.lists.list.useQuery({ scope: 'all' });
+  const current = trpc.listSearch.current.useQuery(undefined, {
+    refetchInterval: (q) => (q.state.data?.state === 'running' ? 2000 : false),
+    refetchIntervalInBackground: true,
+  });
+  const job = current.data ?? null;
+  const running = job?.state === 'running';
+  // Окно хода поиска свёрнуто: поиск идёт дальше, его состояние — в боксе над настройками.
+  const [hidden, setHidden] = useState(false);
+  const start = trpc.listSearch.start.useMutation({
+    onSuccess: (j) => {
+      utils.listSearch.current.setData(undefined, j);
+      setHidden(false);
+    },
+    onError: (e) => toast(errorText(e), 'error'),
+  });
+  const cancel = trpc.listSearch.cancel.useMutation({ onSettled: () => void utils.listSearch.current.invalidate() });
+  const dismiss = trpc.listSearch.dismiss.useMutation({ onSettled: () => void utils.listSearch.current.invalidate() });
+  // Поиск закончился — число строк в списках и сам список результатов в кэше устарели.
+  const jobState = job?.state;
+  useEffect(() => {
+    if (jobState && jobState !== 'running') void utils.lists.invalidate();
+  }, [jobState, utils]);
+
   const all = lists.data ?? [];
   // В список результатов пишет сам поиск — годятся только списки, которые можно править.
   const writable = all.filter((l) => l.role !== 'viewer');
-  const source = all.find((l) => l.id === sourceId) ?? null;
-  const target = writable.find((l) => l.id === targetId) ?? null;
+  const source = all.find((l) => l.id === setup.sourceId) ?? null;
+  const target = writable.find((l) => l.id === setup.targetId) ?? null;
+  const patch = (p: Partial<ListSetup>) => onSetup({ ...setup, ...p });
 
   if (lists.isLoading) return <Empty><Spinner /></Empty>;
   if (lists.error) return <Card><div className="text-danger">{errorText(lists.error)}</div></Card>;
@@ -64,19 +78,66 @@ export function ListSearchTab({
 
   const searchColumns = source ? listSearchColumns(source.columns) : [];
   const allVariants = source ? listSearchVariants(source.columns) : [];
-  const chosen = variants ?? new Set(allVariants.filter((v) => v.defaultOn).map((v) => v.id));
+  const variants = setup.variants ?? new Set(allVariants.filter((v) => v.defaultOn).map((v) => v.id));
   const sameList = !!source && !!target && source.id === target.id;
+  const targetColumns = setup.targetColumns ?? new Set(target?.columns.map((c) => c.id));
+  const mapping = target ? effectiveMapping(target.columns, setup.mapping) : {};
+  const resultColumns = target ? listResultColumns(target.columns, targetColumns, mapping) : [];
+  // Отмеченные текстовые списки без атрибута — их надо настроить; прочие незаполняемые колонки просто останутся пустыми.
+  const chosenColumns = target?.columns.filter((c) => targetColumns.has(c.id)) ?? [];
+  const unmapped = chosenColumns.filter((c) => c.type === LIST_TEXTLIST && !mapping[c.id]);
+  const unfilled = chosenColumns.filter((c) => c.type !== LIST_TEXTLIST && !resultColumns.some((r) => r.id === c.id));
+
+  // Что мешает запустить поиск — первая причина показывается рядом с кнопкой.
+  const problems = [
+    !canSearch && t('Доступ неактивен — поиск недоступен.'),
+    running && t('Поиск списком уже идёт — дождитесь его или отмените.'),
+    !source && t('Выберите исходный список.'),
+    source && !source.rowCount && t('Исходный список пуст — искать нечего.'),
+    source && !!source.rowCount && !variants.size && t('Отметьте хотя бы один вариант поиска.'),
+    source && setup.filter.start !== null && setup.filter.start > source.rowCount && t('Начальная строка больше числа строк в списке ({n}).', { n: source.rowCount }),
+    !target && t('Выберите список результатов.'),
+    sameList && t('Исходный список и список результатов не могут быть одним и тем же списком.'),
+    target && !sameList && !chosenColumns.length && t('Отметьте хотя бы одну колонку.'),
+    target && !sameList && unmapped.length > 0 && t('Назначьте атрибут текстовым спискам: {names}.', { names: unmapped.map((c) => `«${columnTitle(c)}»`).join(', ') }),
+    target && !sameList && chosenColumns.length > 0 && !unmapped.length && !resultColumns.length && t('Среди отмеченных колонок нет ни одной, которую заполняет поиск.'),
+    target && !sameList && target.rowCount > 0 && !setup.targetMode && t('Выберите, что делать с имеющимися строками.'),
+  ].filter((x): x is string => !!x);
+
+  const run = () => {
+    if (!source || !target || problems.length) return;
+    start.mutate({
+      sourceId: source.id,
+      targetId: target.id,
+      variants: [...variants],
+      filter: setup.filter,
+      targetMode: target.rowCount > 0 ? setup.targetMode : null,
+      columns: [...targetColumns],
+      mapping,
+    });
+  };
 
   return (
     <div className="space-y-6">
+      {job && (hidden || !running) && (
+        <JobCard
+          job={job}
+          onShow={() => setHidden(false)}
+          onCancel={() => cancel.mutate({ id: job.id })}
+          onDismiss={() => dismiss.mutate({ id: job.id })}
+          busy={cancel.isPending || dismiss.isPending}
+        />
+      )}
+
       <ListPicker
         title={t('Исходный список')}
         icon={<ArrowUpFromLine size={13} />}
         hint={t('Значения, по которым будет идти поиск.')}
         lists={all}
         value={source}
-        onChange={onSource}
-        side={source ? <RowFilterBox columns={source.columns} rowCount={source.rowCount} value={filter} onChange={onFilter} /> : null}
+        // Варианты поиска и отбор строк относятся к колонкам исходного списка — у другого всё сначала.
+        onChange={(id) => patch({ sourceId: id, variants: null, filter: { start: null, count: null, cond: null } })}
+        side={source ? <RowFilterBox columns={source.columns} rowCount={source.rowCount} value={setup.filter} onChange={(filter) => patch({ filter })} /> : null}
       >
         {source && !source.rowCount && <Note tone="danger">{t('Исходный список пуст — искать нечего.')}</Note>}
         {source && !searchColumns.length && (
@@ -87,7 +148,7 @@ export function ListSearchTab({
           </Note>
         )}
         {source && source.rowCount > 0 && allVariants.length > 0 && (
-          <VariantPicker columns={source.columns} variants={allVariants} value={chosen} onChange={onVariants} />
+          <VariantPicker columns={source.columns} variants={allVariants} value={variants} onChange={(v) => patch({ variants: v })} />
         )}
       </ListPicker>
 
@@ -97,12 +158,23 @@ export function ListSearchTab({
         hint={t('Куда записывать найденное. Только списки, которые вы можете изменять.')}
         lists={writable}
         value={target}
-        onChange={onTarget}
+        // Выбор «очистить / дописать», колонки и атрибуты текстовых списков относятся к конкретному списку.
+        onChange={(id) => patch({ targetId: id, targetMode: null, targetColumns: null, mapping: {} })}
         disabledId={source?.id}
       >
         {sameList && <Note tone="danger">{t('Исходный список и список результатов не могут быть одним и тем же списком.')}</Note>}
         {target && !sameList && target.columns.length > 0 && (
-          <ColumnToggle columns={target.columns} value={targetColumns ?? new Set(target.columns.map((c) => c.id))} onChange={onTargetColumns} />
+          <>
+            <ColumnToggle columns={target.columns} value={targetColumns} onChange={(v) => patch({ targetColumns: v })} />
+            <TextListMapping
+              columns={chosenColumns.filter((c) => c.type === LIST_TEXTLIST)}
+              mapping={mapping}
+              onChange={(id, field) => patch({ mapping: { ...setup.mapping, [id]: field } })}
+            />
+            {unfilled.length > 0 && (
+              <Note tone="ok">{t('Поиск не заполняет и оставит пустыми: {names}.', { names: unfilled.map((c) => `«${columnTitle(c)}»`).join(', ') })}</Note>
+            )}
+          </>
         )}
         {target && !sameList && target.rowCount > 0 && (
           <>
@@ -110,15 +182,127 @@ export function ListSearchTab({
               {t('В списке результатов уже есть данные: {n} {rows}.', { n: target.rowCount, rows: tn(target.rowCount, 'строка|строки|строк') })}
             </Note>
             <div className="mt-3 space-y-2 text-sm">
-              <ModeRadio value="clear" mode={targetMode} onChange={onTargetMode}>{t('Очистить список результатов')}</ModeRadio>
-              <ModeRadio value="append" mode={targetMode} onChange={onTargetMode}>
+              <ModeRadio value="clear" mode={setup.targetMode} onChange={(targetMode) => patch({ targetMode })}>{t('Очистить список результатов')}</ModeRadio>
+              <ModeRadio value="append" mode={setup.targetMode} onChange={(targetMode) => patch({ targetMode })}>
                 {t('Дописать результаты поиска в конец без проверки уникальности строк')}
               </ModeRadio>
-              {!targetMode && <div className="font-mono text-[11px] text-mute">{t('Выберите, что делать с имеющимися строками.')}</div>}
+              {!setup.targetMode && <div className="font-mono text-[11px] text-mute">{t('Выберите, что делать с имеющимися строками.')}</div>}
             </div>
           </>
         )}
       </ListPicker>
+
+      <div className="flex flex-wrap items-center justify-end gap-4">
+        <span className={clsx('min-w-0 flex-1 text-right text-sm', problems.length ? 'text-mute' : 'text-dim')}>
+          {problems[0] ?? t('По каждой строке — поиск в шлюзе (около секунды на запрос); найденное сразу пишется в список результатов.')}
+        </span>
+        <Button variant="primary" className="h-12 px-6" onClick={run} disabled={problems.length > 0 || start.isPending}>
+          {start.isPending ? <Spinner className="border-mint-ink/30 border-t-mint-ink" /> : <><SearchIcon size={16} /> {t('Искать по списку')}</>}
+        </Button>
+      </div>
+
+      <ProgressDialog
+        open={running && !hidden}
+        title={t('Поиск списком')}
+        value={job && job.total ? job.done / job.total : null}
+        status={job ? t('Обработано строк: {done} из {total}', { done: job.done, total: job.total }) : t('Запуск…')}
+        detail={job ? jobStats(job) : undefined}
+        startedAt={job ? new Date(job.startedAt).getTime() : null}
+        onCancel={() => job && cancel.mutate({ id: job.id })}
+        cancelling={cancel.isPending}
+        onHide={() => setHidden(true)}
+      />
+    </div>
+  );
+}
+
+/** «найдено по 12 · записано строк: 15 · пропущено: 1 · ошибок: 2» */
+function jobStats(job: ListSearchJobView): string {
+  return [
+    t('найдено по {n}', { n: job.found }),
+    t('записано строк: {n}', { n: job.written }),
+    job.skipped ? t('пропущено: {n}', { n: job.skipped }) : '',
+    job.errors ? t('ошибок: {n}', { n: job.errors }) : '',
+  ].filter(Boolean).join(' · ');
+}
+
+/** Состояние поиска списком над настройками: идущий со свёрнутым окном или итог последнего. */
+function JobCard({ job, onShow, onCancel, onDismiss, busy }: {
+  job: ListSearchJobView;
+  onShow: () => void;
+  onCancel: () => void;
+  onDismiss: () => void;
+  busy: boolean;
+}) {
+  const running = job.state === 'running';
+  const title = running ? t('Идёт поиск списком')
+    : job.state === 'done' ? t('Поиск списком завершён')
+    : job.state === 'cancelled' ? t('Поиск списком остановлен')
+    : t('Поиск списком прерван');
+  return (
+    <Card
+      className="animate-fade-up"
+      editing={job.state === 'failed'}
+      title={<>{running ? <Spinner className="size-3" /> : job.state === 'done' ? <CheckCircle2 size={13} /> : <ListOrdered size={13} />} {title}</>}
+      actions={running ? (
+        <>
+          <Button size="sm" onClick={onShow}>{t('Показать')}</Button>
+          <Button size="sm" variant="ghost" onClick={onCancel} disabled={busy}>{t('Отмена')}</Button>
+        </>
+      ) : (
+        <Button size="sm" variant="ghost" onClick={onDismiss} disabled={busy}>{t('Скрыть')}</Button>
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        <Link to="/lists/$id" params={{ id: job.sourceId }} className="font-semibold hover:text-mint">{job.sourceTitle}</Link>
+        <span className="text-mute">→</span>
+        <Link to="/lists/$id" params={{ id: job.targetId }} className="font-semibold hover:text-mint">{job.targetTitle}</Link>
+      </div>
+      <div className="mt-2 font-mono text-xs text-dim">
+        {t('Обработано строк: {done} из {total}', { done: job.done, total: job.total })} · {jobStats(job)}
+      </div>
+      {job.error && <Note tone="danger">{tx(job.error)}</Note>}
+      {!running && job.lastRow !== null && job.done < job.total && (
+        <Note tone="warn">
+          {t('Последняя обработанная строка исходного списка — {n}. Чтобы продолжить, укажите в отборе строк «С какой строки» {next} и выберите «Дописать».', { n: job.lastRow, next: job.lastRow + 1 })}
+        </Note>
+      )}
+    </Card>
+  );
+}
+
+/** Атрибут результатов поиска для каждой отмеченной колонки — текстового списка: его значения она и собирает. */
+function TextListMapping({ columns, mapping, onChange }: {
+  columns: ListColumn[];
+  mapping: Readonly<Record<string, string>>;
+  onChange: (columnId: string, field: string) => void;
+}) {
+  if (!columns.length) return null;
+  const items = [
+    { value: '', label: t('— выберите атрибут —') },
+    ...(Object.keys(LEAK_FIELDS) as LeakField[]).map((f) => ({ value: f, label: t(LEAK_FIELDS[f]), icon: attrGlyph(f) })),
+  ];
+  return (
+    <div className="mt-4">
+      <div className="mb-2 flex items-center gap-2 font-mono text-xs text-dim">
+        <SearchCheck size={13} className="text-mint" /> {t('Текстовые списки — какой атрибут из результатов поиска собирать:')}
+      </div>
+      <div className="grid gap-2 sm:grid-cols-[max-content_minmax(0,20rem)] sm:items-center">
+        {columns.map((c) => (
+          <div key={c.id} className="contents">
+            <span className="flex items-center gap-1.5 text-sm font-semibold">
+              <AttrGlyph field={c.type} size={13} className="text-mint/70" />
+              {columnTitle(c)}
+            </span>
+            <GlyphSelect
+              value={mapping[c.id] ?? ''}
+              onChange={(field) => onChange(c.id, field)}
+              className={clsx('h-9 w-full', !mapping[c.id] && 'border-danger!')}
+              items={items}
+            />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

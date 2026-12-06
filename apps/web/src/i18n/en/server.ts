@@ -203,6 +203,16 @@ const en: Record<string, string> = {
   '{n} реакц.': '{n} reactions',
   '{n} авт.': '{n} authors',
   '{n} польз., {m} сообщ.': '{n} users, {m} msg.',
+  'Поиск остановлен на строке {pos}: шлюз {n} раз подряд ответил ошибкой — {error}': 'The search stopped at row {pos}: the gateway answered with an error {n} times in a row — {error}',
+  'В списке результатов достигнут предел в {n} строк — поиск остановлен на строке {pos}': 'The results list reached the limit of {n} rows — the search stopped at row {pos}',
+  'Поиск списком прервался из-за ошибки на сервере': 'The list search was interrupted by a server error',
+  'исходный список и список результатов совпадают': 'the source list and the results list are the same',
+  'исходный список недоступен': 'the source list is unavailable',
+  'список результатов недоступен для правки': 'the results list cannot be edited',
+  'не выбран вариант поиска': 'no search variant is selected',
+  'колонки условия допуска нет в исходном списке': 'the admission condition column is not in the source list',
+  'в списке результатов нет колонок, которые заполняет поиск': 'the results list has no columns the search fills',
+  'список результатов не пуст': 'the results list is not empty',
 };
 
 export default en;

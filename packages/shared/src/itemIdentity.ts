@@ -37,7 +37,8 @@ function url(s: string) {
   return m ? `${m[1]!.toLowerCase()}${m[2]!.replace(/\/+(?=$|[?#])/, '')}` : text(s);
 }
 
-function attributeValue(key: string, value: string) {
+/** Значение атрибута в сравнимом виде: телефон — 7XXXXXXXXXX, номера и документы — без разделителей, текст — без регистра. */
+export function attrValueKey(key: string, value: string): string {
   if (key === 'phones') return phone(value);
   if (key === 'weblinks') return url(value);
   if (key === 'niks') return text(value).replace(/^@/, '');
@@ -48,7 +49,7 @@ function attributeValue(key: string, value: string) {
 export function itemIdentity(item: ItemLike): string | null {
   switch (item.type) {
     case 'attribute': {
-      const value = attributeValue(item.key, item.value);
+      const value = attrValueKey(item.key, item.value);
       if (!value) return null;
       // Свои атрибуты различаются ещё и названием: «Хобби: шахматы» и «Клуб: шахматы» — разные значения.
       const field = Object.hasOwn(LEAK_FIELDS, item.key) || Object.hasOwn(ATTR_TYPE_LABELS, item.key) ? item.key : `${item.key}/${text(item.label)}`;

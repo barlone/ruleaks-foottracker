@@ -282,15 +282,25 @@ throttles each token to one API request per `min-msec-between-reqs` (1 s) and ea
 the client queues requests per token and skips polls that are too early instead of getting refused.
 
 The attribute search page has two tabs: «Интерактивный поиск» (the form above) and «Поиск списком» (`?tab=list`,
-`features/search/ListSearchTab.tsx`) — batch search over a list from «Списки»; so far it only picks and checks the
-source list (any readable; not empty, with at least one column of a searchable type — `LIST_SEARCH_KINDS` /
-`listSearchColumns` in `@ft/shared` `lists.ts`), offers its search variants — one per searchable column plus
-«ФИО + дата рождения» for every names × bdays column pair (`listSearchVariants`; name without date is off by default
-when a date column exists), an optional row selection — start row, how many rows, admission condition by a flag or a
-colour-mark column (`ListRowFilter`, applied by `pickListRows`; rows failing the condition are skipped and not
-counted) — and the results list (editable ones only, not the source; its columns to write into are toggle buttons,
-all on by default; a non-empty
-one needs «очистить» or «дописать в конец» — `ListTargetMode`), nothing is searched yet.
+`features/search/ListSearchTab.tsx`, settings in `ListSetup` — `listSearch.ts`) — batch search over a list from «Списки».
+The page picks and checks the source list (any readable; not empty, with at least one column of a searchable type —
+`LIST_SEARCH_KINDS` / `listSearchColumns` in `@ft/shared` `lists.ts`), its search variants — one per searchable column
+plus «ФИО + дата рождения» for every names × bdays column pair (`listSearchVariants`; name without date is off by
+default when a date column exists, and when both are on it is only the fallback for rows without a date), an optional
+row selection — start row, how many rows, admission condition by a flag or a colour-mark column (`ListRowFilter`,
+`pickListRows`; rows failing the condition are skipped and not counted) — and the results list (editable ones only,
+not the source; its columns to write into are toggle buttons, all on by default; every chosen text-list column needs
+the leak field it collects — guessed from its title, `guessListField`; a non-empty list needs «очистить» or «дописать в
+конец» — `ListTargetMode`). «Искать по списку» starts a server job (`routers/listSearch.ts` → `search/listSearch.ts`:
+in memory, one per user, `MAX_RUNNING` per process, driven by the server, not by polls; no snapshots in «История»):
+for each picked source row it runs the chosen raw searches, folds all leak tuples into rows with
+`aggregateLeakTuples` (`@ft/shared` `listSearch.ts`) and appends them to the results list at once, so a stopped job
+loses nothing. Folding: only fields that have a column count; tuples merge unless a single-value (attribute) column
+has different values in both, text-list columns just accumulate; values are compared normalized (`attrValueKey`, dates
+in any notation, a name also matches its own prefix). «Not contradicting» is not transitive, so tuples are taken from
+the most filled to the least and each joins the row it shares most matching columns with (then most shared text-list
+values, then the earlier row). The page polls `listSearch.current` (progress window with «Свернуть», a status card
+with the last processed source row — the way to resume after a stop or a server restart). ARCHITECTURE.md §5.0.1.
 
 Job progress is advanced only when the browser polls `search.job` (TanStack Query, also in background tabs); a job
 nobody polls stays `running` until `[api] job-timeout-sec`. A server-side poller is planned.

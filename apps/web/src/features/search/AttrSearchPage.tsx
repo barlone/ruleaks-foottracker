@@ -3,8 +3,8 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { ArrowLeft, Check, Expand, ListOrdered, MousePointerClick, ChevronDown, ChevronUp, CornerDownRight, FileSpreadsheet, FileText, Filter, Layers, List, ListChecks, MapPin, Network, Save, Search as SearchIcon, SearchCheck, ShieldCheck, Undo2, Zap } from 'lucide-react';
 import {
-  FIELD_TO_KIND, LIST_ROW_FILTER_ALL, SCANS_FIELD, STEP2_FIELDS, STEP2_KINDS, STEP2_MAX_SEARCHES, STEP2_SOURCES, attrCopyValue, attrDisplayValue, deepField, parseGeoloc, LEAK_FIELDS, SEARCH_KINDS, detectKinds,
-  isUkrainianPhone, leakLive, parseNameQuery, withNameAddr, removeSavedValues, restoreSavedValues, step2ByText, step2Summary, tupleLive, type DeepRow, type LeakCard, type LeakField, type LeakTuple, type ListRowFilter, type SavedValueRestore, type Step2Info,
+  FIELD_TO_KIND, SCANS_FIELD, STEP2_FIELDS, STEP2_KINDS, STEP2_MAX_SEARCHES, STEP2_SOURCES, attrCopyValue, attrDisplayValue, deepField, parseGeoloc, LEAK_FIELDS, SEARCH_KINDS, detectKinds,
+  isUkrainianPhone, leakLive, parseNameQuery, withNameAddr, removeSavedValues, restoreSavedValues, step2ByText, step2Summary, tupleLive, type DeepRow, type LeakCard, type LeakField, type LeakTuple, type SavedValueRestore, type Step2Info,
 } from '@ft/shared';
 import { Button, Card, ConfirmDeleteBtn, CopyButton, Empty, Input, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
@@ -25,7 +25,7 @@ import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { kindGlyph } from '../../lib/attrGlyphs.ts';
 import { chip } from './chip.ts';
-import type { ListTargetMode } from './listSearch.ts';
+import { EMPTY_LIST_SETUP, type ListSetup } from './listSearch.ts';
 
 type Job = RouterOutputs['search']['job'];
 
@@ -50,12 +50,7 @@ export function AttrSearchPage() {
   const [step2Fields, setStep2Fields] = useState<Set<string>>(() => new Set(STEP2_FIELDS));
   const [jobId, setJobId] = useState<string | null>(null);
   // «Поиск списком»: исходный список и список результатов (раздел «Списки»).
-  const [listSource, setListSource] = useState('');
-  const [listTarget, setListTarget] = useState('');
-  const [listTargetMode, setListTargetMode] = useState<ListTargetMode | null>(null);
-  const [listVariants, setListVariants] = useState<Set<string> | null>(null);
-  const [listFilter, setListFilter] = useState<ListRowFilter>(LIST_ROW_FILTER_ALL);
-  const [listTargetColumns, setListTargetColumns] = useState<Set<string> | null>(null);
+  const [listSetup, setListSetup] = useState<ListSetup>(EMPTY_LIST_SETUP);
   const utils = trpc.useUtils();
   const tab = params.tab ?? 'interactive';
   const setTab = (next: 'interactive' | 'list') => void navigate({ search: (prev) => ({ ...prev, tab: next === 'list' ? next : undefined }) });
@@ -149,30 +144,7 @@ export function AttrSearchPage() {
         </nav>
 
         {tab === 'list' && (
-          <ListSearchTab
-            sourceId={listSource}
-            targetId={listTarget}
-            targetMode={listTargetMode}
-            variants={listVariants}
-            filter={listFilter}
-            onSource={(id) => {
-              setListSource(id);
-              // Варианты поиска и отбор строк относятся к колонкам исходного списка — у другого всё сначала.
-              setListVariants(null);
-              setListFilter(LIST_ROW_FILTER_ALL);
-            }}
-            onFilter={setListFilter}
-            onVariants={setListVariants}
-            onTarget={(id) => {
-              setListTarget(id);
-              // Выбор «очистить / дописать» и колонки относятся к конкретному списку — для другого всё заново.
-              setListTargetMode(null);
-              setListTargetColumns(null);
-            }}
-            onTargetMode={setListTargetMode}
-            targetColumns={listTargetColumns}
-            onTargetColumns={setListTargetColumns}
-          />
+          <ListSearchTab setup={listSetup} onSetup={setListSetup} canSearch={!!me.data?.access.active} />
         )}
 
         <Card className={clsx('animate-fade-up', (full || tab !== 'interactive') && 'hidden')}>

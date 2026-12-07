@@ -284,8 +284,14 @@ Gateway contract that `HttpGateway` reproduces (see the gateway's CLAUDE.md and 
 `Authorization` is the user's raw UUID token (no "Bearer"); business errors come as HTTP 200 `{"error":{"code","text"}}`
 (5 overload → retry ≤10 s, 6 DB maintenance, 8 job result expired), 401 = token rejected, 503 = tokens DB down; slow
 searches answer `job.state = "need-db-request"` and are polled via `/<service>/v1/job.results?jobid=`. The gateway
-throttles each token to one API request per `min-msec-between-reqs` (1 s) and each job poll to once per second —
-the client queues requests per token and skips polls that are too early instead of getting refused.
+throttles each token to one API request per `min-msec-between-reqs` and each job poll to once per
+`min-msec-between-job-results` — the client queues requests per token and skips polls that are too early instead of
+getting refused. It reads the intervals from the gateway's own `GET /limits` (first request, then every 10 min;
+`[api] min-interval-ms` is only the fallback for a gateway without it), counts the interval from the *send* time of
+the last accepted request (as the gateway does; a code-5 refusal moves neither window) and uses sequence codes: a
+successful answer carries `sequence-code`, the next request sends it back in the `Sequence-Code` header and skips the
+interval, up to `max_sequence_length` requests per chain — so a list search runs three rows back to back per
+interval. A code-5 refusal is retried after growing pauses (0.25 → 2 s, ≤ 10 s in all).
 
 The attribute search page has two tabs: «Интерактивный поиск» (the form above) and «Поиск списком» (`?tab=list`,
 `features/search/ListSearchTab.tsx`, settings in `ListSetup` — `listSearch.ts`) — batch search over a list from «Списки».

@@ -6,11 +6,19 @@ import type { GatewayAnswer, SearchGateway } from '../../ports.ts';
 // Клиент dsstalker-api-gate. Повторяет поведение клиента бота (app/api/client.py, overload.py):
 //  • Authorization — UUID-токен пользователя как есть, без «Bearer»;
 //  • ошибки приходят с HTTP 200 в теле {"error":{"code","text"}}; 401 — токен не принят, 503 — БД токенов недоступна;
-//  • код 5 (перегрузка) — повторы до 10 с с паузой 2 с; 6 — обслуживание БД; 8 — результат задачи устарел;
+//  • код 5 (перегрузка) — повторы до 10 с с растущей паузой; 6 — обслуживание БД; 8 — результат задачи устарел;
 //  • тяжёлый поиск отвечает job.state = "need-db-request" и опрашивается через …/v1/job.results?jobid=N.
 // Шлюз пропускает с одного токена не чаще одного запроса за [limits] min-msec-between-reqs (1 с),
 // а опрос одной задачи — не чаще min-msec-between-job-results. Клиент сам выдерживает эти интервалы,
-// чтобы не получать отказы.
+// чтобы не получать отказы:
+//  • интервалы берутся у самого шлюза — GET /limits (min_msec_between_reqs, min_msec_between_job_results,
+//    max_sequence_length), ответ действует LIMITS_TTL_MS; пока его нет (старый шлюз, сбой) — [api] min-interval-ms;
+//  • интервал считается, как у шлюза, от отправки предыдущего принятого запроса (а не от его ответа — иначе
+//    длительность поиска терялась бы на каждом запросе); отказ окно шлюза не сдвигает — не сдвигает и здесь;
+//  • коды последовательности: каждый успешный ответ несёт "sequence-code"; следующий запрос того же токена с этим
+//    кодом в заголовке Sequence-Code интервал не ждёт. Цепочка — до max_sequence_length запросов (считая первый),
+//    после неё интервал отсчитывается от последнего. Так три поиска подряд идут без пауз;
+//  • отказ «перегрузка» (код 5) — повтор через короткую растущую паузу, до 10 с.
 
 type Api = AppConfig['api'];
 
@@ -18,6 +26,7 @@ interface Body {
   error?: { code?: number | string; text?: string };
   job?: { id?: number | string; state?: string };
   ids?: (number | string)[];
+  'sequence-code'?: number;
 }
 
 const ERRORS: Record<string, string> = {
@@ -32,8 +41,30 @@ const ERRORS: Record<string, string> = {
 };
 
 const OVERLOAD_RETRY_MS = 10_000;
-const OVERLOAD_PAUSE_MS = 2_000;
+/** Паузы перед повторами после отказа «перегрузка»: растут от короткой (отказ мог быть мгновенным — занят слот токена). */
+const OVERLOAD_PAUSES_MS = [250, 500, 1_000, 2_000];
 const SPACING_MARGIN_MS = 50;
+/** Сколько действует ответ /limits (и сколько не повторяется неудавшийся запрос за ним). */
+const LIMITS_TTL_MS = 10 * 60_000;
+const LIMITS_PATH = '/limits';
+
+/** Что клиенту нужно из /limits. */
+interface Limits {
+  reqMs: number;
+  jobResultsMs: number;
+  /** Сколько запросов в цепочке кодов последовательности; 0 — без предела. */
+  maxSeq: number;
+}
+
+/** Очередь запросов токена. */
+interface Lane {
+  tail: Promise<void>;
+  /** Когда отправлен последний запрос, который шлюз не отклонил как слишком ранний. */
+  last: number;
+  pending: number;
+  /** Код последовательности из последнего ответа и сколько запросов уже в его цепочке; null — кода нет. */
+  seq: { code: number; len: number } | null;
+}
 
 export class GatewayError extends Error {
   constructor(message: string, readonly code?: string) {
@@ -50,10 +81,14 @@ const LANE_IDLE_MS = 10 * 60_000;
 
 export class HttpGateway implements SearchGateway {
   /** Очередь запросов по токену: следующий уходит не раньше, чем через minIntervalMs после предыдущего. */
-  private lanes = new Map<string, { tail: Promise<void>; last: number; pending: number }>();
+  private lanes = new Map<string, Lane>();
   /** Опрос задач: время последнего и запрос в полёте — повторный вызов не дублирует запрос. */
   private polls = new Map<string, { last: number; inflight?: Promise<GatewayAnswer> }>();
   private lastSweep = 0;
+  /** Пределы шлюза (общие для всех токенов); null — ещё не получены или шлюз их не отдаёт. */
+  private limits: Limits | null = null;
+  private limitsAt = 0;
+  private limitsInflight: Promise<void> | null = null;
 
   constructor(private api: Api) {}
 
@@ -70,18 +105,78 @@ export class HttpGateway implements SearchGateway {
     for (const [k, l] of this.lanes) if (!l.pending && now - l.last > LANE_IDLE_MS) this.lanes.delete(k);
   }
 
-  private spaced<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  private lane(key: string): Lane {
     this.sweep();
-    const lane = this.lanes.get(key) ?? { tail: Promise.resolve(), last: 0, pending: 0 };
+    const lane = this.lanes.get(key) ?? { tail: Promise.resolve(), last: 0, pending: 0, seq: null };
     this.lanes.set(key, lane);
+    return lane;
+  }
+
+  /** Интервал между запросами токена: по /limits шлюза, пока его нет — настроенный. */
+  private reqInterval(): number {
+    return (this.limits?.reqMs ?? this.api.minIntervalMs) + SPACING_MARGIN_MS;
+  }
+
+  /** Интервал между опросами одной задачи. */
+  private pollInterval(): number {
+    return (this.limits?.jobResultsMs ?? this.api.minIntervalMs) + SPACING_MARGIN_MS;
+  }
+
+  /**
+   * Пределы шлюза: запрашиваются токеном первого же запроса и обновляются раз в LIMITS_TTL_MS. /limits — обычный
+   * вызов API (идёт в очереди токена, занимает интервал). Не ответил или шлюз старый — работаем по настройке.
+   */
+  private async ensureLimits(token: string): Promise<void> {
+    if (Date.now() - this.limitsAt < LIMITS_TTL_MS) return;
+    this.limitsInflight ??= (async () => {
+      try {
+        const body = (await this.request(token, LIMITS_PATH, {}, true)) as Record<string, unknown>;
+        const num = (k: string) => (Number.isInteger(body[k]) && (body[k] as number) >= 0 ? (body[k] as number) : null);
+        const [reqMs, jobResultsMs, maxSeq] = [num('min_msec_between_reqs'), num('min_msec_between_job_results'), num('max_sequence_length')];
+        if (reqMs === null || jobResultsMs === null) throw new Error('в ответе нет интервалов');
+        const next: Limits = { reqMs, jobResultsMs, maxSeq: maxSeq ?? 1 };
+        const was = this.limits;
+        if (!was || was.reqMs !== next.reqMs || was.jobResultsMs !== next.jobResultsMs || was.maxSeq !== next.maxSeq) {
+          console.log(`gateway: пределы шлюза — запросы раз в ${next.reqMs} мс, опрос задачи раз в ${next.jobResultsMs} мс, цепочка ${next.maxSeq || 'без предела'}`);
+        }
+        this.limits = next;
+      } catch (e) {
+        if (this.limitsAt === 0) console.log(`gateway: ${LIMITS_PATH} не получен (${(e as Error).message}) — интервал по [api] min-interval-ms = ${this.api.minIntervalMs}`);
+      } finally {
+        this.limitsAt = Date.now();
+        this.limitsInflight = null;
+      }
+    })();
+    await this.limitsInflight;
+  }
+
+  /**
+   * Запрос в очереди токена: ждёт интервал от предыдущего принятого запроса или, если цепочка кодов
+   * последовательности не исчерпана, уходит сразу с кодом. Отказ «перегрузка» окно не сдвигает и цепочку обрывает.
+   */
+  private request(token: string, path: string, params: Record<string, string>, quiet = false): Promise<Body> {
+    const lane = this.lane(token);
     lane.pending++;
     const run = lane.tail.then(async () => {
-      const wait = lane.last + this.api.minIntervalMs + SPACING_MARGIN_MS - Date.now();
-      if (wait > 0) await sleep(wait);
+      const maxSeq = this.limits?.maxSeq ?? 1;
+      const until = lane.last + this.reqInterval();
+      let code: number | undefined;
+      if (Date.now() < until) {
+        if (lane.seq && (maxSeq === 0 || lane.seq.len < maxSeq)) code = lane.seq.code;
+        else await sleep(until - Date.now());
+      }
+      const len = code === undefined ? 1 : lane.seq!.len + 1;
+      lane.seq = null;
+      const sent = Date.now();
+      let moved = true;
       try {
-        return await fn();
+        const body = await this.fetchJson(token, path, params, code, quiet);
+        moved = String(body.error?.code ?? '') !== '5';
+        const next = body['sequence-code'];
+        if (moved && typeof next === 'number') lane.seq = { code: next, len };
+        return body;
       } finally {
-        lane.last = Date.now();
+        if (moved) lane.last = sent;
         lane.pending--;
       }
     });
@@ -89,12 +184,15 @@ export class HttpGateway implements SearchGateway {
     return run;
   }
 
-  private async fetchJson(token: string, path: string, params: Record<string, string>): Promise<Body> {
+  private async fetchJson(token: string, path: string, params: Record<string, string>, seqCode?: number, quiet = false): Promise<Body> {
     const url = new URL(this.api.baseUrl + path);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     let res: Response;
     try {
-      res = await fetch(url, { headers: { Authorization: token, Accept: 'application/json' }, signal: AbortSignal.timeout(this.api.timeoutMs) });
+      res = await fetch(url, {
+        headers: { Authorization: token, Accept: 'application/json', ...(seqCode === undefined ? {} : { 'Sequence-Code': String(seqCode) }) },
+        signal: AbortSignal.timeout(this.api.timeoutMs),
+      });
     } catch (e) {
       const err = e as Error;
       const timeout = err.name === 'TimeoutError';
@@ -112,19 +210,21 @@ export class HttpGateway implements SearchGateway {
       return JSON.parse(text) as Body;
     } catch {
       // Тело ответа в алерт не идёт: в нём может быть что угодно, в том числе найденные данные.
-      alert('gateway:bad-answer', `API-шлюз ответил не JSON: HTTP ${res.status} (${path})`);
+      if (!quiet) alert('gateway:bad-answer', `API-шлюз ответил не JSON: HTTP ${res.status} (${path})`);
       throw new GatewayError(`API-сервер вернул ${res.status}: ${text.slice(0, 200)}`);
     }
   }
 
   /** Запрос с интервалом по токену и повторами при перегрузке (код 5), как retry_overload бота. */
   private async call(token: string, path: string, params: Record<string, string>): Promise<Body> {
+    await this.ensureLimits(token);
     const deadline = Date.now() + OVERLOAD_RETRY_MS;
-    for (;;) {
-      const body = await this.spaced(token, () => this.fetchJson(token, path, params));
+    for (let attempt = 0; ; attempt++) {
+      const body = await this.request(token, path, params);
       const code = body.error ? String(body.error.code ?? '') : null;
-      if (code === '5' && Date.now() + OVERLOAD_PAUSE_MS < deadline) {
-        await sleep(OVERLOAD_PAUSE_MS);
+      const pause = OVERLOAD_PAUSES_MS[Math.min(attempt, OVERLOAD_PAUSES_MS.length - 1)]!;
+      if (code === '5' && Date.now() + pause < deadline) {
+        await sleep(pause);
         continue;
       }
       if (code) throw new GatewayError(errorText(code, body.error?.text), code);
@@ -157,7 +257,7 @@ export class HttpGateway implements SearchGateway {
     this.polls.set(key, p);
     if (p.inflight) return p.inflight;
     // Слишком рано для шлюза — считаем, что задача ещё выполняется, без запроса.
-    if (Date.now() - p.last < this.api.minIntervalMs + SPACING_MARGIN_MS) return { state: 'running', jobId };
+    if (Date.now() - p.last < this.pollInterval()) return { state: 'running', jobId };
     p.inflight = (async () => {
       try {
         const body = await this.fetchJson(token, `/${service}/v1/job.results`, { jobid: jobId });

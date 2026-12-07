@@ -683,8 +683,9 @@ shows one item per line, so row heights vary and `DataTab` windows rows by prefi
 for a colour mark, empty ones are not stored — `normalizeListCell`, `applyListCells`, `rowsForColumns`,
 `parseClipboardTable`). Access is like dossiers (`private | shared`, never public), tags from the users' dictionaries.
 `routers/lists.ts`: properties and structure are versioned (`update`, `saveColumns`), row edits are not
-(`addRows` / `setCells` / `removeRows` answer only `{ version, updatedAt }`; rights are checked on `head()`, the list
-without rows). Storage: `adapters/postgres/lists.ts` with `[project-db]` (migration `20261206120000_lists`:
+(`addRows` / `setCells` / `removeRows` answer only `{ version, updatedAt }` and do not raise the version — a running
+list search writes rows for hours and must not turn a tag or title edit into `VERSION_CONFLICT`; rights are checked on
+`head()`, the list without rows). Storage: `adapters/postgres/lists.ts` with `[project-db]` (migration `20261206120000_lists`:
 `lists` with the columns as a jsonb array, `list_rows` = jsonb `cells` + fractional `position` so a middle insert
 touches no other row (renumbered when the gap is exhausted), `list_shares`, `list_tags`; row id is the PK and inserts
 are `ON CONFLICT DO NOTHING`, so a repeated request adds nothing), otherwise `adapters/memory/lists.ts` (lost on

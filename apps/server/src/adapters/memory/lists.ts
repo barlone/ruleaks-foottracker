@@ -19,6 +19,12 @@ function bump(l: Stored, version?: number): DataListStamp {
   return { version: l.version, updatedAt: l.updatedAt };
 }
 
+/** Правка строк: версия прежняя (она у свойств и структуры), меняется только время правки. */
+function touch(l: Stored): DataListStamp {
+  l.updatedAt = now();
+  return { version: l.version, updatedAt: l.updatedAt };
+}
+
 export class MemoryLists implements DataListRepo {
   private map = new Map<string, Stored>();
   /** Кому демо-список уже заведён (удалённый заново не появляется). */
@@ -101,7 +107,7 @@ export class MemoryLists implements DataListRepo {
     // Строка с уже занятым id — повтор запроса: второй раз не добавляется.
     const fresh = rows.filter((r) => !known.has(r.id)).map((r) => applyListCells({ id: r.id, cells: {} }, Object.entries(r.cells).map(([columnId, value]) => ({ columnId, value })), l.columns));
     l.rows.splice(at === undefined ? l.rows.length : Math.max(0, Math.min(at, l.rows.length)), 0, ...fresh);
-    return bump(l);
+    return touch(l);
   }
 
   async setCells(id: string, edits: ListCellEdit[]) {
@@ -109,14 +115,14 @@ export class MemoryLists implements DataListRepo {
     const byRow = new Map<string, ListCellEdit[]>();
     for (const e of edits) byRow.set(e.rowId, [...(byRow.get(e.rowId) ?? []), e]);
     l.rows = l.rows.map((r) => (byRow.has(r.id) ? applyListCells(r, byRow.get(r.id)!, l.columns) : r));
-    return bump(l);
+    return touch(l);
   }
 
   async removeRows(id: string, rowIds: string[]) {
     const l = this.must(id);
     const ids = new Set(rowIds);
     l.rows = l.rows.filter((r) => !ids.has(r.id));
-    return bump(l);
+    return touch(l);
   }
 
   async setShares(id: string, shares: Share[]) {

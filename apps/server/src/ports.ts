@@ -362,7 +362,7 @@ export type DataListPatch = Partial<Pick<DataList, 'title' | 'descriptionMd' | '
 /** Список без строк: права, структура и число строк — для проверок перед правкой (строк могут быть тысячи). */
 export type DataListHead = Omit<DataList, 'rows'> & { rowCount: number };
 
-/** Что меняется у списка после правки строк: ответ без самих строк (они уже есть у клиента). */
+/** Ответ на правку строк — без самих строк (они уже есть у клиента): версия (от правки строк не растёт) и время правки. */
 export interface DataListStamp {
   version: number;
   updatedAt: string;
@@ -370,8 +370,9 @@ export interface DataListStamp {
 
 /**
  * Списки («пакетные операции»): adapters/postgres/lists.ts при [project-db], иначе adapters/memory/lists.ts.
- * Свойства и структура версионируются (update, saveColumns), правки строк — нет: они не конфликтуют между собой
- * и отвечают только новой версией списка, без строк.
+ * Свойства и структура версионируются (update, saveColumns), правки строк — нет: они не конфликтуют ни между собой,
+ * ни с правкой свойств и структуры (версию не меняют — иначе при идущем поиске списком нельзя было бы поставить
+ * тег) и отвечают только временем правки, без строк.
  */
 export interface DataListRepo {
   list(userId: string, scope: Exclude<Scope, 'public'>, filter?: ListFilter): Promise<DataListSummary[]>;
@@ -381,7 +382,7 @@ export interface DataListRepo {
   update(id: string, version: number, patch: DataListPatch): Promise<DataList>;
   /** Структура целиком. Значения удалённых колонок и не подходящие новому типу пропадают (rowsForColumns). */
   saveColumns(id: string, version: number, columns: ListColumn[]): Promise<DataList>;
-  /** Новые строки с позиции at (нет — в конец). Версия растёт без проверки: правки строк не конфликтуют. */
+  /** Новые строки с позиции at (нет — в конец). Версия не проверяется и не растёт: правки строк не конфликтуют. */
   addRows(id: string, rows: ListRow[], at?: number): Promise<DataListStamp>;
   /** Правка ячеек; несуществующие строки и колонки пропускаются. */
   setCells(id: string, edits: ListCellEdit[]): Promise<DataListStamp>;

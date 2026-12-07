@@ -50,6 +50,20 @@ async function lock(c: Tx, id: string, expected?: number): Promise<{ columns: Li
   return { columns: row.columns };
 }
 
+/**
+ * Правка строк: версия не растёт — она у свойств и структуры, а запись строк (в том числе идущий часами поиск
+ * списком) не должна делать чужую правку названия, тегов или колонок конфликтом. Меняется только время правки.
+ */
+async function touch(c: Tx, id: string): Promise<DataListStamp> {
+  const r = await c.query<{ version: number; updated_at: Date }>(
+    `UPDATE lists SET updated_at = now() WHERE id = $1 RETURNING version, updated_at`,
+    [id],
+  );
+  const row = r.rows[0] ?? notFound();
+  return { version: row.version, updatedAt: row.updated_at.toISOString() };
+}
+
+/** Правка свойств, структуры или доступа: новая версия. */
 async function bump(c: Tx, id: string): Promise<DataListStamp> {
   const r = await c.query<{ version: number; updated_at: Date }>(
     `UPDATE lists SET version = version + 1 WHERE id = $1 RETURNING version, updated_at`,
@@ -219,7 +233,7 @@ export class PgLists implements DataListRepo {
     return tx(this.db, async (c) => {
       const { columns } = await lock(c, id);
       await insertRows(c, id, rows, columns, at);
-      return bump(c, id);
+      return touch(c, id);
     });
   }
 
@@ -248,7 +262,7 @@ export class PgLists implements DataListRepo {
           [id, json(data.slice(i, i + BATCH))],
         );
       }
-      return bump(c, id);
+      return touch(c, id);
     });
   }
 
@@ -256,7 +270,7 @@ export class PgLists implements DataListRepo {
     return tx(this.db, async (c) => {
       await lock(c, id);
       await c.query(`DELETE FROM list_rows WHERE list_id = $1 AND id = ANY($2::uuid[])`, [id, rowIds.filter(isUuid)]);
-      return bump(c, id);
+      return touch(c, id);
     });
   }
 

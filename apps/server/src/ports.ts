@@ -53,7 +53,30 @@ export type GatewayAnswer =
   | { state: 'failed'; jobId: string | null; error: string; code?: number };
 
 /** dsstalker-api-gate: синхронное окно 2 с, дальше опрос job.results. */
+/**
+ * На что клиент шлюза потратил время по запросам одного токена (нарастающим итогом, мс): длительные задания
+ * берут разницу между двумя снимками для отчёта в журнале.
+ */
+export interface GatewayStats {
+  /** Запросов отправлено (с повторами после отказа) и сколько из них ушло без паузы — с кодом последовательности. */
+  requests: number;
+  chained: number;
+  /** Отказов «перегрузка» (код 5). */
+  refused: number;
+  /** Ожидание интервала между запросами. */
+  waitMs: number;
+  /** Сами запросы: от отправки до ответа. */
+  httpMs: number;
+  /** Паузы перед повтором после отказа. */
+  pauseMs: number;
+  /** Опросы job.results: число и время запросов. */
+  polls: number;
+  pollMs: number;
+}
+
 export interface SearchGateway {
+  /** Счётчики времени по токену; null — запросов этим токеном не было (или клиент их не ведёт). */
+  stats?(token: string): GatewayStats | null;
   start(token: string, path: string, params: Record<string, string>): Promise<GatewayAnswer>;
   poll(token: string, service: 'ruleaks' | 'tgcmnts', jobId: string): Promise<GatewayAnswer>;
   /** search_ids.bynik: Telegram ID по нику (отвечает сразу, без job.results). */

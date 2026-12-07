@@ -8,7 +8,7 @@ import {
 import { can } from '../authz.ts';
 import { appConfig, config } from '../config.ts';
 import { listSearchNotification } from '../notify/task.ts';
-import { TaskBusy, type Deps, type Task } from '../ports.ts';
+import { TaskBusy, type Deps, type GatewayStats, type Task } from '../ports.ts';
 import {
   GATEWAY_BAD_PARAMS, GatewayResult, execGatewayWork, gatewayContext,
   type GatewayCall, type GatewayContext, type GatewayWork,
@@ -111,11 +111,41 @@ function leaksOf(body: unknown): LeakCard[] {
   return leaks as LeakCard[];
 }
 
+/** Как часто в журнал идёт отчёт о затратах времени. */
+const REPORT_MS = 60_000;
+
+/** Затраты времени с прошлого отчёта (мс) и счётчики работы. */
+const zeroSpent = () => ({
+  /** Запросы к шлюзу целиком (шаг на сервере сайта): ожидание интервала, сами запросы, опрос задач. */
+  exec: 0,
+  /** Проверка и разбор ответов шлюза. */
+  parse: 0,
+  /** Свёртка записей утечек в строки. */
+  fold: 0,
+  /** Фильтр строк результата. */
+  filter: 0,
+  /** Запись строк в список результатов. */
+  write: 0,
+  /** Отметка обработанных строк в исходном списке. */
+  mark: 0,
+  /** Запись хода задания (между концом одного шага и началом следующего). */
+  save: 0,
+  rows: 0, searches: 0, tuples: 0, folded: 0, written: 0, writes: 0, marks: 0,
+});
+
+const sec = (ms: number) => (ms / 1000).toFixed(1);
+
 /** Идущее задание: строки плана, ход и запись найденного. Шаг seq — строка плана с этим номером. */
 class ListSearchRun implements StepRun {
   readonly context: GatewayContext;
   /** Сбоев шлюза подряд (по всем строкам). */
   fails = 0;
+  private spent = zeroSpent();
+  private reportedAt = Date.now();
+  /** Счётчики клиента шлюза на момент прошлого отчёта. */
+  private gatewayWas: GatewayStats | null = null;
+  /** Когда закончился прошлый шаг: до начала следующего идёт запись хода. */
+  private stepEndedAt = 0;
 
   constructor(
     private deps: Deps, private task: Task, token: string, private rows: PlannedListRow[],
@@ -140,8 +170,72 @@ class ListSearchRun implements StepRun {
     return { seq: this.v.done, work: { calls, maxFails: MAX_FAILS_IN_ROW - this.fails } satisfies GatewayWork };
   }
 
+  /** Шаг начинается на сервере сайта: время с конца прошлого шага — запись хода. */
+  execStarts() {
+    if (this.stepEndedAt) this.spent.save += Date.now() - this.stepEndedAt;
+    this.stepEndedAt = 0;
+  }
+
+  /** Запросы шага к шлюзу, выполненные сервером сайта, заняли ms. */
+  execTook(ms: number) {
+    this.spent.exec += ms;
+  }
+
+  /**
+   * Отчёт в журнал о том, на что ушло время с прошлого отчёта: раз в REPORT_MS и в конце задания. По нему видно,
+   * что держит поиск — интервал шлюза, сами запросы, свёртка или запись в базу. Счётчики шлюза — по токену
+   * владельца: его поиски со страниц сайта за это время тоже в них.
+   */
+  private report(final: boolean) {
+    const now = Date.now();
+    const wall = now - this.reportedAt;
+    if (!this.spent.rows || (!final && wall < REPORT_MS)) return;
+    const t = this.spent;
+    const g = this.deps.gateway.stats?.(this.context.token) ?? null;
+    const was = this.gatewayWas;
+    // Очередь токена могли убрать и завести заново (счётчики с нуля) — тогда разница считается от нуля.
+    const d = (k: keyof GatewayStats) => (g ? g[k] - (was && was[k] <= g[k] ? was[k] : 0) : 0);
+    const other = wall - (t.exec + t.parse + t.fold + t.filter + t.write + t.mark + t.save);
+    const parts = [
+      `list-search ${this.task.id}: за ${sec(wall)} с строк ${t.rows} (${(wall / 1000 / t.rows).toFixed(2)} с/строку), поисков ${t.searches}, записей утечек ${t.tuples} → строк ${t.folded}, записано ${t.written}`,
+      t.exec
+        ? `шлюз ${sec(t.exec)} с (${Math.round((100 * t.exec) / wall)} %)` + (g
+          ? `: ожидание интервала ${sec(d('waitMs'))}, запросы ${sec(d('httpMs'))}, паузы после отказов ${sec(d('pauseMs'))}, опрос задач ${sec(d('pollMs'))}, ожидание между опросами ${sec(Math.max(0, t.exec - d('waitMs') - d('httpMs') - d('pauseMs') - d('pollMs')))}`
+            + `; запросов ${d('requests')}, с кодом последовательности ${d('chained')}, отказов ${d('refused')}, опросов ${d('polls')}`
+          : '')
+        : 'шлюз — у воркера',
+      `разбор ответов ${sec(t.parse)}`,
+      `свёртка ${sec(t.fold)}`,
+      `фильтр ${sec(t.filter)}`,
+      `запись результатов ${sec(t.write)} (${t.writes} раз)`,
+      `отметка строк ${sec(t.mark)} (${t.marks})`,
+      `запись хода ${sec(t.save)}`,
+      `${t.exec ? 'прочее' : 'ожидание воркера и запись хода'} ${sec(Math.max(0, other))}`,
+    ];
+    console.log(parts.join(' | '));
+    this.spent = zeroSpent();
+    this.reportedAt = now;
+    this.gatewayWas = g;
+  }
+
   async apply(seq: number, result: unknown): Promise<StepEnd | null> {
+    const end = await this.applyStep(seq, result);
+    this.report(end !== null || this.v.done >= this.rows.length);
+    this.stepEndedAt = Date.now();
+    return end;
+  }
+
+  private async applyStep(seq: number, result: unknown): Promise<StepEnd | null> {
     const { deps, task, v } = this;
+    const t = this.spent;
+    let at = Date.now();
+    /** Время с прошлой отметки — в счётчик этапа. */
+    const lap = (k: 'parse' | 'fold' | 'filter' | 'write' | 'mark') => {
+      const now = Date.now();
+      t[k] += now - at;
+      at = now;
+    };
+    t.rows++;
     const { req, cols } = task.params as Params;
     const row = this.rows[seq];
     if (seq !== v.done || !row) throw new Error(`результат шага ${seq}, а ожидается ${v.done}`);
@@ -167,11 +261,17 @@ class ListSearchRun implements StepRun {
       }
     }
 
+    t.searches += row.queries.length;
+    for (const card of leaks) t.tuples += card.tuples?.length ?? 0;
+    lap('parse');
     const folded = aggregateLeakTuples(leaks, cols);
+    t.folded += folded.length;
+    lap('fold');
     // Фильтр строк результата: возраст считается на момент записи строки.
     const now = new Date();
     const found = folded.filter((cells) => listRowPasses(cells, req.checks, cols, now));
     v.rejected += folded.length - found.length;
+    lap('filter');
     if (found.length) {
       const fit = found.slice(0, Math.max(0, LIST_MAX_ROWS - this.targetRows));
       if (fit.length) {
@@ -179,6 +279,9 @@ class ListSearchRun implements StepRun {
         await deps.lists.addRows(req.targetId, added);
         this.targetRows += added.length;
         v.written += added.length;
+        t.written += added.length;
+        t.writes++;
+        lap('write');
       }
       v.found++;
       if (fit.length < found.length) {
@@ -191,6 +294,8 @@ class ListSearchRun implements StepRun {
     if (complete && req.markColumnId) {
       await deps.lists.setCells(req.sourceId, [{ rowId: row.id, columnId: req.markColumnId, value: '1' }]);
       v.marked++;
+      t.marks++;
+      lap('mark');
     }
     v.done++;
     v.lastRow = row.pos;
@@ -226,7 +331,13 @@ export function listSearchSteps(deps: Deps): StepHandler {
     },
     async exec(run, unit, signal) {
       const r = run as ListSearchRun;
-      return execGatewayWork(deps, r.context.token, unit.work as GatewayWork, signal);
+      r.execStarts();
+      const started = Date.now();
+      try {
+        return await execGatewayWork(deps, r.context.token, unit.work as GatewayWork, signal);
+      } finally {
+        r.execTook(Date.now() - started);
+      }
     },
     notification: (_task, end, lang) => listSearchNotification(lang, end.state, end.progress as Progress, config.siteUrl),
   };

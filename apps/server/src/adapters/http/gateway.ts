@@ -1,7 +1,7 @@
 import { TG_BYNIK_PATH } from '@ft/shared';
 import { alert } from '../../alerting.ts';
 import type { AppConfig } from '@ft/config';
-import type { GatewayAnswer, SearchGateway } from '../../ports.ts';
+import type { GatewayAnswer, GatewayStats, SearchGateway } from '../../ports.ts';
 
 // Клиент dsstalker-api-gate. Повторяет поведение клиента бота (app/api/client.py, overload.py):
 //  • Authorization — UUID-токен пользователя как есть, без «Bearer»;
@@ -64,7 +64,11 @@ interface Lane {
   pending: number;
   /** Код последовательности из последнего ответа и сколько запросов уже в его цепочке; null — кода нет. */
   seq: { code: number; len: number } | null;
+  /** На что ушло время (для отчётов длительных заданий); пропадает вместе с очередью. */
+  stats: GatewayStats;
 }
+
+const zeroStats = (): GatewayStats => ({ requests: 0, chained: 0, refused: 0, waitMs: 0, httpMs: 0, pauseMs: 0, polls: 0, pollMs: 0 });
 
 export class GatewayError extends Error {
   constructor(message: string, readonly code?: string) {
@@ -107,7 +111,7 @@ export class HttpGateway implements SearchGateway {
 
   private lane(key: string): Lane {
     this.sweep();
-    const lane = this.lanes.get(key) ?? { tail: Promise.resolve(), last: 0, pending: 0, seq: null };
+    const lane = this.lanes.get(key) ?? { tail: Promise.resolve(), last: 0, pending: 0, seq: null, stats: zeroStats() };
     this.lanes.set(key, lane);
     return lane;
   }
@@ -163,7 +167,11 @@ export class HttpGateway implements SearchGateway {
       let code: number | undefined;
       if (Date.now() < until) {
         if (lane.seq && (maxSeq === 0 || lane.seq.len < maxSeq)) code = lane.seq.code;
-        else await sleep(until - Date.now());
+        else {
+          const wait = until - Date.now();
+          await sleep(wait);
+          lane.stats.waitMs += wait;
+        }
       }
       const len = code === undefined ? 1 : lane.seq!.len + 1;
       lane.seq = null;
@@ -172,12 +180,16 @@ export class HttpGateway implements SearchGateway {
       try {
         const body = await this.fetchJson(token, path, params, code, quiet);
         moved = String(body.error?.code ?? '') !== '5';
+        if (!moved) lane.stats.refused++;
         const next = body['sequence-code'];
         if (moved && typeof next === 'number') lane.seq = { code: next, len };
         return body;
       } finally {
         if (moved) lane.last = sent;
         lane.pending--;
+        lane.stats.requests++;
+        if (code !== undefined) lane.stats.chained++;
+        lane.stats.httpMs += Date.now() - sent;
       }
     });
     lane.tail = run.then(() => undefined, () => undefined);
@@ -225,6 +237,7 @@ export class HttpGateway implements SearchGateway {
       const pause = OVERLOAD_PAUSES_MS[Math.min(attempt, OVERLOAD_PAUSES_MS.length - 1)]!;
       if (code === '5' && Date.now() + pause < deadline) {
         await sleep(pause);
+        this.lane(token).stats.pauseMs += pause;
         continue;
       }
       if (code) throw new GatewayError(errorText(code, body.error?.text), code);
@@ -239,6 +252,11 @@ export class HttpGateway implements SearchGateway {
     if (state === 'need-db-request' && jobId) return { state: 'running', jobId };
     if (state === 'db-not-avail') return { state: 'failed', jobId, error: ERRORS['4']! };
     return { state: 'failed', jobId, error: `Неожиданный ответ API-сервера: ${JSON.stringify(body).slice(0, 200)}` };
+  }
+
+  stats(token: string): GatewayStats | null {
+    const lane = this.lanes.get(token);
+    return lane ? { ...lane.stats } : null;
   }
 
   async start(token: string, path: string, params: Record<string, string>): Promise<GatewayAnswer> {
@@ -259,6 +277,7 @@ export class HttpGateway implements SearchGateway {
     // Слишком рано для шлюза — считаем, что задача ещё выполняется, без запроса.
     if (Date.now() - p.last < this.pollInterval()) return { state: 'running', jobId };
     p.inflight = (async () => {
+      const sent = Date.now();
       try {
         const body = await this.fetchJson(token, `/${service}/v1/job.results`, { jobid: jobId });
         const code = body.error ? String(body.error.code ?? '') : null;
@@ -281,6 +300,9 @@ export class HttpGateway implements SearchGateway {
       } finally {
         p.last = Date.now();
         p.inflight = undefined;
+        const stats = this.lane(token).stats;
+        stats.polls++;
+        stats.pollMs += Date.now() - sent;
       }
     })();
     return p.inflight;

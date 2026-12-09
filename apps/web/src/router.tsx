@@ -86,6 +86,7 @@ export const googleSearchRoute = createRoute({
 export const vkSearchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/search/vk',
+  validateSearch: z.object({ tab: z.enum(['members']).optional().catch(undefined) }),
   component: lazyRouteComponent(() => import('./features/search/VkSearchPage.tsx'), 'VkSearchPage'),
 });
 

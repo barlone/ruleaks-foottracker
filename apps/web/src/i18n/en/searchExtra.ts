@@ -482,6 +482,20 @@ const en: Record<string, string> = {
   'не задан': 'not set',
   'показано: {n}': 'shown: {n}',
   'страница удалена': 'page deleted',
+  'Группа': 'Group',
+  'Группа — ссылка на неё, короткое имя или номер. Имя можно не задавать: тогда отбор идёт только по уточнениям.': 'Group is its link, short name or number. The name may be left empty: then only the refinements filter.',
+  'Имя и фамилия (необязательно)': 'First and last name (optional)',
+  'Не похоже на группу VK: нужна ссылка, короткое имя или номер': 'Not a VK group: a link, short name or number is needed',
+  'Поиск по VK (участники группы): {query}': 'VK search (group members): {query}',
+  'Среди участников группы никого не нашлось. Уберите часть уточнений или проверьте написание имени.': 'Nobody found among the group members. Remove some refinements or check the spelling of the name.',
+  'Такой группы во ВКонтакте нет': 'There is no such group on VK',
+  'Укажите группу': 'Specify the group',
+  'Укажите группу — и, если нужно, имя, дату рождения или город участника.': 'Specify the group — and, if needed, the member’s name, date of birth or city.',
+  'Участники закрытых групп недоступны.': 'Members of closed groups are not available.',
+  'Участники сообщества ВКонтакте — по имени, дате рождения и родному городу.': 'Members of a VK community — by name, date of birth and hometown.',
+  'Участники этой группы закрыты': 'The members of this group are closed',
+  'закрытая группа': 'closed group',
+  'участников: {n}': 'members: {n}',
 };
 
 export default en;

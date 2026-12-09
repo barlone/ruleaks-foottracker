@@ -424,6 +424,13 @@ lives in the page. Avatars go through `/geo/vk-photo` (`proxied` from `vk/photos
 dropped). The page sorts (VK order / date of birth / last name), links a person to the attribute search
 («Фамилия Имя [дата]») and adds marked pages to a dossier's «Соцсети» via `AddPagesDialog`. The diag log line
 carries counts and which refinements were set, never the name. Not run against live VK (blocked on the dev machine).
+Second tab «Участники группы» (`?tab=members`, `vk.members`, `searchVkMembers`): the same `users.search` with
+`group_id` — VK filters the community's members itself, so nothing is downloaded or stored (the desktop app pulled
+the whole list with `groups.getMembers` into a local DB and filtered there). The group is a link, a short name or a
+number (`parseVkGroupRef`), resolved by `groups.getById` (answer is an array in 5.131, `{ groups }` in newer
+versions); the name is optional there. `VkGroupError`: `GROUP_BAD` (not a group reference), `GROUP_NOT_FOUND`
+(VK errors 100 / 125, deactivated), `GROUP_NO_ACCESS` (15 / 203 / 7 on the search) → `VK_GROUP_*` in `lib/errors.ts`.
+The name / date / city fields are shared by the tabs, each tab keeps its own result.
 
 ### Personal pages search
 

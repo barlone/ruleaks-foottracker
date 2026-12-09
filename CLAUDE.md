@@ -755,7 +755,8 @@ whole `…#access_token=…` URL (`parseVkToken` in `@ft/shared` `vkTokens.ts`).
 VK error 5 / 27 / 28 → `invalid`, any other error, timeout or no connection → `error` (says nothing about the token);
 run on create, on token replace and by the row / «Проверить все» buttons. `[vk-api]` (`api-url`, `timeout-sec`) —
 VK is blocked in some countries, so the dev machine may need a VPN while the production server reaches it directly.
-The VK error codes come from memory and the crawler, not from VK's docs (dev.vk.com was unreachable when written).
+The check and the error codes were verified against live api.vk.com and dev.vk.com/ru/reference/errors (2026-12-09);
+a user token is limited to 3 requests per second (error 6), flood answers are 9 / 14 (captcha) / 29.
 Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
 `bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`
 of dossiers / investigations / lists calls `notify/share.ts` (`notifyShared`): new access or changed rights, in the

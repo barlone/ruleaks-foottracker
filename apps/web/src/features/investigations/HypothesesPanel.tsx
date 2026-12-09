@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import clsx from 'clsx';
-import { Minus, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Minus, Pencil, Plus } from 'lucide-react';
 import { hypothesisScore, newId, type Hypothesis, type HypothesisStatus } from '@ft/shared';
 import { MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
-import { Button, ConfirmDeleteBtn, DELETE_GAP, Dialog, Empty, Field, Input, Select, Tag } from '../../components/ui.tsx';
+import { Button, ConfirmDeleteBtn, Dialog, Empty, Field, Input, Select, Tag } from '../../components/ui.tsx';
 import { trpc, type RouterInputs, type RouterOutputs } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { fmtDate } from '../../lib/format.ts';
@@ -46,7 +46,10 @@ export function HypothesesPanel({ inv, editable }: { inv: Inv; editable: boolean
   const setStance = (h: Hypothesis, factId: string, stance: Stance | null) => {
     const evidence = h.evidence.filter((e) => e.factId !== factId);
     if (stance) evidence.push({ factId, stance });
-    upsert.mutate({ id: inv.id, hypothesis: { ...h, evidence } });
+    // Отметка сразу в кэш: следующая быстрая отметка берёт гипотезу уже с ней, а не из ответа, который ещё в пути
+    // (иначе вторая отметка затирала первую).
+    utils.investigations.get.setData({ id: inv.id }, (prev) => (prev ? { ...prev, hypotheses: prev.hypotheses.map((x) => (x.id === h.id ? { ...x, evidence } : x)) } : prev));
+    upsert.mutate({ id: inv.id, hypothesis: { ...h, evidence } }, { onError: () => void utils.investigations.get.invalidate({ id: inv.id }) });
   };
 
   return (
@@ -72,7 +75,7 @@ export function HypothesesPanel({ inv, editable }: { inv: Inv; editable: boolean
                   {editable && (
                     <span className="flex gap-2 text-mute opacity-0 transition group-hover:opacity-100">
                       <button onClick={() => setEditing(h)} title={t('Править')} className="cursor-pointer hover:text-mint"><Pencil size={14} /></button>
-                      <button onClick={() => remove.mutate({ id: inv.id, hypothesisId: h.id })} title={t('Удалить')} className={`${DELETE_GAP} cursor-pointer hover:text-danger`}><Trash2 size={14} /></button>
+                      <ConfirmDeleteBtn onConfirm={() => remove.mutate({ id: inv.id, hypothesisId: h.id })} />
                     </span>
                   )}
                 </header>

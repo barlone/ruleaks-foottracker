@@ -193,6 +193,8 @@ export class HttpDriveStorage implements DriveStorage {
     return id;
   }
 
+  private folderTurn = new Map<string, Promise<unknown>>();
+
   private async dossierFolder(userId: string, root: string, dossierId: string, title: string): Promise<string> {
     const query = `${q(root)} in parents and mimeType = ${q(FOLDER_MIME)} and trashed = false and appProperties has { key='ftDossier' and value=${q(dossierId)} }`;
     const found = await this.api<{ files: Array<{ id: string }> }>(userId, `${API}?q=${encodeURIComponent(query)}&fields=files(id)&pageSize=1&spaces=drive`);
@@ -200,8 +202,16 @@ export class HttpDriveStorage implements DriveStorage {
   }
 
   async upload(userId: string, place: { dossierId: string; dossierTitle: string; itemId: string }, files: DriveUpload[], signal: AbortSignal): Promise<string[]> {
-    const root = await this.rootFolder(userId);
-    const folder = await this.dossierFolder(userId, root, place.dossierId, place.dossierTitle);
+    // Папки ищутся и заводятся по очереди на пользователя: два архива сразу иначе оба не нашли бы папку досье
+    // (или папку приложения) и завели по своей.
+    const prev = this.folderTurn.get(userId) ?? Promise.resolve();
+    const turn = prev.catch(() => {}).then(async () => this.dossierFolder(userId, await this.rootFolder(userId), place.dossierId, place.dossierTitle));
+    const tail = turn.catch(() => {});
+    this.folderTurn.set(userId, tail);
+    void tail.then(() => {
+      if (this.folderTurn.get(userId) === tail) this.folderTurn.delete(userId);
+    });
+    const folder = await turn;
     const ids: string[] = [];
     try {
       for (const f of files) ids.push(await this.uploadOne(userId, folder, place, f, signal));

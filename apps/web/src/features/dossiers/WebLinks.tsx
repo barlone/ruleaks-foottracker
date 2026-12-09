@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Archive, Camera, ExternalLink, Globe, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Archive, Camera, ExternalLink, Globe, Pencil, Plus, X } from 'lucide-react';
 import { DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, fmtBytes, isArchiveActive, type DossierItem } from '@ft/shared';
-import { Button, Card, DELETE_GAP, Dialog, Empty, Field, FilePicker, Input, Spinner } from '../../components/ui.tsx';
+import { Button, Card, ConfirmDeleteBtn, Dialog, Empty, Field, FilePicker, Input, Spinner } from '../../components/ui.tsx';
 import { codeText, errorText } from '../../lib/errors.ts';
 import { t } from '../../lib/i18n.ts';
 import { fitShot, shotDate, todayIso } from '../../lib/shotImage.ts';
@@ -111,7 +111,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
                   )}
                   <button type="button" onClick={() => setShotFor(l)} title={t('Добавить снимок страницы')} className="cursor-pointer text-mute hover:text-mint"><Camera size={12} /></button>
                   <button type="button" onClick={() => onEdit(l)} title={t('Править')} className="cursor-pointer text-mute hover:text-mint"><Pencil size={12} /></button>
-                  <button type="button" onClick={() => onRemove(l.id)} title={t('Удалить')} className={`${DELETE_GAP} cursor-pointer text-mute hover:text-danger`}><Trash2 size={12} /></button>
+                  <ConfirmDeleteBtn onConfirm={() => onRemove(l.id)} />
                 </span>
               )}
             </div>

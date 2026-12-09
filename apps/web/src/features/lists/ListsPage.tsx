@@ -149,7 +149,7 @@ function CreateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v:
         <Field label={t('Название')}><Input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
         <Field label={t('Описание')}><MarkdownEditor value={desc} onChange={setDesc} placeholder={t('Что это за список, откуда данные…')} /></Field>
         {create.error && <div className="font-mono text-xs text-danger">{errorText(create.error)}</div>}
-        <div className="flex justify-end"><Button type="submit" variant="primary" disabled={!title.trim()}>{t('Создать')}</Button></div>
+        <div className="flex justify-end"><Button type="submit" variant="primary" disabled={!title.trim() || create.isPending}>{t('Создать')}</Button></div>
       </form>
     </Dialog>
   );

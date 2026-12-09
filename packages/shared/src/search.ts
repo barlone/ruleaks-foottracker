@@ -120,6 +120,7 @@ const NAME_PROBLEMS = {
   noName: 'Без ФИО ищем только по полной дате рождения с уточнением по адресу',
   initials: 'Инициалы — только рядом с частью ФИО из трёх и более букв',
   oneInitial: 'Один инициал — только с полной датой рождения; без неё — фамилия и оба инициала',
+  date: 'Дата рождения записана неверно: день 01–31, месяц 01–12, год — четыре цифры (например 12.01.1998)',
   first: 'Первая часть ФИО обязательна — «*» можно ставить только вместо второй и третьей',
 } as const;
 
@@ -162,6 +163,12 @@ export function parseNameQuery(raw: string): NameQuery {
   // «И*» — инициал: звёздочка после одной буквы, как у шлюза.
   const names = tokens.map((w) => (/^[А-Яа-яЁё]\*$/.test(w) ? w[0]! : w)); // i18n-ignore: регулярка
   const fullDate = !!date && date.day !== '*' && date.month !== '*' && date.year !== '*';
+  // Невозможная дата (99.99.0000) до шлюза не доходит: его отказ пришёл бы по-английски.
+  if (!problem && date) {
+    const part = (v: string, min: number, max: number) => v === '*' || (Number(v) >= min && Number(v) <= max);
+    const days = date.month === '*' ? 31 : new Date(Date.UTC(date.year === '*' ? 2000 : Number(date.year), Number(date.month), 0)).getUTCDate();
+    if (!part(date.month, 1, 12) || !part(date.year, 1800, 2200) || !part(date.day, 1, days)) problem = NAME_PROBLEMS.date;
+  }
   if (!problem) {
     const given = names.filter((w) => w !== '*');
     const initials = given.filter((w) => letters(w) === 1).length;

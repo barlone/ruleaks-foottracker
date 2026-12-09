@@ -74,7 +74,12 @@ export function registerScanFiles(app: FastifyInstance, deps: Deps) {
       },
     });
     const body = Readable.fromWeb(img.body as ReadableStream<Uint8Array>);
-    body.on('error', (e) => log('warn', `200, обрыв при чтении из хранилища после ${sent} байт: ${e.message}`));
+    // pipe() ошибку источника не передаёт: без destroy ответ висел бы открытым до тайм-аута браузера.
+    body.on('error', (e) => {
+      log('warn', `200, обрыв при чтении из хранилища после ${sent} байт: ${e.message}`);
+      counter.destroy(e);
+    });
+    counter.on('close', () => body.destroy());
     reply.raw.once('close', () => {
       const whole = reply.raw.writableFinished;
       log(whole ? 'info' : 'warn', `200 ${img.contentType}, ${sent} из ${img.length ?? '?'} байт${whole ? '' : ', передача прервана'}`);

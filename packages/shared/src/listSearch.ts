@@ -292,7 +292,8 @@ export function listChecksProblem(checks: readonly ListRowCheck[], cols: readonl
 }
 
 /** Текст → слова через пробел, с пробелами по краям: строчные, «ё» = «е», всё, что не буква и не цифра, — граница слова. */
-const wordLine = (s: string): string => ` ${s.toLowerCase().replaceAll('ё', 'е').split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `; // i18n-ignore
+// NFC: «й» из двух знаков (буква + надстрочный) иначе распалась бы на границе слова.
+const wordLine = (s: string): string => ` ${s.normalize('NFC').toLowerCase().replaceAll('ё', 'е').split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `; // i18n-ignore
 
 /** Список слов из строки «через запятую»: без пустых и повторов (сравнение — как при поиске слова). */
 export function listCheckWords(text: string): string[] {

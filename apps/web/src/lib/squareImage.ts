@@ -9,7 +9,11 @@ export function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => resolve(img);
+    // Загруженной картинке адрес blob: больше не нужен — иначе файл держался бы в памяти до закрытия вкладки.
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
     img.onerror = () => {
       URL.revokeObjectURL(url);
       reject(new Error(t('Не удалось прочитать изображение')));

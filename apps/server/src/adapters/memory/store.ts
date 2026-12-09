@@ -26,6 +26,10 @@ export class MemoryUsers implements UserRepo {
   private settings = new Map<string, Record<string, unknown>>();
 
   async upsertByTgId(u: { tgId: string; displayName: string | null; username: string | null }) {
+    // Как в PostgreSQL: @username уникален — «переехавший» ник у прежнего владельца снимается.
+    if (u.username) {
+      for (const x of this.byId.values()) if (x.tgId !== u.tgId && x.username?.toLowerCase() === u.username.toLowerCase()) x.username = null;
+    }
     const existing = [...this.byId.values()].find((x) => x.tgId === u.tgId);
     if (existing) {
       // null — бот не сообщил имя/ник: прежние значения остаются.
@@ -266,6 +270,8 @@ export class MemoryDossiers implements DossierRepo {
     const d = this.must(id);
     bump(d, version);
     Object.assign(d, patch);
+    // Как в PostgreSQL: обложка — только изображение этого досье.
+    if (patch.coverMediaUrl && !d.items.some((i) => i.type === 'media' && i.url === patch.coverMediaUrl)) d.coverMediaUrl = null;
     return this.out(d);
   }
   async addItem(id: string, item: DossierItem) {
@@ -282,6 +288,8 @@ export class MemoryDossiers implements DossierRepo {
   }
   async updateItem(id: string, item: DossierItem) {
     const d = this.must(id);
+    // Как в PostgreSQL: элемента нет — «не найдено», версия не растёт.
+    if (!d.items.some((i) => i.id === item.id)) throw new Error('NOT_FOUND');
     d.items = d.items.map((i) => (i.id === item.id ? item : i));
     bump(d);
     return this.out(d);

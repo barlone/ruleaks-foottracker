@@ -56,12 +56,21 @@ export interface FoundScans {
  * Сканы из результатов простого поиска (leaks = null — их нет). Хук, а не часть бокса: число сканов без дублей
  * нужно ещё и фильтру атрибутов, поэтому метаданные (там sha256) запрашиваются здесь.
  */
+const META_CHUNK = 100;
+
 export function useFoundScans(leaks: LeakCard[] | null): FoundScans {
   const cfg = trpc.scans.config.useQuery(undefined, { staleTime: Infinity });
   const path = cfg.data?.imagePath ?? null;
   const raw = useMemo(() => (path && leaks ? scanGroups(leaks) : []), [path, leaks]);
   const ids = useMemo(() => raw.flatMap((g) => g.ids), [raw]);
-  const meta = trpc.scans.meta.useQuery({ ids }, { enabled: ids.length > 0, staleTime: Infinity, retry: 1 });
-  const groups = useMemo(() => dropDuplicates(raw, meta.data), [raw, meta.data]);
-  return { path, groups, count: groups.reduce((n, g) => n + g.ids.length, 0), meta: meta.data, metaError: meta.isError };
+  // Запрос — GET с id в адресе: частями по META_CHUNK, иначе сотни сканов дали бы слишком длинный адрес (414) или
+  // превысили предел процедуры.
+  const chunks = useMemo(() => Array.from({ length: Math.ceil(ids.length / META_CHUNK) }, (_, i) => ids.slice(i * META_CHUNK, (i + 1) * META_CHUNK)), [ids]);
+  const parts = trpc.useQueries((q) => chunks.map((part) => q.scans.meta({ ids: part }, { staleTime: Infinity, retry: 1 })));
+  const ready = parts.length > 0 && parts.every((p) => p.data);
+  const stamp = parts.map((p) => p.dataUpdatedAt).join(',');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const meta = useMemo(() => (ready ? Object.assign({}, ...parts.map((p) => p.data)) as NonNullable<(typeof parts)[number]['data']> : undefined), [ready, stamp]);
+  const groups = useMemo(() => dropDuplicates(raw, meta), [raw, meta]);
+  return { path, groups, count: groups.reduce((n, g) => n + g.ids.length, 0), meta, metaError: parts.some((p) => p.isError) };
 }

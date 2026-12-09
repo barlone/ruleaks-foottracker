@@ -261,6 +261,16 @@ export function rowsForColumns(rows: readonly ListRow[], before: readonly ListCo
 }
 
 /** Таблица из буфера обмена (Excel, Google Таблицы — TSV; одна колонка — строки): ячейки в кавычках могут быть многострочными. */
+/** Закрыта ли кавычка, открытая в начале ячейки: дальше есть кавычка (не удвоенная), за которой конец ячейки. */
+function quoteCloses(s: string, open: number): boolean {
+  for (let i = open + 1; i < s.length; i++) {
+    if (s[i] !== '"') continue;
+    if (s[i + 1] === '"') i++;
+    else return i + 1 === s.length || s[i + 1] === '\t' || s[i + 1] === '\n';
+  }
+  return false;
+}
+
 export function parseClipboardTable(text: string): string[][] {
   const out: string[][] = [];
   let row: string[] = [];
@@ -275,7 +285,7 @@ export function parseClipboardTable(text: string): string[][] {
         i++;
       } else if (ch === '"') quoted = false;
       else cell += ch;
-    } else if (ch === '"' && cell === '') quoted = true;
+    } else if (ch === '"' && cell === '' && quoteCloses(s, i)) quoted = true;
     else if (ch === '\t') {
       row.push(cell);
       cell = '';

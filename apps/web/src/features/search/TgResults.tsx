@@ -16,7 +16,7 @@ function MessageText({ text, highlight }: { text: string; highlight?: FtHighligh
   return (
     <>
       {highlightParts(text, highlight).map((p, i) =>
-        p.hit ? <mark key={i} className="rounded-sm bg-[#b8860b] px-0.5 text-white">{p.text}</mark> : p.text,
+        p.hit ? <mark key={i} className="rounded-sm bg-warn/40 px-0.5 text-text">{p.text}</mark> : p.text,
       )}
     </>
   );

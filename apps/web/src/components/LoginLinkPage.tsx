@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { trpc } from '../lib/trpc.ts';
 import { errorText } from '../lib/errors.ts';
@@ -19,7 +19,13 @@ export function LoginLinkPage() {
       await utils.auth.me.invalidate();
       void navigate({ to: '/search', replace: true });
     },
+    // Вход не удался — параметры ссылки (Telegram ID, имя) из адреса и истории браузера убираются так же.
+    onError: (e) => {
+      setFailed(errorText(e));
+      void navigate({ to: '/login', search: {}, replace: true });
+    },
   });
+  const [failed, setFailed] = useState<string | null>(null);
   const started = useRef(false);
   const complete = !!(params.tg && params.ts && params.n && params.sig);
 
@@ -35,12 +41,12 @@ export function LoginLinkPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [complete, me.isLoading]);
 
-  const problem = !complete ? t('В ссылке не хватает параметров — запросите в боте новую.') : login.error ? errorText(login.error) : null;
+  const problem = failed ?? (!complete ? t('В ссылке не хватает параметров — запросите в боте новую.') : login.error ? errorText(login.error) : null);
 
   return (
     <div className="bg-grid bg-glow relative flex min-h-full items-center justify-center px-6 py-12">
       <div className="relative z-10 w-full max-w-md animate-fade-up rounded-2xl border border-line bg-gradient-to-b from-mint/[0.05] to-mint/[0.01] p-8 text-center">
-        <img src="/logo-ds.png" alt="" className="mx-auto mb-4 size-24 drop-shadow-[0_0_30px_rgba(46,224,172,0.25)]" />
+        <img src="/logo-ds.png" alt="" className="mx-auto mb-4 size-24 drop-shadow-[0_0_30px_rgb(var(--ft-mint-rgb)_/_0.25)]" />
         <h1 className="text-2xl font-extrabold tracking-tight">
           <span className="mr-2 align-baseline font-mono text-xs font-normal uppercase tracking-[0.22em] text-text">damn swamps</span>
           <span className="text-mint">Stalker</span>

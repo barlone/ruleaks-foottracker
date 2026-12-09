@@ -14,8 +14,9 @@ const DAY = 86_400_000;
 function candidates(domain: string): string[] {
   const labels = domain.split('.');
   const out: string[] = [];
-  for (let i = 0; i <= labels.length - 2 && out.length < 3; i++) out.push(labels.slice(i).join('.'));
-  return out;
+  for (let i = 0; i <= labels.length - 2; i++) out.push(labels.slice(i).join('.'));
+  // Не больше трёх запросов; у длинного имени — три самых коротких: регистрируется не поддомен.
+  return out.slice(-3);
 }
 
 function eventDate(events: unknown[], action: string): string | null {

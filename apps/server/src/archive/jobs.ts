@@ -69,7 +69,8 @@ setInterval(() => void sweep(), SWEEP_MS).unref();
 async function sweep() {
   const now = Date.now();
   for (const j of jobs.values()) {
-    if (j.expiresAt !== null && now > j.expiresAt) {
+    // Идёт сохранение на Диск (в том числе ручное, начатое перед самым концом срока) — файлы ещё нужны.
+    if (j.expiresAt !== null && now > j.expiresAt && j.drive.status !== 'uploading') {
       jobs.delete(j.id);
       void dropCapture(j);
     }
@@ -172,7 +173,8 @@ async function run(j: Job) {
     if (signal.aborted) return void dropCapture(j);
     const msg = errorLine(e);
     console.warn(`site-archive: задание ${j.id}: ${msg}`);
-    if (e instanceof SiteArchiveError && e.code !== 'PARSE') alert(`site-archive:${e.code}`, `Служба архивации страниц: ${msg}`);
+    // В алерт — только код: текст ошибки бывает телом ответа службы с адресом архивируемой страницы.
+    if (e instanceof SiteArchiveError && e.code !== 'PARSE') alert(`site-archive:${e.code}`, `Служба архивации страниц: отказ ${e.code} (подробности — в журнале сервера)`);
     finish(j, 'failed', errorCode(e));
     void dropCapture(j);
   }

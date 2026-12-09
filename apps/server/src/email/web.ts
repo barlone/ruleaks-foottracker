@@ -24,8 +24,10 @@ function resultUrl(href: string): string | null {
   try {
     const u = new URL(h, 'https://duckduckgo.com');
     if (u.hostname.endsWith('duckduckgo.com')) {
-      if (u.pathname === '/l/') return u.searchParams.get('uddg');
-      return null;
+      if (u.pathname !== '/l/') return null;
+      // Завёрнутый адрес — чужие данные: дальше идёт только http(s).
+      const target = new URL(u.searchParams.get('uddg') ?? '');
+      return /^https?:$/.test(target.protocol) ? target.href : null;
     }
     return /^https?:$/.test(u.protocol) ? u.href : null;
   } catch {

@@ -5,7 +5,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import {
-  ArrowLeft, Camera, ChevronDown, ChevronUp, ExternalLink, FileSearch, Link2, MailSearch, Maximize2, NotebookPen, Pencil, PenLine, Plus, Trash2, X, ClipboardPaste,
+  ArrowLeft, Camera, ChevronDown, ChevronUp, ExternalLink, FileSearch, Link2, MailSearch, Maximize2, NotebookPen, Pencil, PenLine, Plus, X, ClipboardPaste,
 } from 'lucide-react';
 import {
   ATTR_PAIRS, ATTR_TYPES, DOSSIER_MEDIA_MAX_BYTES, pairAllowed, LEAK_FIELDS, MEDIA_FILE_MAX_BYTES, attrCopyValue, attrDisplayValue, attrTypeLabel, dossierMediaBytes, FIELD_TO_KIND,
@@ -23,7 +23,7 @@ import { SourceBadge } from '../../components/SourceBadge.tsx';
 import { SourceFields } from '../../components/SourceFields.tsx';
 import { emptySource, finishSource, type SourceDraft } from '../../components/source.ts';
 import { TagsBar } from '../../components/Tags.tsx';
-import { Button, Card, ConfirmDeleteBtn, CopyButton, DELETE_GAP, Dialog, Empty, Field, FilePicker, Input, Segmented, Select, Spinner, Tag, Textarea, WarnNote } from '../../components/ui.tsx';
+import { Button, Card, ConfirmDeleteBtn, CopyButton, Dialog, Empty, Field, FilePicker, Input, Segmented, Select, Spinner, Tag, Textarea, WarnNote } from '../../components/ui.tsx';
 import { driveImageUrl, drivePreviewUrl, googleDriveId } from '../../lib/driveLinks.ts';
 import { DriveHelpButton } from '../../components/DriveHelp.tsx';
 import { WebLinksCard } from './WebLinks.tsx';
@@ -820,9 +820,7 @@ function NoteCard({ note, editable, forceCollapsed, onSave, onCollapse, onRemove
 
 function DeleteBtn({ onClick }: { onClick: () => void }) {
   return (
-    <button onClick={onClick} title={t('Удалить')} className={`${DELETE_GAP} cursor-pointer text-mute hover:text-danger`}>
-      <Trash2 size={13} />
-    </button>
+    <ConfirmDeleteBtn onConfirm={onClick} />
   );
 }
 
@@ -1296,7 +1294,11 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
     ? findDuplicate(existing, { type: 'attribute', key, label: attrLabel, value })
     : (kind === 'link' || kind === 'weblink') && value.trim() ? findDuplicate(existing, { type: 'link', url: value }) : undefined;
 
+  // Повторное нажатие «Добавить», пока идёт запрос, завело бы второй такой же элемент (заметку, пост).
+  const [adding, setAdding] = useState(false);
   async function submit() {
+    if (adding) return;
+    setAdding(true);
     setError(null);
     const src = finishSource(source);
     try {
@@ -1329,6 +1331,8 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
       }
     } catch (e) {
       setError(errorText(e));
+    } finally {
+      setAdding(false);
     }
   }
 
@@ -1487,7 +1491,7 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
       )}
       {error && <div className="font-mono text-xs text-danger">{error}</div>}
       <div className="flex justify-end">
-        <Button type="submit" variant="primary" disabled={!value.trim() || !!duplicate}>
+        <Button type="submit" variant="primary" disabled={!value.trim() || !!duplicate || adding}>
           {kind === 'weblink' && archive && archiveFormats.length ? t('Добавить и снять архив') : t('Добавить')}
         </Button>
       </div>

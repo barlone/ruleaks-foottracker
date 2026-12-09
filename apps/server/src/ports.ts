@@ -313,6 +313,8 @@ export type Scope = 'all' | 'mine' | 'shared' | 'public';
 export interface ListFilter {
   title?: string;
   tagIds?: string[];
+  /** Обложки не нужны (короткий список для выбора): встроенная обложка — до мегабайта на досье. */
+  noCovers?: boolean;
 }
 
 /** Словарь тегов пользователя. Тег чужого словаря не виден и не правится (NOT_FOUND). */

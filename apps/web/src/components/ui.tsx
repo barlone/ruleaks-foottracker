@@ -1,6 +1,7 @@
 import clsx from 'clsx';
 import * as RDialog from '@radix-ui/react-dialog';
 import { Check, Copy, Trash2, X } from 'lucide-react';
+import { DELETE_GAP } from './uiConst.ts';
 import { copyText } from '../lib/clipboard.ts';
 import { t } from '../lib/i18n.ts';
 import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
@@ -218,9 +219,6 @@ export function CopyButton({ value, title: titleProp, className }: { value: stri
   );
 }
 
-/** Зазор перед иконкой удаления: полширины иконки сверх обычного gap. Правило для всех рядов действий —
- * удаление всегда крайнее справа и отделено от соседей этим отступом (см. DELETE_GAP в других кнопках). */
-export const DELETE_GAP = 'ml-1.5';
 
 /**
  * Удаление в два нажатия: первое превращает корзину в красный квадрат с «?», второе в течение 3 с удаляет,

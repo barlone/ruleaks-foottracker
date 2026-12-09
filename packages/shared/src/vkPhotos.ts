@@ -63,10 +63,13 @@ export function vkPhotoPeriod(from?: string | null, to?: string | null): { start
   const day = (s: string | null | undefined) => {
     if (!s || !VK_PHOTO_DATE_RE.test(s)) return null;
     const ms = Date.parse(`${s}T00:00:00Z`);
-    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+    // 2026-02-31 Date.parse сдвинул бы на март — такой даты нет.
+    return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s ? Math.floor(ms / 1000) : null;
   };
-  const start = day(from);
-  const end = day(to);
+  let start = day(from);
+  let end = day(to);
+  // Границы перепутаны — период тот же, от ранней к поздней.
+  if (start !== null && end !== null && start > end) [start, end] = [end, start];
   return { start, end: end === null ? null : end + 86_400 - 1 };
 }
 

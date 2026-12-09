@@ -37,7 +37,7 @@ export function TgSearchPage() {
   const navigate = useNavigate({ from: '/search/telegram' });
   const me = trpc.auth.me.useQuery();
   const utils = trpc.useUtils();
-  const [mode, setMode] = useState<TgModeId>((params.mode as TgModeId) ?? 'comments');
+  const [mode, setMode] = useState<TgModeId>(params.mode && findTgMode(params.mode as TgModeId) ? (params.mode as TgModeId) : 'comments');
   const [value, setValue] = useState(params.q ?? '');
   const [jobId, setJobId] = useState<string | null>(null);
   const info = findTgMode(mode)!;

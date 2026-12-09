@@ -61,6 +61,14 @@ export async function saveArchiveToDrive(deps: Deps, s: SaveInput, signal: Abort
     await drive.trash(s.userId, ids);
     throw new SaveFailed('ARCHIVE_LINK_GONE');
   }
-  await deps.dossiers.updateItem(fresh.id, { ...item, archives: [...(item.archives ?? []), record].slice(-50) });
+  /** Сколько записей об архивах хранит одна ссылка. */
+  const MAX_ARCHIVES = 50;
+  const all = [...(item.archives ?? []), record];
+  const kept = all.slice(-MAX_ARCHIVES);
+  await deps.dossiers.updateItem(fresh.id, { ...item, archives: kept });
+  // Вытесненные записи: свои файлы убираются с Диска (иначе остались бы там без записи в досье); чужие — на Диске
+  // другого пользователя, они остаются ему.
+  const gone = all.slice(0, all.length - kept.length).filter((a) => a.by === s.userId).flatMap((a) => a.files.map((f) => f.driveFileId));
+  if (gone.length) await drive.trash(s.userId, gone).catch((e: unknown) => console.warn(`drive: вытесненные архивы не убраны: ${(e as Error).message}`));
   return record.id;
 }

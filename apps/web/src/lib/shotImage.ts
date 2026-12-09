@@ -28,7 +28,10 @@ export async function fitShot(blob: Blob, maxBytes: number): Promise<string> {
   const img = await load(blob);
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d')!;
-  for (let width = Math.min(img.naturalWidth, 1920); width >= 480; width = Math.round(width * 0.8)) {
+  // Нижний предел ширины — 480, а у картинки уже него — половина её ширины: узкая (длинный снимок чата) тоже ужимается.
+  const first = Math.min(img.naturalWidth, 1920);
+  const floor = Math.min(480, Math.max(1, Math.round(first / 2)));
+  for (let width = first; width >= floor; width = Math.round(width * 0.8)) {
     canvas.width = width;
     canvas.height = Math.round((img.naturalHeight * width) / img.naturalWidth);
     // Подложка: у JPEG нет прозрачности.

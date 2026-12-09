@@ -1,17 +1,16 @@
 import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { CalendarDays, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CalendarDays, Pencil, Plus } from 'lucide-react';
 import { nodeTitles, type Fact } from '@ft/shared';
 import { MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
 import { SourceBadge } from '../../components/SourceBadge.tsx';
 import { SourceFields } from '../../components/SourceFields.tsx';
 import { emptySource, finishSource, type SourceDraft } from '../../components/source.ts';
-import { Button, DELETE_GAP, Dialog, Empty, Field, Input } from '../../components/ui.tsx';
+import { Button, ConfirmDeleteBtn, Dialog, Empty, Field, Input } from '../../components/ui.tsx';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
-import { fmtDate } from '../../lib/format.ts';
 import { toast } from '../../lib/toast.ts';
-import { t } from '../../lib/i18n.ts';
+import { locale, t } from '../../lib/i18n.ts';
 import { NODE_STYLE } from './nodeStyle.ts';
 
 type Inv = RouterOutputs['investigations']['get'];
@@ -60,12 +59,12 @@ export function FactsPanel({ inv, editable }: { inv: Inv; editable: boolean }) {
               <span className="absolute -left-[29px] top-[0.8rem] size-2.5 rounded-full bg-mint shadow-[0_0_10px_var(--color-mint)]" />
               <article className="group rounded-xl border border-line-soft bg-panel p-[0.8rem] transition hover:border-line">
                 <div className="mb-2 flex items-center gap-2 font-mono text-[11px] text-mute">
-                  <CalendarDays size={12} /> {f.occurredAt ? fmtDate(f.occurredAt) : t('дата неизвестна')}
+                  <CalendarDays size={12} /> {f.occurredAt ? factDay(f.occurredAt) : t('дата неизвестна')}
                   <span className="ml-auto flex gap-1.5">{f.sources.map((s, i) => <SourceBadge key={i} source={s} />)}</span>
                   {editable && (
                     <span className="flex gap-1.5 opacity-0 transition group-hover:opacity-100">
                       <button onClick={() => setEditing(f)} className="cursor-pointer hover:text-mint"><Pencil size={13} /></button>
-                      <button onClick={() => remove.mutate({ id: inv.id, factId: f.id })} title={t('Удалить')} className={`${DELETE_GAP} cursor-pointer hover:text-danger`}><Trash2 size={13} /></button>
+                      <ConfirmDeleteBtn onConfirm={() => remove.mutate({ id: inv.id, factId: f.id })} />
                     </span>
                   )}
                 </div>
@@ -107,6 +106,9 @@ export function FactsPanel({ inv, editable }: { inv: Inv; editable: boolean }) {
   );
 }
 
+/** Дата события — календарная (хранится полночью UTC): показ по UTC, иначе западнее Гринвича она на день раньше. */
+const factDay = (iso: string) => new Date(iso).toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+
 function FactForm({
   fact, nodes, onSave,
 }: {
@@ -119,19 +121,23 @@ function FactForm({
   const [nodeIds, setNodeIds] = useState<string[]>(fact?.nodeIds ?? []);
   const [source, setSource] = useState<SourceDraft>(fact?.sources[0] ?? emptySource());
   const titles = nodeTitles(nodes);
+  // Повторное нажатие «Сохранить», пока идёт запрос, завело бы второй такой же факт.
+  const [saving, setSaving] = useState(false);
 
   return (
     <form
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
+        if (saving) return;
+        setSaving(true);
         void onSave({
           id: fact?.id,
           textMd: text,
           occurredAt: date ? new Date(date).toISOString() : null,
           sources: [fact?.sources[0] && source === fact.sources[0] ? fact.sources[0] : finishSource(source), ...(fact?.sources.slice(1) ?? [])],
           nodeIds,
-        });
+        }).catch(() => {}).finally(() => setSaving(false));
       }}
     >
       <MarkdownEditor value={text} onChange={setText} autoFocus placeholder={t('Что установлено. Одно утверждение — один факт.')} />
@@ -154,7 +160,7 @@ function FactForm({
         </div>
       </Field>
       <SourceFields value={source} onChange={setSource} />
-      <div className="flex justify-end"><Button type="submit" variant="primary" disabled={!text.trim()}>{t('Сохранить')}</Button></div>
+      <div className="flex justify-end"><Button type="submit" variant="primary" disabled={!text.trim() || saving}>{t('Сохранить')}</Button></div>
     </form>
   );
 }

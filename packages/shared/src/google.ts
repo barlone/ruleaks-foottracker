@@ -135,7 +135,8 @@ export type DalQuery =
   | { kind: 'app'; pkg: string; fingerprint: string };
 
 const PKG_RE = /^[a-zA-Z][\w]*(\.[a-zA-Z_][\w]*)+$/;
-const HOST_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+// Зона — буквы или punycode (кириллический домен URL отдаёт как xn--…).
+const HOST_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/i;
 
 /** Отпечаток сертификата: 64 hex-цифры (с двоеточиями или без) → «AB:CD:…». */
 export function normalizeFingerprint(raw: string): string | null {

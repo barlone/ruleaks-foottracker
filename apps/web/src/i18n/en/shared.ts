@@ -77,6 +77,7 @@ const en: Record<string, string> = {
   'Без ФИО ищем только по полной дате рождения с уточнением по адресу': 'Without a name the search needs a full date of birth and an address refinement',
   'Инициалы — только рядом с частью ФИО из трёх и более букв': 'Initials need a name part of three or more letters next to them',
   'Один инициал — только с полной датой рождения; без неё — фамилия и оба инициала': 'A single initial needs a full date of birth; without it give the surname and both initials',
+  'Дата рождения записана неверно: день 01–31, месяц 01–12, год — четыре цифры (например 12.01.1998)': 'The date of birth is invalid: day 01–31, month 01–12, a four-digit year (for example 12.01.1998)',
   'Первая часть ФИО обязательна — «*» можно ставить только вместо второй и третьей': 'The first name part is required — “*” may replace only the second and the third',
   'А123ВС777': 'А123ВС777',
   'Х-136096': 'Х-136096',

@@ -107,7 +107,7 @@ export class PgDossiers implements DossierRepo {
     }>(
       `SELECT d.id, d.owner_id, d.kind, d.title, ${tagsJsonSql('dossier', 'd.id')} AS tags, d.visibility, d.updated_at,
               (SELECT count(*)::int FROM dossier_items i WHERE i.dossier_id = d.id) AS item_count,
-              (SELECT i.data->>'url' FROM dossier_items i WHERE i.dossier_id = d.id AND i.media_id = d.cover_media_id LIMIT 1) AS cover_url,
+              ${filter.noCovers ? 'NULL::text' : `(SELECT i.data->>'url' FROM dossier_items i WHERE i.dossier_id = d.id AND i.media_id = d.cover_media_id LIMIT 1)`} AS cover_url,
               CASE WHEN d.owner_id = $1 THEN 'owner' ELSE s.role::text END AS role
        FROM dossiers d
        LEFT JOIN dossier_shares s ON s.dossier_id = d.id AND s.user_id = $1 AND d.visibility <> 'private'

@@ -1,5 +1,6 @@
 import { ERR_INVALID_PASSWORD, Uint8ArrayReader, Writer, ZipReader, type Entry, type FileEntry } from '@zip.js/zip.js';
 import { EXPORT_VERSION, ExportDossier, ExportInvestigation, ExportMeta, ExportRelation, ExportSearch } from '@ft/shared';
+import { createHash } from 'node:crypto';
 import type { z } from 'zod';
 import { archivePassword } from './password.ts';
 
@@ -132,7 +133,12 @@ export async function readPackage(bytes: Uint8Array, password: string): Promise<
     for (const m of c.media) {
       const e = byName.get(m.file);
       if (!e) throw new ImportError('BAD_FILE', `нет ${m.file}`);
-      pkg.media.set(m.file, { mime: m.mime, bytes: await bytesOf(e, pwd) });
+      const bytes = await bytesOf(e, pwd);
+      // Опись сверяется с содержимым: файл подменён или повреждён — пакет не принимается.
+      if (bytes.length !== m.size || createHash('sha256').update(bytes).digest('hex') !== m.sha256.toLowerCase()) {
+        throw new ImportError('BAD_FILE', `${m.file} не совпадает с описью`);
+      }
+      pkg.media.set(m.file, { mime: m.mime, bytes });
     }
     checkRefs(pkg);
     return pkg;

@@ -27,7 +27,7 @@ export function FuzzySearchPage() {
   const navigate = useNavigate({ from: '/search/fuzzy' });
   const me = trpc.auth.me.useQuery();
   const utils = trpc.useUtils();
-  const [mode, setMode] = useState<FuzzyModeId>((params.mode as FuzzyModeId) ?? 'email');
+  const [mode, setMode] = useState<FuzzyModeId>(params.mode && findFuzzyMode(params.mode as FuzzyModeId) ? (params.mode as FuzzyModeId) : 'email');
   const [value, setValue] = useState(params.q ?? '');
   const [vehicpart, setVehicpart] = useState(params.vehicpart ?? '');
   const [jobId, setJobId] = useState<string | null>(null);

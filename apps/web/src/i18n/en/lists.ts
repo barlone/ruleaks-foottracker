@@ -37,6 +37,7 @@ const en: Record<string, string> = {
   'В списке не может быть больше {n} строк': 'A list cannot have more than {n} rows',
   'В списке уже предельное число строк': 'The list already has the maximum number of rows',
   'Значения правее последней колонки отброшены.': 'Values to the right of the last column were dropped.',
+  '{n} новая строка — в конце списка, поиск по таблице может её скрывать.|{n} новые строки — в конце списка, поиск по таблице может их скрывать.|{n} новых строк — в конце списка, поиск по таблице может их скрывать.': '{n} new row is at the end of the list; the table search may hide it.|{n} new rows are at the end of the list; the table search may hide them.',
   'Вставлена {n} строка|Вставлены {n} строки|Вставлено {n} строк': '{n} row pasted|{n} rows pasted',
   'Скопирована {n} строка|Скопированы {n} строки|Скопировано {n} строк': '{n} row copied|{n} rows copied',
   'Браузер не дал прочитать буфер обмена — щёлкните по таблице и нажмите Ctrl+V': 'The browser did not allow reading the clipboard — click the table and press Ctrl+V',

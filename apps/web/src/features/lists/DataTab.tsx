@@ -199,7 +199,9 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     if (rows.length + fresh.length > LIST_MAX_ROWS) return toast(rowsLimitText(), 'error');
     ops.setCells(edits);
     ops.addRows(fresh);
-    const note = cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '';
+    // Новые строки встают в конец списка; при включённом поиске по таблице их может быть не видно.
+    const hidden = fresh.length && query.trim() ? ` ${tn(fresh.length, '{n} новая строка — в конце списка, поиск по таблице может её скрывать.|{n} новые строки — в конце списка, поиск по таблице может их скрывать.|{n} новых строк — в конце списка, поиск по таблице может их скрывать.')}` : '';
+    const note = (cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '') + hidden;
     toast(tn(table.length, 'Вставлена {n} строка|Вставлены {n} строки|Вставлено {n} строк') + note);
   };
 

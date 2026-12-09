@@ -107,8 +107,8 @@ export const dossiersRouter = router({
   /** Короткий список для выбора досье (добавить в досье, привязать узел графа). */
   options: authedProcedure.query(async ({ ctx }) => {
     const [mine, shared] = await Promise.all([
-      ctx.deps.dossiers.list(ctx.user.id, 'mine'),
-      ctx.deps.dossiers.list(ctx.user.id, 'shared'),
+      ctx.deps.dossiers.list(ctx.user.id, 'mine', { noCovers: true }),
+      ctx.deps.dossiers.list(ctx.user.id, 'shared', { noCovers: true }),
     ]);
     return [...mine, ...shared].map((d) => ({ id: d.id, title: d.title, kind: d.kind, role: d.role }));
   }),

@@ -78,9 +78,13 @@ function ensureWorker(): Worker {
       idle.unref();
     }
   });
-  w.on('error', (e: unknown) => fail(new Error(`Сборка PDF прервана: ${e instanceof Error ? e.message : String(e)}`)));
+  // События прежнего воркера (остановлен по простою или тайм-ауту, а новый уже работает) задания нового не трогают.
+  w.on('error', (e: unknown) => {
+    if (worker === w) fail(new Error(`Сборка PDF прервана: ${e instanceof Error ? e.message : String(e)}`));
+  });
   w.on('exit', (code) => {
-    if (worker === w) worker = null;
+    if (worker !== w) return;
+    worker = null;
     if (pending.size) fail(new Error(`Сборка PDF прервана (поток завершился с кодом ${code})`));
   });
   worker = w;

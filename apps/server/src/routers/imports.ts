@@ -35,6 +35,8 @@ export const importsRouter = router({
       if (!u.pkg) {
         u.pkg = await readPackage(uploadBytes(u), input.password);
         u.chunks = [];
+        // В учёте памяти теперь распакованный пакет: его картинки бывают больше сжатого файла.
+        u.size = Math.max(u.size, [...u.pkg.media.values()].reduce((n, m) => n + m.bytes.length, 0));
       }
       return previewPackage(ctx.deps, ctx.user.id, u.pkg);
     }),

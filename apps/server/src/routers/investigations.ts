@@ -86,7 +86,9 @@ export const investigationsRouter = router({
       });
       // Два уровня: контейнер внутреннего графа — существующий узел верхнего уровня. Связи — в пределах уровня.
       if (badParentNodes(nodes).length) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_GRAPH_LEVEL' });
-      const edges = sameLevelEdges(nodes, input.edges).map(withEdgeSides);
+      // Связь без одного из узлов (узел удалён, а связь прислана) не сохраняется: база отвергла бы её ошибкой сервера.
+      const nodeIds = new Set(nodes.map((n) => n.id));
+      const edges = sameLevelEdges(nodes, input.edges.filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target))).map(withEdgeSides);
       return present(ctx, await ctx.deps.investigations.saveGraph(input.id, input.version, nodes, edges));
     }),
 

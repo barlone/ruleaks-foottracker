@@ -42,6 +42,8 @@ export function parseEmail(raw: string): ParsedEmail | null {
   if (at <= 0 || at === q.length - 1) return null;
   const local = q.slice(0, at).toLowerCase();
   if (local.length > 64 || !LOCAL_RE.test(local)) return null;
+  // Разбор домена через URL молча отбросил бы хвост («example.com/path», «example.com:25», «example.com?x»).
+  if (/[\s/\?#:@]/.test(q.slice(at + 1))) return null;
   const domain = asciiDomain(q.slice(at + 1).toLowerCase().replace(/\.$/, ''));
   if (!domain || !DOMAIN_RE.test(domain)) return null;
   const email = `${local}@${domain}`;

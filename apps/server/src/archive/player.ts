@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { can } from '../authz.ts';
 import { config } from '../config.ts';
+import type { LinkArchive } from '@ft/shared';
 import { DriveError, type ByteRange, type Deps } from '../ports.ts';
 import { archiveFile } from './jobs.ts';
 
@@ -73,6 +74,9 @@ function plain(reply: FastifyReply, code: number, text: string) {
   return reply.code(code).header('Content-Type', 'text/plain; charset=utf-8').header('Cache-Control', 'no-store').send(text);
 }
 
+const SAVED_TTL_MS = 10_000;
+const savedSeen = new Map<string, { at: number; record: LinkArchive | undefined }>();
+
 /** Размер и чтение файла, на который указывает токен; права и наличие проверяются здесь. */
 async function resolve(deps: Deps, p: Payload): Promise<{ size: number; open: (r?: ByteRange) => Promise<NodeJS.ReadableStream> } | string> {
   if (p.k === 'j') {
@@ -80,10 +84,23 @@ async function resolve(deps: Deps, p: Payload): Promise<{ size: number; open: (r
     if (!got) return 'Файлы архива уже удалены со службы';
     return { size: got.file.size, open: async (r) => got.file.open(r) };
   }
-  const d = await deps.dossiers.get(p.d).catch(() => null);
-  if (!d || !can(p.u, 'read', d)) return 'Нет доступа к досье';
-  const item = d.items.find((i) => i.id === p.i);
-  const record = item?.type === 'link' ? item.archives?.find((a) => a.id === p.a) : undefined;
+  // Плеер читает архив десятками Range-запросов подряд: права и запись об архиве проверяются не чаще раза в
+  // SAVED_TTL_MS, а не полным чтением досье (с его медиа) на каждый кусок.
+  const key = `${p.u}:${p.d}:${p.i}:${p.a}`;
+  let hit = savedSeen.get(key);
+  if (!hit || Date.now() - hit.at > SAVED_TTL_MS) {
+    const d = await deps.dossiers.get(p.d).catch(() => null);
+    if (!d || !can(p.u, 'read', d)) {
+      savedSeen.delete(key);
+      return 'Нет доступа к досье';
+    }
+    const item = d.items.find((i) => i.id === p.i);
+    const found = item?.type === 'link' ? item.archives?.find((a) => a.id === p.a) : undefined;
+    hit = { at: Date.now(), record: found };
+    for (const [k, v] of savedSeen) if (Date.now() - v.at > SAVED_TTL_MS) savedSeen.delete(k);
+    savedSeen.set(key, hit);
+  }
+  const record = hit.record;
   const file = record?.files.find((f) => f.format === 'wacz');
   if (!record || !file || !deps.drive) return 'Архива нет';
   const drive = deps.drive;

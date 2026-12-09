@@ -65,6 +65,35 @@ async function probeEmpty(pool: VkPool, params: Record<string, string>, log: (ms
     }
   }
   log(`vk: photos.search — пустой ответ, пробные запросы: ${out.join(' | ')}`);
+  // Возможная замена: записи с геометкой (newsfeed.search по координатам). Только форма ответа — имена полей,
+  // сколько записей с координатами и с фото; текстов и авторов в журнале нет.
+  const lat = params.lat!;
+  const long = params.long!;
+  const feeds: [string, Record<string, string>][] = [
+    ['по координатам', { latitude: lat, longitude: long, count: '50' }],
+    ['по координатам, extended', { latitude: lat, longitude: long, count: '50', extended: '1' }],
+    ['по координатам, q=фото', { q: 'фото', latitude: lat, longitude: long, count: '50' }],
+    ['по координатам, версия API 5.199', { latitude: lat, longitude: long, count: '50', v: '5.199' }],
+    ['q=Москва без координат', { q: 'Москва', count: '50' }],
+  ];
+  const fout: string[] = [];
+  for (const [name, p] of feeds) {
+    try {
+      const r = ((await pool.call('newsfeed.search', p, { signal })).response ?? {}) as { count?: unknown; total_count?: unknown; items?: unknown };
+      const list = Array.isArray(r.items) ? (r.items as Record<string, unknown>[]) : [];
+      const withGeo = list.filter((i) => i && typeof i === 'object' && i.geo).length;
+      const withPhoto = list.filter((i) => Array.isArray(i?.attachments) && (i.attachments as { type?: unknown }[]).some((a) => a?.type === 'photo')).length;
+      const first = list[0] && typeof list[0] === 'object' ? Object.keys(list[0]).sort().join(',') : '';
+      const geo = list.find((i) => i?.geo)?.geo;
+      fout.push(
+        `${name}: count ${String(r.count)}, total_count ${String(r.total_count)}, получено ${list.length}, с geo ${withGeo}, с фото ${withPhoto}`
+        + (first ? `, поля записи: ${first}` : '') + (geo && typeof geo === 'object' ? `, поля geo: ${Object.keys(geo).sort().join(',')}` : ''),
+      );
+    } catch (e) {
+      fout.push(`${name}: ошибка ${e instanceof Error ? e.message.slice(0, 120) : String(e)}`);
+    }
+  }
+  log(`vk: newsfeed.search — пробные запросы: ${fout.join(' | ')}`);
 }
 
 interface Size { url: string; width: number; height: number }

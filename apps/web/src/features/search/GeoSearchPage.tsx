@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ClipboardEvent } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { Crosshair, Eraser, Link2, MapPin } from 'lucide-react';
+import { Camera, Crosshair, Eraser, Link2, MapPin } from 'lucide-react';
 import { GEO_RADIUS_MAX_M, geoQuery, parseGeoloc } from '@ft/shared';
 import { Button, Card, Dialog, Empty, Field, Input, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
@@ -11,6 +11,7 @@ import { SearchLayout } from './common.tsx';
 import { isEditingJob, useRunOnMount, useSearchJob } from './job.ts';
 import { GeoPicker, type GeoConfig, type GeoPoint } from './GeoPicker.tsx';
 import { isShortMapLink, parseMapLink } from './mapLinks.ts';
+import { VkPhotosView } from './VkPhotos.tsx';
 
 const MAX_RADIUS_KM = GEO_RADIUS_MAX_M / 1000;
 
@@ -87,6 +88,9 @@ function GeoSearch({ config }: { config: GeoConfig }) {
     },
   });
   const job = useSearchJob(jobId);
+  // «Фото ВК» — фотографии ВКонтакте, снятые в том же круге. Кнопка есть, пока у сервера есть живые токены VK.
+  const vk = trpc.geo.vk.useQuery(undefined, { staleTime: 60_000 });
+  const photos = trpc.geo.vkPhotos.useMutation();
 
   // Сохранённые данные во весь экран (?full) — как в поиске по атрибутам.
   const editing = !!jobId && isEditingJob(job.data);
@@ -248,6 +252,17 @@ function GeoSearch({ config }: { config: GeoConfig }) {
                 >
                   <Eraser size={16} />
                 </Button>
+                {vk.data?.photos && (
+                  <Button
+                    type="button"
+                    className="h-12"
+                    disabled={disabled || !point || !searchRadius || photos.isPending}
+                    title={t('Фотографии ВКонтакте, снятые в этой области')}
+                    onClick={() => point && searchRadius && photos.mutate({ lat: point.lat, lon: point.lon, radius: searchRadius })}
+                  >
+                    {photos.isPending ? <Spinner /> : <Camera size={16} />} {t('Фото ВК')}
+                  </Button>
+                )}
                 <Button type="submit" variant="primary" className="h-12 px-6" disabled={disabled || !point || !searchRadius || start.isPending}>
                   {start.isPending ? <Spinner className="border-mint-ink/30 border-t-mint-ink" /> : t('Искать')}
                 </Button>
@@ -268,6 +283,10 @@ function GeoSearch({ config }: { config: GeoConfig }) {
       <div className={full ? 'hidden' : 'isolate animate-fade-up overflow-hidden rounded-2xl border border-line'}>
         <GeoPicker config={config} point={point} radiusM={radiusM} onPick={pick} focus={focus} className="ft-map h-[480px] w-full" />
       </div>
+
+      {!full && (photos.data || photos.isPending || photos.error) && (
+        <VkPhotosView data={photos.data} loading={photos.isPending} error={photos.error ? errorText(photos.error) : null} onPoint={setPoint} />
+      )}
 
       {jobId && (
         <JobView job={job.data} loading={job.isLoading} error={job.error ? errorText(job.error) : null} onPivot={pivot} fullscreen={full} onFullscreen={setFull} />

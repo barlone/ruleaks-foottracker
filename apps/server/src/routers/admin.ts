@@ -1,6 +1,6 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { maskVkToken, newId, parseVkToken, VK_NOTE_MAX, type VkTokenView } from '@ft/shared';
+import { ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX, isUuid, maskVkToken, newId, parseVkToken, VK_NOTE_MAX, type VkTokenView } from '@ft/shared';
 import { flushActivity } from '../activity.ts';
 import { appConfig } from '../config.ts';
 import type { Deps, VkTokenRecord } from '../ports.ts';
@@ -106,7 +106,8 @@ export const adminRouter = router({
   /** null — не администратор. activity — ведётся ли таблица активности (нужна [project-db]). */
   config: authedProcedure.query(async ({ ctx }) => {
     if (!(await isAdmin(ctx.deps, ctx.user.id))) return null;
-    return { activity: ctx.deps.activity !== null };
+    // messaging — есть ли очередь бота-компаньона (в соло-режимах бота нет).
+    return { activity: ctx.deps.activity !== null, messaging: ctx.deps.notifier !== null };
   }),
 
   /** Последняя активность пользователей (user_activity), недавние первыми. Только имена процедур, без входа запросов. */
@@ -115,6 +116,37 @@ export const adminRouter = router({
     await flushActivity();
     return ctx.deps.activity.list();
   }),
+
+  /**
+   * Сообщение отмеченным пользователям через бота-компаньона (очередь bot_notifications): предупредить работающих
+   * об обновлении и т. п. Текст уходит как есть, простым текстом. В журнал — кто и скольким, без текста.
+   * Ответ: sent — поставлено в очередь (доставляет бот), failed — не удалось поставить, missing — нет пользователя.
+   */
+  message: adminProcedure
+    .input(z.object({
+      userIds: z.array(z.string().max(64)).min(1).max(ADMIN_MESSAGE_USERS_MAX),
+      text: z.string().trim().min(1).max(ADMIN_MESSAGE_MAX),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const notifier = ctx.deps.notifier;
+      if (!notifier) throw notFound();
+      let sent = 0, failed = 0, missing = 0;
+      for (const id of new Set(input.userIds)) {
+        if (!isUuid(id) || !(await ctx.deps.users.get(id))) {
+          missing++;
+          continue;
+        }
+        try {
+          await notifier.notify(id, { text: input.text });
+          sent++;
+        } catch (e) {
+          failed++;
+          console.error(`сообщение администратора: не поставлено в очередь для ${id}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      console.log(`сообщение администратора ${ctx.user.id}: в очередь бота — ${sent}, не удалось — ${failed}, нет пользователя — ${missing}`);
+      return { sent, failed, missing };
+    }),
 
   vkTokens: vkTokensRouter,
 });

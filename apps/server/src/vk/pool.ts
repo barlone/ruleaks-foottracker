@@ -106,6 +106,11 @@ export class VkPool {
     this.cache = null;
   }
 
+  /** Есть ли токены, годные для работы: по этому страницы решают, показывать ли возможности, которым нужен VK. */
+  async available(): Promise<boolean> {
+    return (await this.tokens()).length > 0;
+  }
+
   /** Использование токена с запуска сервера — для таблицы администратора. */
   usage(id: string): VkTokenUsage {
     const r = this.rt.get(id);

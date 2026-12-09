@@ -7,6 +7,7 @@ import { createDeps } from './deps.ts';
 import { registerGeoFiles } from './geo-files.ts';
 import { appRouter, type AppRouter } from './router.ts';
 import { registerScanFiles } from './scan-files.ts';
+import { registerVkPhotoFiles } from './vk-photo-files.ts';
 import { registerSameOriginGuard } from './same-origin.ts';
 import { registerArchiveFiles } from './archive-files.ts';
 import { initArchiveJobs } from './archive/jobs.ts';
@@ -82,6 +83,7 @@ app.addHook('onError', async (req, _reply, error) => {
 
 await registerGeoFiles(app, deps);
 registerScanFiles(app, deps);
+registerVkPhotoFiles(app, deps);
 initArchiveJobs(deps, appConfig.siteArchive);
 registerArchiveFiles(app, deps);
 // Плеер WACZ: на проде nginx поддомена проксирует сюда /wacz/; в разработке — свой сервер плеера (ниже).

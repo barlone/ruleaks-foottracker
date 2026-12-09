@@ -201,6 +201,19 @@ const en: Record<string, string> = {
   'API VK не ответил вовремя': 'The VK API did not answer in time',
   'Непонятный ответ API VK': 'Unexpected VK API answer',
   'API VK отказал': 'The VK API refused',
+  'Отметить всех': 'Select all',
+  'Отметить пользователя': 'Select the user',
+  'Отправить': 'Send',
+  'Поставлено в очередь бота: {sent}, не удалось: {lost}': 'Queued for the bot: {sent}, failed: {lost}',
+  'Придёт в Telegram от бота простым текстом, без разметки.': 'Arrives in Telegram from the bot as plain text, no markup.',
+  'Снять все отметки': 'Clear all marks',
+  'Сообщение отмеченным': 'Message the selected',
+  'Сообщение отмеченным: {n}': 'Message the selected: {n}',
+  'Сообщение поставлено в очередь бота: {n}': 'Message queued for the bot: {n}',
+  'Сообщение через бота': 'Message through the bot',
+  'Текст сообщения': 'Message text',
+  'и ещё {n}': 'and {n} more',
+  'получатель|получателя|получателей': 'recipient|recipients',
 };
 
 export default en;

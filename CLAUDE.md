@@ -391,6 +391,17 @@ production proxy must too. The MapLibre worker is wired via `?worker&url` + `set
 lookup breaks after Vite bundling). Map controls are restyled in `styles.css` under `.ft-map.maplibregl-map` (the
 lazy chunk's CSS loads later, so equal-specificity selectors would lose).
 
+«Фото ВК» on the same page (port of the old `D:\PyProjs\vk_photoX\vk-photo`): VK photos geotagged inside the
+circle. The button shows only while the VK token pool has usable tokens (`geo.vk` → `deps.vk.available()`);
+`geo.vkPhotos` (`activeProcedure` mutation → `vk/photos.ts` `searchVkPhotos`) calls `photos.search` through the pool
+(`sort=0`, `count=1000`). VK accepts only a few radii (`VK_PHOTO_RADII` in `@ft/shared` `vkPhotos.ts`), so the next
+bigger one is asked and photos outside the user's circle are dropped by their own coordinates (`outside` in the
+answer). Nothing is stored — no history, no snapshot. Images never load from VK's CDN in the browser (VK is blocked
+in some countries, the CSP has no foreign image source): `vk-photo-files.ts` serves `GET /geo/vk-photo/<sig>/<url>`
+behind the session, through `pages/outbound.ts`, images only; the URL is HMAC-signed with a per-process key, so only
+URLs that came in a VK answer are fetched. UI: `features/search/VkPhotos.tsx` (tile grid, newest / nearest order,
+dialog with links to the photo and its owner, «Точка на карте» moves the search point to the photo).
+
 ### Personal pages search
 
 `/search/pages` (`features/search/PagesSearchPage.tsx`): a nickname **or e-mail** → links to the person's pages and
@@ -743,7 +754,9 @@ memory, a timer writes the batch every 10 s through `ActivityRepo` (`deps.activi
 It tells who is working right now (when to deploy, whom to warn through the bot). ARCHITECTURE.md §4.3.
 Admin section «Система» (`/admin`, `features/admin/AdminPage.tsx`, `routers/admin.ts`): for `users.admin` (or the solo
 user) — `isAdmin` / `adminProcedure` in `trpc.ts` (others get `NOT_FOUND`, `admin.config` → `null`). Its first tool is
-the activity table. The entry is the `version X` label at the bottom of the expanded sidebar (plain text for
+the activity table; its rows have checkboxes and «Сообщение отмеченным» sends the admin's plain text to the marked
+users through the companion bot (`admin.message` → `deps.notifier`, limits in `@ft/shared` `admin.ts`; hidden when
+there is no notifier — solo modes; the log gets counts only, never the text). The entry is the `version X` label at the bottom of the expanded sidebar (plain text for
 non-admins; a wrench icon when the sidebar is compact). The page has two sections side by side in its header
 (`?section=`): «Система» (tools) and «Настройки» with tabs (`?tab=`) — a new admin tool or settings tab goes there.
 First settings tab — «Нативные токены API VK» (`features/admin/VkTokens.tsx`, `admin.vkTokens.*`, table `vk_tokens`,

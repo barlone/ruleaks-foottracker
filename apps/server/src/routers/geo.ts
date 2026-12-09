@@ -1,7 +1,12 @@
 import { isUrl } from '@ft/config';
 import { appConfig } from '../config.ts';
 import { GEO_ASSETS_PATH, GEO_TILES_PATH } from '../geo-files.ts';
-import { authedProcedure, router } from '../trpc.ts';
+import { TRPCError } from '@trpc/server';
+import { z } from 'zod';
+import { GEO_RADIUS_MAX_M } from '@ft/shared';
+import { activeProcedure, authedProcedure, router } from '../trpc.ts';
+import { VkError } from '../vk/pool.ts';
+import { searchVkPhotos } from '../vk/photos.ts';
 
 // Поиск по геоданным ([config] geo-search): настройки карты для браузера.
 
@@ -34,4 +39,29 @@ function clientConfig(): GeoClientConfig | null {
 export const geoRouter = router({
   /** null — раздел выключен. */
   config: authedProcedure.query(() => clientConfig()),
+
+  /** Есть ли «Фото ВК»: раздел включён и в пуле есть живые токены API VK (их ведёт администратор). */
+  vk: authedProcedure.query(async ({ ctx }) => ({ photos: geo.enabled && (await ctx.deps.vk.available()) })),
+
+  /**
+   * Фото ВК, снятые в круге (photos.search): до 1000 самых новых. В историю не пишется и на сервере не хранится —
+   * это чужие фотографии, а не записи утечек.
+   */
+  vkPhotos: activeProcedure
+    .input(z.object({
+      lat: z.number().min(-90).max(90),
+      lon: z.number().min(-180).max(180),
+      radius: z.number().int().min(1).max(GEO_RADIUS_MAX_M),
+    }))
+    .mutation(async ({ ctx, input, signal }) => {
+      if (!geo.enabled) throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
+      try {
+        return await searchVkPhotos(ctx.deps.vk, { lat: input.lat, lon: input.lon, radiusM: input.radius }, signal);
+      } catch (e) {
+        if (!(e instanceof VkError)) throw e;
+        // Отказ VK по самому запросу — в журнал целиком, пользователю — общий текст.
+        if (e.code === 'API') console.warn(`vk: photos.search — отказ VK: код ${e.apiCode} ${e.detail}`);
+        throw new TRPCError({ code: 'BAD_GATEWAY', message: `VK_${e.code}` });
+      }
+    }),
 });

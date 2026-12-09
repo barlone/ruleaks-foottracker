@@ -1,7 +1,10 @@
 import clsx from 'clsx';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { KeyRound } from 'lucide-react';
-import { Empty, Spinner } from '../../components/ui.tsx';
+import { useState } from 'react';
+import { KeyRound, Send } from 'lucide-react';
+import { ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX } from '@ft/shared';
+import { Button, Dialog, Empty, Spinner, Textarea } from '../../components/ui.tsx';
+import { toast } from '../../lib/toast.ts';
 import { tableCls } from '../../lib/listView.ts';
 import { trpc } from '../../lib/trpc.ts';
 import { ago, fmtDate } from '../../lib/format.ts';
@@ -51,7 +54,7 @@ export function AdminPage() {
       </header>
       {config.error && <Empty>{errorText(config.error)}</Empty>}
       {config.data === null && <Empty>{t('Раздел доступен только администратору.')}</Empty>}
-      {config.data && section === 'system' && <Activity enabled={config.data.activity} />}
+      {config.data && section === 'system' && <Activity enabled={config.data.activity} messaging={config.data.messaging} />}
       {config.data && section === 'settings' && (
         <>
           <nav className="flex gap-1 border-b border-line">
@@ -76,10 +79,21 @@ export function AdminPage() {
   );
 }
 
-function Activity({ enabled }: { enabled: boolean }) {
+function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean }) {
   // Таблица обновляется сама, пока раздел открыт и вкладка на виду.
   const list = trpc.admin.activity.useQuery(undefined, { enabled, refetchInterval: 10_000 });
   const rows = list.data ?? [];
+  // Отмеченные флажками — получатели сообщения через бота. Хранятся id: таблица пересортировывается при обновлении.
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [writing, setWriting] = useState(false);
+  const chosen = rows.filter((r) => picked.has(r.userId));
+  const all = rows.length > 0 && chosen.length === rows.length;
+  const toggle = (id: string) =>
+    setPicked((s) => {
+      const next = new Set(s);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const online = rows.filter((r) => Date.now() - new Date(r.seenAt).getTime() < ONLINE_MS).length;
 
   return (
@@ -92,6 +106,11 @@ function Activity({ enabled }: { enabled: boolean }) {
           </span>
         )}
         {list.isFetching && <Spinner />}
+        {messaging && !!rows.length && (
+          <Button size="sm" className="ml-auto" disabled={!chosen.length || chosen.length > ADMIN_MESSAGE_USERS_MAX} onClick={() => setWriting(true)}>
+            <Send size={14} /> {chosen.length ? t('Сообщение отмеченным: {n}', { n: chosen.length }) : t('Сообщение отмеченным')}
+          </Button>
+        )}
       </div>
       <p className="max-w-3xl text-sm text-dim">
         {t('Последняя операция каждого пользователя: кто работает прямо сейчас. «Был на сайте» — последний запрос открытой вкладки, включая фоновые; «Действие» — последняя операция самого пользователя.')}
@@ -106,6 +125,17 @@ function Activity({ enabled }: { enabled: boolean }) {
           <table className={tableCls.table}>
             <thead>
               <tr>
+                {messaging && (
+                  <th className={`${tableCls.th} w-8`}>
+                    <input
+                      type="checkbox"
+                      checked={all}
+                      onChange={() => setPicked(all ? new Set() : new Set(rows.map((r) => r.userId)))}
+                      title={all ? t('Снять все отметки') : t('Отметить всех')}
+                      className="cursor-pointer accent-[var(--color-mint)]"
+                    />
+                  </th>
+                )}
                 <th className={tableCls.th}>{t('Пользователь')}</th>
                 <th className={tableCls.th}>Telegram ID</th>
                 <th className={tableCls.th}>{t('Был на сайте')}</th>
@@ -118,6 +148,17 @@ function Activity({ enabled }: { enabled: boolean }) {
                 const here = Date.now() - new Date(r.seenAt).getTime() < ONLINE_MS;
                 return (
                   <tr key={r.userId} className="border-b border-line-soft last:border-0">
+                    {messaging && (
+                      <td className={`${tableCls.td} w-8`}>
+                        <input
+                          type="checkbox"
+                          checked={picked.has(r.userId)}
+                          onChange={() => toggle(r.userId)}
+                          aria-label={t('Отметить пользователя')}
+                          className="cursor-pointer accent-[var(--color-mint)]"
+                        />
+                      </td>
+                    )}
                     <td className={tableCls.td}>
                       <div className="flex items-center gap-2.5">
                         <span
@@ -139,6 +180,53 @@ function Activity({ enabled }: { enabled: boolean }) {
           </table>
         </div>
       )}
+      {writing && (
+        <MessageDialog
+          recipients={chosen.map((r) => ({ id: r.userId, name: r.displayName }))}
+          onClose={(sent) => {
+            setWriting(false);
+            if (sent) setPicked(new Set());
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+/** Сообщение отмеченным пользователям: уходит им в Telegram от бота-компаньона, простым текстом. */
+function MessageDialog({ recipients, onClose }: { recipients: { id: string; name: string }[]; onClose: (sent: boolean) => void }) {
+  const [text, setText] = useState('');
+  const send = trpc.admin.message.useMutation({
+    onSuccess: (r) => {
+      const lost = r.failed + r.missing;
+      if (lost) toast(t('Поставлено в очередь бота: {sent}, не удалось: {lost}', { sent: r.sent, lost }), 'error');
+      else toast(t('Сообщение поставлено в очередь бота: {n}', { n: r.sent }));
+      onClose(true);
+    },
+    onError: (e) => toast(errorText(e), 'error'),
+  });
+  const body = text.trim();
+  return (
+    <Dialog open onOpenChange={(v) => !v && !send.isPending && onClose(false)} title={t('Сообщение через бота')}>
+      <div className="space-y-4">
+        <div className="text-sm text-dim">
+          <span className="text-text">{recipients.length} {tn(recipients.length, 'получатель|получателя|получателей')}:</span>{' '}
+          {recipients.slice(0, 8).map((r) => r.name).join(', ')}
+          {recipients.length > 8 && ` ${t('и ещё {n}', { n: recipients.length - 8 })}`}
+        </div>
+        <Textarea autoFocus rows={7} maxLength={ADMIN_MESSAGE_MAX} value={text} onChange={(e) => setText(e.target.value)} placeholder={t('Текст сообщения')} />
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[11px] text-mute">
+            {t('Придёт в Telegram от бота простым текстом, без разметки.')} {text.length} / {ADMIN_MESSAGE_MAX}
+          </span>
+          <div className="flex shrink-0 gap-2">
+            <Button size="sm" variant="ghost" disabled={send.isPending} onClick={() => onClose(false)}>{t('Отмена')}</Button>
+            <Button size="sm" disabled={!body || send.isPending} onClick={() => send.mutate({ userIds: recipients.map((r) => r.id), text: body })}>
+              {send.isPending ? <Spinner /> : <Send size={14} />} {t('Отправить')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Dialog>
   );
 }

@@ -18,3 +18,5 @@ export * from './siteArchive.ts';
 export * from './shareTarget.ts';
 export * from './listSearch.ts';
 export * from './vkTokens.ts';
+export * from './admin.ts';
+export * from './vkPhotos.ts';

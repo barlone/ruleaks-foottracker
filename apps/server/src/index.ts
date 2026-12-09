@@ -15,6 +15,7 @@ import { startPlayerServer } from './player-server.ts';
 import { listSearchSteps } from './search/listSearch.ts';
 import { stepTaskHandler } from './tasks/steps.ts';
 import { startTasks, stopTasks } from './tasks/runner.ts';
+import { startActivity, stopActivity } from './activity.ts';
 import { makeCreateContext } from './trpc.ts';
 import { registerWorkerApi } from './worker-api.ts';
 import { appVersion, versionLine } from './version.ts';
@@ -86,6 +87,7 @@ registerArchiveFiles(app, deps);
 // Плеер WACZ: на проде nginx поддомена проксирует сюда /wacz/; в разработке — свой сервер плеера (ниже).
 if (deps.siteArchive && appConfig.siteArchive.playerUrl) registerWaczRoute(app, deps);
 // Длительные задания: исполнитель подхватывает и незавершённые задания прошлого запуска.
+startActivity(deps.activity, (m) => app.log.warn(m));
 const steps = [listSearchSteps(deps)];
 startTasks(deps, steps.map(stepTaskHandler), (m) => app.log.info(m));
 // Те же задания для внешних воркеров ([config] workers).
@@ -99,7 +101,7 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     if (exiting) return;
     exiting = true;
     app.log.info(`остановка по ${sig}`);
-    void stopTasks().finally(() => process.exit(0));
+    void Promise.allSettled([stopTasks(), stopActivity()]).finally(() => process.exit(0));
   });
 }
 

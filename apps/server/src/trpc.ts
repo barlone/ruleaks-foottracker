@@ -2,6 +2,7 @@ import type {} from '@fastify/cookie'; // аугментация типов req.
 import { initTRPC, TRPCError } from '@trpc/server';
 import type { CreateFastifyContextOptions } from '@trpc/server/adapters/fastify';
 import type { Access, User } from '@ft/shared';
+import { noteActivity } from './activity.ts';
 import { config } from './config.ts';
 import type { Deps } from './ports.ts';
 import { Conflict, VersionConflict } from './ports.ts';
@@ -86,8 +87,10 @@ const mapErrors = t.middleware(async ({ next }) => {
 export const publicProcedure = t.procedure.use(mapErrors);
 
 /** Нужна сессия. Чтение своих и расшаренных объектов доступно и без подписки. */
-export const authedProcedure = publicProcedure.use(({ ctx, next }) => {
+export const authedProcedure = publicProcedure.use(({ ctx, path, next }) => {
   if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED', message: 'NO_SESSION' });
+  // Отметка «пользователь работает» (user_activity) — в начале: долгая операция тоже работа.
+  noteActivity(ctx.user.id, path);
   return next({ ctx: { ...ctx, user: ctx.user } });
 });
 

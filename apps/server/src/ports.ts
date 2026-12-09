@@ -233,8 +233,22 @@ export interface UserRepo {
   findByTgId(tgId: string): Promise<Omit<User, 'access' | 'settings'> | null>;
   /** set — записать ключи, reset — убрать (вернуть значение по умолчанию). Ответ — полные настройки после изменения. */
   updateSettings(id: string, set: Record<string, unknown>, reset: string[]): Promise<UserSettings>;
-  /** Администратор бота (users.botadmin): ему можно привязывать общие воркеры. В памяти — никто. */
-  isBotAdmin(id: string): Promise<boolean>;
+  /** Администратор (users.admin): ему можно привязывать общие воркеры. В памяти — никто. */
+  isAdmin(id: string): Promise<boolean>;
+}
+
+/** Отметка активности пользователя: seenAt — последний запрос (любой), at / operation — последнее действие. */
+export interface ActivityMark {
+  userId: string;
+  seenAt: Date;
+  at: Date | null;
+  /** Имя процедуры tRPC; вход запроса сюда не попадает. */
+  operation: string | null;
+}
+
+/** Последняя активность пользователей (user_activity): по строке на пользователя. Пишет activity.ts пачками. */
+export interface ActivityRepo {
+  save(marks: ActivityMark[]): Promise<void>;
 }
 
 export interface SessionRepo {
@@ -558,6 +572,8 @@ export interface Deps {
   bot: BotBridge;
   /** Уведомления через бота; в соло-режимах бота нет — null. */
   notifier: UserNotifier | null;
+  /** Последняя активность пользователей; без [project-db] не ведётся — null. */
+  activity: ActivityRepo | null;
   /** Единственный пользователь соло-режима ([config] user-tg-id); при входе через бота — null. */
   soloUserId: string | null;
   gateway: SearchGateway;

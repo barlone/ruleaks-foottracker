@@ -606,7 +606,7 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   memory and reopened from the DB after a site restart, a result with an unexpected `seq` (a repeat after a lost
   answer) just gets the expected unit. `claim` is a long poll (≤ 25 s, woken by `wakeTasks` through `waitQueued`).
   A personal worker (`owner_id`) claims only its owner's tasks, a shared one (`owner_id NULL`) any — so only an admin
-  (`users.isBotAdmin`, or the solo user) pairs or revokes a shared one (`routers/workers.ts`: `config` → null when
+  (`users.isAdmin`, or the solo user) pairs or revokes a shared one (`routers/workers.ts`: `config` → null when
   off, `list`, `pair` → one-time code kept 10 min in memory by `adapters/worker-pairings.ts`, `revoke`).
   Routing: if a worker for the owner was seen within `WORKER_ONLINE_MS` (60 s), the task is queued with
   `site_after = now + 30 s` and the site's own runner (`claim(…, { site: true })`) skips it until then; a released
@@ -724,7 +724,7 @@ thumbnail re-fetches its URL and shows the HTTP status/type. The startup log and
 ### Users and tokens (auth = internal)
 
 Users and tokens live in the site DB (ARCHITECTURE.md §4.3): migration `20261128120000_users-tokens` — `users`
-(`tg_id`, `botadmin`, `tester_level`, `token_id` → `tokens.row_id`) and `tokens` (`token` uuid, `descr`, `disabled`,
+(`tg_id`, `admin`, `tester_level`, `token_id` → `tokens.row_id`) and `tokens` (`token` uuid, `descr`, `disabled`,
 `valid_to` date). No subscriptions: a valid token is full access (`PgUserAccess`, `adapters/postgres/access.ts`) — a
 token, not disabled, `valid_to` NULL or ≥ today UTC (inclusive); reasons «Токен не установлен», «Токен отключен
 администратором», «Срок действия токена истёк …». `InternalBridge` (`adapters/internal.ts`, the `BotBridge` port — the
@@ -736,6 +736,11 @@ Sharing (`share` of dossiers / investigations / lists) takes `target` — a @use
 Telegram ID (`parseShareTarget` in `@ft/shared` `shareTarget.ts`: digits only = ID, a Telegram nick never is;
 `findRecipient` in `notify/share.ts` → `BAD_SHARE_TARGET` / `USER_NOT_FOUND` / `USER_NOT_FOUND_TG_ID`). The bot creates
 the `users` row with no nick, which the site learns only at the first login, so the ID reaches users who never logged in.
+Last activity: `user_activity` (UNLOGGED, one row per user; migration `20261209120000_users-admin-activity`) —
+`seen_at` = last request of any kind, `at` / `operation` = last tRPC procedure the user ran (name only, never the
+input; job polls excluded — `POLL` in `apps/server/src/activity.ts`). `noteActivity` in `authedProcedure` marks it in
+memory, a timer writes the batch every 10 s through `ActivityRepo` (`deps.activity`, `null` without `[project-db]`).
+It tells who is working right now (when to deploy, whom to warn through the bot). ARCHITECTURE.md §4.3.
 Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
 `bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`
 of dossiers / investigations / lists calls `notify/share.ts` (`notifyShared`): new access or changed rights, in the

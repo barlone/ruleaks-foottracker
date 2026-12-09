@@ -10,13 +10,13 @@ import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 // Сам воркер сюда не ходит — его маршруты в worker-api.ts (/worker/v1).
 //   • личный воркер исполняет задания только своего владельца;
 //   • общий — задания любого пользователя, поэтому привязывает и отзывает его только администратор
-//     (users.botadmin; в соло-режимах — единственный пользователь): через общий воркер проходят токены шлюза всех.
+//     (users.admin; в соло-режимах — единственный пользователь): через общий воркер проходят токены шлюза всех.
 
 const notFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
 
 /** Может ли пользователь распоряжаться общими воркерами. */
 async function isAdmin(deps: Deps, userId: string): Promise<boolean> {
-  return deps.soloUserId === userId || (await deps.users.isBotAdmin(userId));
+  return deps.soloUserId === userId || (await deps.users.isAdmin(userId));
 }
 
 function view(w: WorkerRecord) {

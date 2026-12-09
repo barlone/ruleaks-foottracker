@@ -189,7 +189,7 @@ Nonce виден всем, кто видит экран или ссылку (QR-
 ### 4.3. Пользователи и токены в базе сайта (`auth = internal`)
 
 Сайт отделён от `pyruleaks-bot`: пользователи и токены живут в базе сайта (миграция `20261128120000_users-tokens`).
-`users` — `tg_id` (Telegram ID), `botadmin`, `tester_level`, `token_id` → `tokens.row_id`; `tokens` — `token` uuid
+`users` — `tg_id` (Telegram ID), `admin`, `tester_level`, `token_id` → `tokens.row_id`; `tokens` — `token` uuid
 UNIQUE, `descr`, `disabled`, `valid_to` date. Подписок нет: действующий токен — полный доступ. Действующий = есть, не
 `disabled`, `valid_to` пуст (бессрочно) или не раньше сегодняшнего дня по UTC (включительно)
 (`adapters/postgres/access.ts`, `PgUserAccess`).
@@ -201,6 +201,16 @@ UNIQUE, `descr`, `disabled`, `valid_to` date. Подписок нет: дейс�
 пользователю (`/set_token`, создаёт строку `users`), выдаёт ссылку входа только при действующем токене (`/webauth`) и
 рассылает уведомления сайта из очереди `bot_notifications` (миграция `20261128200000_bot-notifications`: строка +
 `NOTIFY bot_notifications`).
+
+Последняя активность — таблица `user_activity` (миграция `20261209120000_users-admin-activity`): по строке на
+пользователя, только последняя отметка. `seen_at` — последний запрос к сайту (любой, включая фоновые опросы открытой
+вкладки), `at` / `operation` — последнее действие самого пользователя: имя процедуры tRPC без входа запроса (опросы
+хода заданий — `*.job`, `*.current`, `*.recent`, `siteArchive.list`, `workers.list` — действием не считаются).
+По ней видно, кто сейчас работает: когда обновлять код и кого предупредить через бота. Таблица `UNLOGGED` (без WAL и
+реплик; после аварийной остановки PostgreSQL пуста) — таблиц в памяти, видимых и сайту, и боту, в PostgreSQL нет.
+Пишет `apps/server/src/activity.ts`: `noteActivity` в `authedProcedure` отмечает запрос в памяти, раз в 10 с отметки
+уходят одним запросом через порт `ActivityRepo` (`deps.activity`; без `[project-db]` — `null`, активность не ведётся),
+остаток — при штатной остановке. Запросы вне tRPC (`/scans`, `/geo`, файлы архивов) не отмечаются.
 
 Сайт пишет в очередь через порт `UserNotifier` (`deps.notifier`): `PgNotifier` (`adapters/postgres/notifications.ts`,
 вставка и `pg_notify` одним запросом), без `[project-db]` — `LogNotifier` (только журнал), в соло-режимах — `null`.
@@ -712,7 +722,7 @@ verification MOSINT): имя до @ по RFC 5322 без кавычек, дом�
   запросы несут `Authorization: Bearer <id>.<секрет>`. Отзыв привязки (`revoked_at`) — воркеру отвечают 401, и он
   останавливается.
 - *Личный и общий.* Личный воркер (`owner_id`) получает задания только своего владельца. Общий (`owner_id IS NULL`)
-  — любые, поэтому привязать и отозвать его может только администратор (`users.botadmin`; в соло-режимах —
+  — любые, поэтому привязать и отозвать его может только администратор (`users.admin`; в соло-режимах —
   единственный пользователь): через него проходят токены шлюза всех пользователей.
 - *Маршруты* (`worker-api.ts`, только POST с JSON; запрос с признаками браузера — `Origin`, `Sec-Fetch-Site`,
   cookie — отклоняется): `pair`, `hello` (версия, платформа, возможности, слоты → имя, `beatMs`), `claim`
@@ -1100,7 +1110,7 @@ RuLeaks.ArchiveBox (форк ArchiveBox в том же LXC, `D:\PyProjs\RuLeaksA
 `20261005120000_tags-dictionary.sql`:
 
 ```
-users(id, tg_id, display_name, username, settings jsonb, token_id, botadmin, tester_level)
+users(id, tg_id, display_name, username, settings jsonb, token_id, admin, tester_level)
 sessions(id_hash sha256, user_id, expires_at)                tokens(row_id, token uuid, descr, disabled, valid_to date)
 dossiers(id, uid, owner_id, kind, title, summary_md, visibility, cover_media_id, version, deleted_at, search_tsv)
 dossier_members(group_id, member_id, role_label)             dossier_items(id, dossier_id, type, data jsonb, source jsonb, position, media_id)

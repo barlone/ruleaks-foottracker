@@ -50,7 +50,7 @@ psql -h <host> -p <port> -U ruleaksfoottracker -d ruleaksfoottracker -f 002_init
 - `users`, `sessions` — пользователь = пользователь Telegram (`tg_id`); в сессии хранится только sha256 cookie.
   `users.settings` (jsonb) — индивидуальные настройки, только ключи со значением не по умолчанию.
   `tokens` — токены шлюза (`users.token_id` → `tokens.row_id`, `valid_to` — последний день доступа, NULL — бессрочно);
-  их и `users.botadmin` / `tester_level` ведёт бот `dsStalker-bot` (ARCHITECTURE.md §4.3).
+  их и `users.admin` / `tester_level` ведёт бот `dsStalker-bot` (ARCHITECTURE.md §4.3).
 - `dossiers` (+ `dossier_members`, `dossier_items`, `dossier_shares`), `media` — досье; элементы — jsonb `data`
   по типу и `source` с оценкой источника; дробная `position` для перетаскивания.
 - `search_jobs` — история поиска и снимки ответов шлюза (`pinned` — прикреплён к досье, `hidden_at` — очищен из истории).

@@ -41,7 +41,7 @@ export class MemoryUsers implements UserRepo {
     const u = this.byId.get(id);
     return u ? { ...u, settings: resolveUserSettings(this.settings.get(id)) } : null;
   }
-  async isBotAdmin() {
+  async isAdmin() {
     return false;
   }
   async findByUsername(username: string) {

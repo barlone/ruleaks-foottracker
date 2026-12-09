@@ -87,6 +87,8 @@ const SECTIONS = {
     'geo-search': bool(false),
     /** Раздел «Поиск личных страниц» (сервер опрашивает сайты из манифеста Sherlock; секция [pages-search]). */
     'pages-search': bool(true),
+    /** Раздел «Поиск по VK» (люди — users.search); виден, пока в пуле есть живые токены API VK. */
+    'vk-search': bool(true),
     /** Раздел «Поиск по Google» (перенос GHunt; аккаунт Google для запросов — секция [google-search]). */
     'google-search': bool(false),
     /** Раздел «Поиск по Email» (GHunt + MOSINT; ключи сервисов — секция [email-search]). */
@@ -369,7 +371,7 @@ export interface AppConfig {
   /** Внешние воркеры длительных заданий. gatewayUrl — адрес шлюза для них. */
   workers: { enabled: boolean; gatewayUrl: string };
   /** API VK: проверка нативных токенов в разделе администратора. */
-  vk: { apiUrl: string; timeoutMs: number; minIntervalMs: number };
+  vk: { apiUrl: string; timeoutMs: number; minIntervalMs: number; /** Раздел «Поиск по VK» включён. */ search: boolean };
   /** Поиск личных страниц по имени пользователя (манифест сайтов Sherlock). */
   pages: { enabled: boolean; timeoutMs: number; concurrency: number; sideEffectProbes: boolean };
   /** Поиск по Google (перенос GHunt). masterToken пуст — имитация с вымышленными данными. В браузер токен не уходит. */
@@ -569,7 +571,7 @@ export function loadConfig(): AppConfig {
       enabled: c.config.workers,
       gatewayUrl: (c.workers['gateway-url'].trim() || c.api['base-url']).replace(/\/+$/, ''),
     },
-    vk: { apiUrl: c['vk-api']['api-url'].replace(/\/+$/, ''), timeoutMs: c['vk-api']['timeout-sec'] * 1000, minIntervalMs: c['vk-api']['min-interval-ms'] },
+    vk: { apiUrl: c['vk-api']['api-url'].replace(/\/+$/, ''), timeoutMs: c['vk-api']['timeout-sec'] * 1000, minIntervalMs: c['vk-api']['min-interval-ms'], search: c.config['vk-search'] },
     pages: {
       enabled: c.config['pages-search'],
       timeoutMs: c['pages-search']['timeout-sec'] * 1000,

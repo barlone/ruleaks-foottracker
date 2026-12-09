@@ -1,7 +1,7 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
-import { ArrowUp, Asterisk, Cpu, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, Table2, UserSearch, Wrench } from 'lucide-react';
+import { ArrowUp, Asterisk, Cpu, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, Table2, UserSearch, Users, Wrench } from 'lucide-react';
 import { APP_VERSION, type Lang, type Theme } from '@ft/shared';
 import { trpc } from '../lib/trpc.ts';
 import { toasts } from '../lib/toast.ts';
@@ -15,13 +15,14 @@ import { Button, Dialog, Field, Segmented, Spinner } from './ui.tsx';
 import { WorkersDialog } from './Workers.tsx';
 
 // feature — раздел есть только если включён в config.ini (geo — [config] geo-search, pages — [config] pages-search,
-// email — [config] email-search, google — [config] google-search).
+// email — [config] email-search, google — [config] google-search, vk — [config] vk-search и живые токены API VK).
 const NAV = [
   { to: '/search', label: 'Поиск по атрибутам', icon: Search, hint: 'телефон · фио · документы' },
   { to: '/search/telegram', label: 'Поиск в Telegram', icon: Send, hint: 'комментарии · активность' },
   { to: '/search/pages', label: 'Поиск личных страниц', icon: UserSearch, hint: 'ник · соцсети · сайты', feature: 'pages' },
   { to: '/search/geo', label: 'Поиск по геоданным', icon: MapPin, hint: 'точка · радиус', feature: 'geo' },
   { to: '/search/google', label: 'Поиск по Google', icon: ScanSearch, hint: 'gaia id · drive · wi-fi', feature: 'google' },
+  { to: '/search/vk', label: 'Поиск по VK', icon: Users, hint: 'люди · дата · город', feature: 'vk' },
   { to: '/search/fuzzy', label: 'Нечёткий поиск', icon: Asterisk, hint: 'маски email и номеров' },
   // divider — линия-разделитель над пунктом (как граница шапки над первым): поиски, исследование адреса и рабочие
   // объекты — три группы. Если раздел Email выключен, остаётся одна линия — над «Досье».
@@ -229,7 +230,8 @@ function Sidebar() {
   const pages = trpc.pages.config.useQuery(undefined, { staleTime: Infinity });
   const google = trpc.google.config.useQuery(undefined, { staleTime: Infinity });
   const email = trpc.email.config.useQuery(undefined, { staleTime: Infinity });
-  const features = { geo: !!geo.data, pages: !!pages.data, google: !!google.data, email: !!email.data };
+  const vk = trpc.vk.config.useQuery(undefined, { staleTime: 60_000 });
+  const features = { geo: !!geo.data, pages: !!pages.data, google: !!google.data, email: !!email.data, vk: !!vk.data };
   const nav = NAV.filter((n) => !('feature' in n) || features[n.feature]);
   const user = me.data!;
   const userOpen = useStore(userDialog);

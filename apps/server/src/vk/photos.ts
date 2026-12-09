@@ -18,7 +18,7 @@ export const VK_PHOTO_PATH = '/geo/vk-photo';
 const key = randomBytes(32);
 const sign = (url: string) => createHmac('sha256', key).update(url).digest('base64url');
 
-function proxied(url: string): string {
+export function proxied(url: string): string {
   return `${VK_PHOTO_PATH}/${sign(url)}/${Buffer.from(url).toString('base64url')}`;
 }
 

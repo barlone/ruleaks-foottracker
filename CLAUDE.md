@@ -411,6 +411,20 @@ also dots on the map (`GeoPicker` `marks` / `activeMark` / `onMark`: a geojson s
 click on a dot opens that photo instead of moving the search point, a hovered tile or the open photo is highlighted;
 the open-photo key lives in `GeoSearchPage`.
 
+### VK search
+
+`/search/vk` («Поиск по VK», `features/search/VkSearchPage.tsx`, `routers/vk.ts`, `apps/server/src/vk/people.ts`,
+`@ft/shared` `vkPeople.ts`): people search of the old desktop d.s.Stalker (`D:\Projects\DSStalker\SRCs\svkapi.pas`,
+`SearchUsers`) — `users.search` through the token pool: `q` (name), optional `birth_day` / `birth_month` /
+`birth_year` (independent parts, `vkPeopleProblem` validates) and `hometown`; fields
+`nickname,bdate,photo_100,contacts,city,country`, `count = 1000` (VK gives no more per query). `vk.config` is `null`
+when `[config] vk-search = false` (default `true`) or the pool has no usable tokens — the nav item hides (asked
+every minute). `vk.people` is an `activeProcedure` mutation; nothing is stored (no history, no snapshot), the result
+lives in the page. Avatars go through `/geo/vk-photo` (`proxied` from `vk/photos.ts`; VK's placeholder pictures are
+dropped). The page sorts (VK order / date of birth / last name), links a person to the attribute search
+(«Фамилия Имя [дата]») and adds marked pages to a dossier's «Соцсети» via `AddPagesDialog`. The diag log line
+carries counts and which refinements were set, never the name. Not run against live VK (blocked on the dev machine).
+
 ### Personal pages search
 
 `/search/pages` (`features/search/PagesSearchPage.tsx`): a nickname **or e-mail** → links to the person's pages and

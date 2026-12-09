@@ -2,6 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX, isUuid, maskVkToken, newId, parseVkToken, VK_NOTE_MAX, type VkTokenView } from '@ft/shared';
 import { flushActivity } from '../activity.ts';
+import { forgetDiag } from '../diag.ts';
 import { appConfig } from '../config.ts';
 import type { Deps, VkTokenRecord } from '../ports.ts';
 import { checkVkToken } from '../vk/check.ts';
@@ -146,6 +147,24 @@ export const adminRouter = router({
       }
       console.log(`сообщение администратора ${ctx.user.id}: в очередь бота — ${sent}, не удалось — ${failed}, нет пользователя — ${missing}`);
       return { sent, failed, missing };
+    }),
+
+  /**
+   * Подробная диагностика в журнал для отмеченных пользователей (diag.ts): ключ diag в users.settings.
+   * Ответ — скольким записано.
+   */
+  setDiag: adminProcedure
+    .input(z.object({ userIds: z.array(z.string().max(64)).min(1).max(ADMIN_MESSAGE_USERS_MAX), on: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      let changed = 0;
+      for (const id of new Set(input.userIds)) {
+        if (!isUuid(id) || !(await ctx.deps.users.get(id))) continue;
+        await ctx.deps.users.updateSettings(id, input.on ? { diag: true } : {}, input.on ? [] : ['diag']);
+        forgetDiag(id);
+        changed++;
+        console.log(`диагностика ${input.on ? 'включена' : 'выключена'} пользователю ${id} администратором ${ctx.user.id}`);
+      }
+      return { changed };
     }),
 
   vkTokens: vkTokensRouter,

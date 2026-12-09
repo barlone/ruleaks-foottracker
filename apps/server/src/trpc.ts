@@ -2,7 +2,8 @@ import type {} from '@fastify/cookie'; // аугментация типов req.
 import { initTRPC, TRPCError } from '@trpc/server';
 import type { CreateFastifyContextOptions } from '@trpc/server/adapters/fastify';
 import type { Access, User } from '@ft/shared';
-import { noteActivity } from './activity.ts';
+import { isPollPath, noteActivity } from './activity.ts';
+import { diagLog } from './diag.ts';
 import { config } from './config.ts';
 import type { Deps } from './ports.ts';
 import { Conflict, VersionConflict } from './ports.ts';
@@ -91,7 +92,15 @@ export const authedProcedure = publicProcedure.use(({ ctx, path, next }) => {
   if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED', message: 'NO_SESSION' });
   // Отметка «пользователь работает» (user_activity) — в начале: долгая операция тоже работа.
   noteActivity(ctx.user.id, path);
-  return next({ ctx: { ...ctx, user: ctx.user } });
+  const user = ctx.user;
+  if (!user.settings.diag) return next({ ctx: { ...ctx, user } });
+  // Диагностика включена администратором: имя процедуры, время и исход — без входных данных.
+  const started = Date.now();
+  return next({ ctx: { ...ctx, user } }).then((r) => {
+    // Удачные фоновые опросы (ход задания раз в секунду) журнал не засоряют.
+    if (!r.ok || !isPollPath(path)) diagLog(user.id, `${path} — ${Date.now() - started} мс, ${r.ok ? 'ok' : `${r.error.code} ${r.error.message.slice(0, 200)}`}`);
+    return r;
+  });
 });
 
 /** Нужна активная подписка: поиск и любые изменения. */

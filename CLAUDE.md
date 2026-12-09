@@ -763,7 +763,13 @@ Admin section «Система» (`/admin`, `features/admin/AdminPage.tsx`, `rou
 user) — `isAdmin` / `adminProcedure` in `trpc.ts` (others get `NOT_FOUND`, `admin.config` → `null`). Its first tool is
 the activity table; its rows have checkboxes and «Сообщение отмеченным» sends the admin's plain text to the marked
 users through the companion bot (`admin.message` → `deps.notifier`, limits in `@ft/shared` `admin.ts`; hidden when
-there is no notifier — solo modes; the log gets counts only, never the text). The entry is the `version X` label at the bottom of the expanded sidebar (plain text for
+there is no notifier — solo modes; the log gets counts only, never the text). «Включить / Выключить диагностику»
+(`admin.setDiag`) sets `settings.diag` of the marked users (a «диагностика» tag in the row): detailed logging for
+that user only — `apps/server/src/diag.ts`. `UserSettingsPatch` omits `diag`, so a user cannot set it. With it
+on, lines prefixed `diag <user id> |` carry every tRPC procedure of the user (name, time, outcome — never the input;
+successful polls skipped), the per-minute list-search time report (not logged at all otherwise) and the VK
+`photos.search` answer shape. In a request use `ctx.user.settings.diag`, in background work `diagOn(deps, userId)`
+(cached 30 s); new verbose logging belongs behind it. The entry is the `version X` label at the bottom of the expanded sidebar (plain text for
 non-admins; a wrench icon when the sidebar is compact). The page has two sections side by side in its header
 (`?section=`): «Система» (tools) and «Настройки» with tabs (`?tab=`) — a new admin tool or settings tab goes there.
 First settings tab — «Нативные токены API VK» (`features/admin/VkTokens.tsx`, `admin.vkTokens.*`, table `vk_tokens`,

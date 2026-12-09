@@ -214,6 +214,12 @@ const en: Record<string, string> = {
   'Текст сообщения': 'Message text',
   'и ещё {n}': 'and {n} more',
   'получатель|получателя|получателей': 'recipient|recipients',
+  'Включить диагностику': 'Turn diagnostics on',
+  'Выключить диагностику': 'Turn diagnostics off',
+  'Диагностика включена: {n}': 'Diagnostics turned on: {n}',
+  'Диагностика выключена: {n}': 'Diagnostics turned off: {n}',
+  'Подробная диагностика в журнал сервера для отмеченных пользователей: время каждой операции, отчёты поиска списком, ответы VK': 'Detailed diagnostics in the server log for the selected users: the time of every operation, list search reports, VK answers',
+  'диагностика': 'diagnostics',
 };
 
 export default en;

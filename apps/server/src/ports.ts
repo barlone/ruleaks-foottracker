@@ -265,6 +265,8 @@ export interface ActivityRow {
   seenAt: string;
   at: string | null;
   operation: string | null;
+  /** Включена ли пользователю подробная диагностика в журнал (users.settings.diag). */
+  diag: boolean;
 }
 
 export interface SessionRepo {

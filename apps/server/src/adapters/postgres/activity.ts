@@ -24,14 +24,15 @@ export class PgActivity implements ActivityRepo {
 
   async list(): Promise<ActivityRow[]> {
     // По строке на пользователя — больше, чем пользователей, не бывает; предел — на всякий случай.
-    const r = await this.db.query<{ user_id: string; tg_id: string; display_name: string; username: string | null; seen_at: Date; at: Date | null; operation: string | null }>(
-      `SELECT a.user_id, u.tg_id::text, u.display_name, u.username, a.seen_at, a.at, a.operation
+    const r = await this.db.query<{ user_id: string; tg_id: string; display_name: string; username: string | null; seen_at: Date; at: Date | null; operation: string | null; diag: boolean }>(
+      `SELECT a.user_id, u.tg_id::text, u.display_name, u.username, a.seen_at, a.at, a.operation,
+              coalesce(u.settings->'diag' = 'true'::jsonb, false) AS diag
        FROM user_activity a JOIN users u ON u.id = a.user_id
        ORDER BY a.seen_at DESC LIMIT 1000`,
     );
     return r.rows.map((x) => ({
       userId: x.user_id, tgId: x.tg_id, displayName: x.display_name, username: x.username,
-      seenAt: x.seen_at.toISOString(), at: x.at?.toISOString() ?? null, operation: x.operation,
+      seenAt: x.seen_at.toISOString(), at: x.at?.toISOString() ?? null, operation: x.operation, diag: x.diag,
     }));
   }
 }

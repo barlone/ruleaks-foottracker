@@ -5,6 +5,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { GEO_RADIUS_MAX_M, VK_PHOTO_DATE_RE } from '@ft/shared';
 import { activeProcedure, authedProcedure, router } from '../trpc.ts';
+import { diagLog } from '../diag.ts';
 import { VkError } from '../vk/pool.ts';
 import { searchVkPhotos } from '../vk/photos.ts';
 
@@ -59,7 +60,7 @@ export const geoRouter = router({
     .mutation(async ({ ctx, input, signal }) => {
       if (!geo.enabled) throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
       try {
-        return await searchVkPhotos(ctx.deps.vk, { lat: input.lat, lon: input.lon, radiusM: input.radius, from: input.from, to: input.to }, signal, (m) => console.log(m));
+        return await searchVkPhotos(ctx.deps.vk, { lat: input.lat, lon: input.lon, radiusM: input.radius, from: input.from, to: input.to }, signal, ctx.user.settings.diag ? (m) => diagLog(ctx.user.id, m) : undefined);
       } catch (e) {
         if (!(e instanceof VkError)) throw e;
         // Отказ VK по самому запросу — в журнал целиком, пользователю — общий текст.

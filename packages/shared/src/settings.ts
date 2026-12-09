@@ -4,6 +4,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   theme: 'dark',
   lang: 'ru',
   listSearchPresets: [],
+  diag: false,
 };
 
 /** Записанные ключи → полные настройки. Ключ, не прошедший схему (устарел, сменился тип), считается не заданным. */

@@ -93,10 +93,15 @@ export const UserSettings = z.object({
   theme: Theme,
   lang: Lang,
   listSearchPresets: z.array(ListSearchPreset).max(LIST_SEARCH_PRESETS_MAX),
+  /** Подробная диагностика в журнал сервера. Включает администратор (admin.setDiag), не сам пользователь. */
+  diag: z.boolean(),
 });
 
-/** Изменение настроек: только переданные ключи, остальные остаются как есть. */
-export const UserSettingsPatch = UserSettings.partial().strict();
+/**
+ * Изменение настроек самим пользователем: только переданные ключи, остальные остаются как есть.
+ * diag сюда не входит — его меняет только администратор.
+ */
+export const UserSettingsPatch = UserSettings.omit({ diag: true }).partial().strict();
 
 export const User = z.object({
   id: Id,

@@ -18,6 +18,9 @@ const FLUSH_MS = 10_000;
  */
 const POLL = /\.(job|current|recent|config)$|^(siteArchive|workers)\.list$|^admin\.activity$|^auth\./;
 
+/** Фоновый или служебный запрос страницы, а не действие пользователя. */
+export const isPollPath = (path: string) => POLL.test(path);
+
 /** Имя процедуры приходит из адреса запроса: в базу — только похожее на имя. */
 const NAME = /^[\w.]{1,100}$/;
 

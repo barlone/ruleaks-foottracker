@@ -13,6 +13,7 @@ import {
   GATEWAY_BAD_PARAMS, GatewayResult, execGatewayWork, gatewayContext,
   type GatewayCall, type GatewayContext, type GatewayWork,
 } from '../tasks/gatewayWork.ts';
+import { diagLog, diagOn } from '../diag.ts';
 import { WORKER_ONLINE_MS } from '../tasks/remote.ts';
 import { abortTask, wakeTasks } from '../tasks/runner.ts';
 import type { StepEnd, StepFailed, StepHandler, StepRun, StepUnit } from '../tasks/steps.ts';
@@ -142,6 +143,8 @@ class ListSearchRun implements StepRun {
   fails = 0;
   private spent = zeroSpent();
   private reportedAt = Date.now();
+  /** Пишется ли отчёт о затратах времени: диагностика у владельца задания (diag.ts), перечитывается на каждом шаге. */
+  private diag = false;
   /** Счётчики клиента шлюза на момент прошлого отчёта. */
   private gatewayWas: GatewayStats | null = null;
   /** Когда закончился прошлый шаг: до начала следующего идёт запись хода. */
@@ -182,7 +185,8 @@ class ListSearchRun implements StepRun {
   }
 
   /**
-   * Отчёт в журнал о том, на что ушло время с прошлого отчёта: раз в REPORT_MS и в конце задания. По нему видно,
+   * Отчёт в журнал (только при включённой диагностике владельца) о том, на что ушло время с прошлого отчёта: раз в
+   * REPORT_MS и в конце задания. По нему видно,
    * что держит поиск — интервал шлюза, сами запросы, свёртка или запись в базу. Счётчики шлюза — по токену
    * владельца: его поиски со страниц сайта за это время тоже в них.
    */
@@ -212,7 +216,8 @@ class ListSearchRun implements StepRun {
       `запись хода ${sec(t.save)}`,
       `${t.exec ? 'прочее' : 'ожидание воркера и запись хода'} ${sec(Math.max(0, other))}`,
     ];
-    console.log(parts.join(' | '));
+    // Отчёт — подробная диагностика: только если администратор включил её владельцу задания.
+    if (this.diag) diagLog(this.task.ownerId, parts.join(' | '));
     this.spent = zeroSpent();
     this.reportedAt = now;
     this.gatewayWas = g;
@@ -220,6 +225,7 @@ class ListSearchRun implements StepRun {
 
   async apply(seq: number, result: unknown): Promise<StepEnd | null> {
     const end = await this.applyStep(seq, result);
+    this.diag = await diagOn(this.deps, this.task.ownerId);
     this.report(end !== null || this.v.done >= this.rows.length);
     this.stepEndedAt = Date.now();
     return end;

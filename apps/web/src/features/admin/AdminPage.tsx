@@ -1,9 +1,9 @@
 import clsx from 'clsx';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
-import { KeyRound, Send } from 'lucide-react';
+import { Bug, KeyRound, Send } from 'lucide-react';
 import { ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX } from '@ft/shared';
-import { Button, Dialog, Empty, Spinner, Textarea } from '../../components/ui.tsx';
+import { Button, Dialog, Empty, Spinner, Tag, Textarea } from '../../components/ui.tsx';
 import { toast } from '../../lib/toast.ts';
 import { tableCls } from '../../lib/listView.ts';
 import { trpc } from '../../lib/trpc.ts';
@@ -87,6 +87,16 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [writing, setWriting] = useState(false);
   const chosen = rows.filter((r) => picked.has(r.userId));
+  const utils = trpc.useUtils();
+  // Подробная диагностика в журнал сервера: у всех отмеченных включена — кнопка выключает, иначе включает.
+  const diagOff = chosen.length > 0 && chosen.every((r) => r.diag);
+  const setDiag = trpc.admin.setDiag.useMutation({
+    onSuccess: (r, input) => {
+      toast(input.on ? t('Диагностика включена: {n}', { n: r.changed }) : t('Диагностика выключена: {n}', { n: r.changed }));
+      void utils.admin.activity.invalidate();
+    },
+    onError: (e) => toast(errorText(e), 'error'),
+  });
   const all = rows.length > 0 && chosen.length === rows.length;
   const toggle = (id: string) =>
     setPicked((s) => {
@@ -106,8 +116,19 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
           </span>
         )}
         {list.isFetching && <Spinner />}
+        {!!rows.length && (
+          <Button
+            size="sm"
+            className="ml-auto"
+            disabled={!chosen.length || setDiag.isPending}
+            title={t('Подробная диагностика в журнал сервера для отмеченных пользователей: время каждой операции, отчёты поиска списком, ответы VK')}
+            onClick={() => setDiag.mutate({ userIds: chosen.map((r) => r.userId), on: !diagOff })}
+          >
+            <Bug size={14} /> {diagOff ? t('Выключить диагностику') : t('Включить диагностику')}
+          </Button>
+        )}
         {messaging && !!rows.length && (
-          <Button size="sm" className="ml-auto" disabled={!chosen.length || chosen.length > ADMIN_MESSAGE_USERS_MAX} onClick={() => setWriting(true)}>
+          <Button size="sm" disabled={!chosen.length || chosen.length > ADMIN_MESSAGE_USERS_MAX} onClick={() => setWriting(true)}>
             <Send size={14} /> {chosen.length ? t('Сообщение отмеченным: {n}', { n: chosen.length }) : t('Сообщение отмеченным')}
           </Button>
         )}
@@ -125,7 +146,7 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
           <table className={tableCls.table}>
             <thead>
               <tr>
-                {messaging && (
+                {rows.length > 0 && (
                   <th className={`${tableCls.th} w-8`}>
                     <input
                       type="checkbox"
@@ -148,7 +169,7 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
                 const here = Date.now() - new Date(r.seenAt).getTime() < ONLINE_MS;
                 return (
                   <tr key={r.userId} className="border-b border-line-soft last:border-0">
-                    {messaging && (
+                    {rows.length > 0 && (
                       <td className={`${tableCls.td} w-8`}>
                         <input
                           type="checkbox"
@@ -167,6 +188,7 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
                         />
                         <span className="font-semibold">{r.displayName}</span>
                         {r.username && <span className="font-mono text-xs text-mute">@{r.username}</span>}
+                        {r.diag && <Tag tone="warn" className="whitespace-nowrap">{t('диагностика')}</Tag>}
                       </div>
                     </td>
                     <td className={`${tableCls.td} font-mono text-xs text-dim`}>{r.tgId}</td>

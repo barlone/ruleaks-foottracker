@@ -28,6 +28,11 @@ const BEAT_MS = 20_000;
 const POLL_MS = 15_000;
 /** Столько подхватов подряд без продвижения — задание роняет исполнитель: оно останавливается. */
 export const MAX_ATTEMPTS = 5;
+/**
+ * Через сколько после сбоя по ходу работы (ошибка базы, исключение обработчика) задание подхватят заново: аренда
+ * укорачивается до этого срока. Сбой — не итог: повтор идёт с записанного хода и считается в attempts.
+ */
+export const RETRY_MS = 5_000;
 /** Чем заканчивается такое задание. */
 export const TOO_MANY_ATTEMPTS = 'Задание остановлено: оно несколько раз подряд прерывалось сбоем сервера';
 /** Сколько stopTasks ждёт, пока обработчики остановятся сами. */
@@ -52,7 +57,11 @@ export type TaskOutcome =
 
 export interface TaskHandler {
   readonly kind: string;
-  /** Идёт с записанного хода (task.progress) до конца или до signal. Исключение — задание failed. */
+  /**
+   * Идёт с записанного хода (task.progress) до конца или до signal. Исключение — сбой, а не итог: задание подхватят
+   * заново через RETRY_MS и повторят последний шаг (больше MAX_ATTEMPTS раз подряд — failed). Отказ, после которого
+   * повторять незачем (нет прав, нет списка), обработчик возвращает сам как { state: 'failed' }.
+   */
   run(task: Task, ctl: TaskControl): Promise<TaskOutcome>;
   /** Сообщение владельцу в Telegram об итоге (done / failed) на его языке; null — не сообщать. */
   notification?(task: Task, end: { state: 'done' | 'failed'; progress: unknown }, lang: Lang): BotNotification | null;
@@ -157,6 +166,12 @@ class Runner {
   }
 
   private launch(task: Task) {
+    // Своё же задание с истёкшей арендой: база была недоступна дольше аренды, продления не прошли, а обработчик
+    // жив. Захват аренду уже продлил — второй обработчик под тем же именем (запись хода его бы не отличила) не нужен.
+    if (this.active.has(task.id)) {
+      this.log(`задание ${task.kind} ${task.id}: аренда истекала, обработчик на месте — работа продолжается`);
+      return;
+    }
     const run: Running = { ctrl: new AbortController(), stop: null, finished: Promise.resolve() };
     this.active.set(task.id, run);
     this.log(`задание ${task.kind} ${task.id}: ${task.attempts ? `подхвачено после сбоя исполнителя (подряд: ${task.attempts})` : 'взято в работу'}`);
@@ -191,7 +206,7 @@ class Runner {
     // перехватят и следующая запись хода ответит lost.
     const timer = setInterval(() => void beat().catch((e) => this.log(`задание ${task.kind} ${task.id}: аренда не продлена — ${errorLine(e)}`)), BEAT_MS);
 
-    let out: TaskOutcome;
+    let out: TaskOutcome | null = null;
     try {
       // Первое продление — до работы: задание могли отменить, пока оно ждало исполнителя после сбоя.
       await beat();
@@ -205,9 +220,19 @@ class Runner {
     } catch (e) {
       this.log(`задание ${task.kind} ${task.id}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       alert(`task:${task.kind}`, `Задание ${task.kind} прервалось: ${errorLine(e)}`);
-      out = { state: 'failed', error: 'Задание прервалось из-за ошибки на сервере', progress: saved };
+      // Исключение при остановке (отмена, выход сервера) — та же остановка.
+      if (run.stop) out = { state: 'stopped', progress: saved };
     } finally {
       clearInterval(timer);
+    }
+
+    if (!out) {
+      // Сбой по ходу работы — чаще всего один неудавшийся запрос к базе. Итогом он не становится: задание остаётся
+      // running за этим исполнителем с короткой арендой, его подхватят заново (attempts + 1) и повторят последний шаг.
+      // Не продлилась и эта аренда (база недоступна) — истечёт прежняя.
+      await this.deps.tasks.beat(task.id, this.id, RETRY_MS).catch(() => {});
+      this.log(`задание ${task.kind} ${task.id}: повтор после сбоя через ${RETRY_MS / 1000} с`);
+      return;
     }
 
     if (out.state === 'stopped') {

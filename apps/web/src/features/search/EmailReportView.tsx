@@ -463,6 +463,8 @@ function HunterPerson({ e }: { e: HunterEmail }) {
 }
 
 function HunterView({ hunter: h }: { hunter: HunterDomain }) {
+  // По значению, не по ссылке: после JSON target — отдельный объект, а не элемент emails.
+  const others = h.emails.filter((e) => e.value !== h.target?.value);
   return (
     <div className="space-y-3">
       <div className="divide-y divide-line-soft">
@@ -480,10 +482,10 @@ function HunterView({ hunter: h }: { hunter: HunterDomain }) {
         {h.links.length > 0 && <Row label={t('Соцсети')}>{h.links.map((l) => <span key={l.url} className="mr-3"><Ext href={l.url}>{l.label}</Ext></span>)}</Row>}
         <Row label={t('Сам адрес')}>{h.target ? <HunterPerson e={h.target} /> : <None>{t('в выборке Hunter его нет')}</None>}</Row>
       </div>
-      {h.emails.filter((e) => e !== h.target).length > 0 && (
+      {others.length > 0 && (
         <details open>
-          <summary className="cursor-pointer font-mono text-xs text-dim hover:text-text">{t('Другие адреса домена ({n})', { n: h.emails.length - (h.target ? 1 : 0) })}</summary>
-          <div className="divide-y divide-line-soft">{h.emails.filter((e) => e !== h.target).map((e) => <HunterPerson key={e.value} e={e} />)}</div>
+          <summary className="cursor-pointer font-mono text-xs text-dim hover:text-text">{t('Другие адреса домена ({n})', { n: others.length })}</summary>
+          <div className="divide-y divide-line-soft">{others.map((e) => <HunterPerson key={e.value} e={e} />)}</div>
         </details>
       )}
     </div>

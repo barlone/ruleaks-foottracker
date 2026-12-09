@@ -366,7 +366,8 @@ export function listRowPasses(cells: Readonly<Record<string, string>>, checks: r
 //   3. строки, ставшие совместимыми после слияний, объединяются.
 // Сравниваются значения, а не строки (attrValueKey): паспорт и ИНН — без разделителей, телефон — 7XXXXXXXXXX,
 // текст — без регистра; ФИО совпадают и тогда, когда одно — начало другого («Иванов Иван» и «Иванов Иван Иванович»),
-// даты — в любом из написаний. В колонку-атрибут пишется самое частое значение (у ФИО — самое полное).
+// но строка сравнивается по самым полным своим написаниям: «Иванов», уже вошедший в строку «Иванов Иван», не делает
+// её совместимой со строкой «Иванов Пётр»; даты — в любом из написаний. В колонку-атрибут пишется самое частое значение (у ФИО — самое полное).
 
 interface Variant {
   key: string;
@@ -415,6 +416,24 @@ function addVariants(into: Variant[], from: readonly Variant[]): void {
   }
 }
 
+/**
+ * Варианты значения, по которым строка сравнивается с другими. У ФИО неполное написание («Иванов»), когда в строке
+ * есть более полное с тем же началом («Иванов Иван»), не в счёт: оно — начало любого «Иванов …» и связало бы строку
+ * с чужой («Иванов Пётр»). Сравнение идёт по самым полным написаниям.
+ */
+function decisive(field: LeakField, list: readonly Variant[]): readonly Variant[] {
+  if (field !== 'names' || list.length < 2) return list;
+  const tokens = list.map((v) => nameTokens(v.key));
+  return list.filter((_v, i) => !tokens.some((t, j) => j !== i && t.length > tokens[i]!.length && tokens[i]!.every((w, k) => w === t[k])));
+}
+
+/** Сколько слов в самом полном ФИО записи: записи с полным ФИО разбираются раньше записей с одной фамилией. */
+function nameWords(g: Group, cols: readonly ListResultColumn[]): number {
+  let n = 0;
+  for (const c of cols) if (!c.multi && c.field === 'names') for (const v of g.scalar.get(c.id) ?? []) n = Math.max(n, nameTokens(v.key).length);
+  return n;
+}
+
 /** Сколько колонок-атрибутов совпало; -1 — есть колонка, где значения у обоих есть и они разные. */
 function shared(a: Group, b: Group, cols: readonly ListResultColumn[]): number {
   let n = 0;
@@ -422,7 +441,8 @@ function shared(a: Group, b: Group, cols: readonly ListResultColumn[]): number {
     if (c.multi) continue;
     const [x, y] = [a.scalar.get(c.id), b.scalar.get(c.id)];
     if (!x?.length || !y?.length) continue;
-    if (!x.some((p) => y.some((q) => sameValue(c.field, p.key, q.key)))) return -1;
+    const [dx, dy] = [decisive(c.field, x), decisive(c.field, y)];
+    if (!dx.some((p) => dy.some((q) => sameValue(c.field, p.key, q.key)))) return -1;
     n++;
   }
   return n;
@@ -483,8 +503,10 @@ export function aggregateLeakTuples(leaks: readonly LeakCard[], cols: readonly L
     const g = groupOf(t, cols);
     if (g) tuples.push(g);
   }
-  // Сначала самые определённые записи: к ним потом присоединяются остальные. Сортировка устойчивая.
-  tuples.sort((a, b) => b.scalar.size - a.scalar.size);
+  // Сначала самые определённые записи: к ним потом присоединяются остальные; при равенстве — с более полным ФИО
+  // (запись с одной фамилией выбирает строку, когда все полные имена уже разобраны). Сортировка устойчивая.
+  const words = new Map(tuples.map((g) => [g, nameWords(g, cols)]));
+  tuples.sort((a, b) => b.scalar.size - a.scalar.size || words.get(b)! - words.get(a)!);
 
   const groups: Group[] = [];
   for (const t of tuples) {

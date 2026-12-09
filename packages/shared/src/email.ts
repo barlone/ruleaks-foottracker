@@ -177,7 +177,8 @@ export function emailDomainTypo(domain: string): string | null {
   const d = domain.toLowerCase();
   if (emailDomainInfo(d).kind !== 'corporate') return null;
   const dot = d.lastIndexOf('.');
-  const tld = TLD_TYPOS[d.slice(dot + 1)];
+  const zone = d.slice(dot + 1);
+  const tld = Object.hasOwn(TLD_TYPOS, zone) ? TLD_TYPOS[zone] : undefined;
   const fixed = tld ? `${d.slice(0, dot + 1)}${tld}` : d;
   if (fixed !== d && emailDomainInfo(fixed).kind !== 'corporate') return fixed;
   let best: string | null = null;

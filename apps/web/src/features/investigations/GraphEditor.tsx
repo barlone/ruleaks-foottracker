@@ -258,8 +258,18 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
   // dirty снимается, только если с момента отправки ничего не менялось.
   const editSeq = useRef(0);
   const sentSeq = useRef(0);
-  // Сервер отверг версию: местная копия устарела — при следующем ответе берём граф с сервера.
+  // Сервер отверг версию: местная копия устарела — берём граф с сервера. Счётчик заставляет эффект приёма версии
+  // сработать, даже если новая версия уже лежит в пропсах (пришла, пока граф был изменён) и повторная загрузка
+  // ничего не поменяла.
   const conflict = useRef(false);
+  const [conflicts, setConflicts] = useState(0);
+  // Номер правки, сохранение которой сервер отверг: тот же граф повторно не отправляется — только после новой
+  // правки (иначе отказ по содержимому, истёкшая сессия или недоступный сервер крутили бы запросы и сообщения по кругу).
+  const failedSeq = useRef(-1);
+  // Идущее сохранение и последнее состояние — для сохранения при уходе со страницы (см. эффект ниже).
+  const inFlight = useRef<Promise<unknown> | null>(null);
+  const latest = useRef({ nodes, edges, dirty, editable });
+  latest.current = { nodes, edges, dirty, editable };
   const rf = useReactFlow<EntityNode, RelEdge>();
   const navigate = useNavigate();
   const utils = trpc.useUtils();
@@ -288,12 +298,15 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
     onSuccess: (inv) => {
       versionRef.current = inv.version;
       utils.investigations.get.setData({ id: investigationId }, inv);
+      failedSeq.current = -1;
       if (sentSeq.current === editSeq.current) setDirty(false);
     },
     onError: (e) => {
       toast(errorText(e), 'error');
+      failedSeq.current = sentSeq.current;
       if (errorCode(e) === 'VERSION_CONFLICT') {
         conflict.current = true;
+        setConflicts((n) => n + 1);
         void utils.investigations.get.invalidate({ id: investigationId });
       }
     },
@@ -316,7 +329,7 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
       setNodes((ns) => ns.map((n) => ({ ...n, data: { ...n.data, factCount: facts.filter((f) => f.nodeIds.includes(n.id)).length } })));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version, facts]);
+  }, [version, facts, conflicts]);
 
   // Автосохранение через 1.2 с после последней правки. Пока запрос в полёте, следующий не отправляется
   // (иначе он ушёл бы со старой версией и получил конфликт) — он уйдёт, когда ответ придёт и isPending сменится.
@@ -324,14 +337,43 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
   const colorMode = useStore(theme);
   useEffect(() => {
     if (!dirty || !editable || saving) return;
+    // Этот граф сервер уже отверг — ждём следующей правки.
+    if (failedSeq.current === editSeq.current) return;
     const timer = setTimeout(() => {
       sentSeq.current = editSeq.current;
       const g = fromFlow(rf.getNodes(), rf.getEdges());
-      save.mutate({ id: investigationId, version: versionRef.current, ...g });
+      inFlight.current = save.mutateAsync({ id: investigationId, version: versionRef.current, ...g }).catch(() => undefined);
     }, 1200);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dirty, nodes, edges, saving]);
+
+  // Уход из редактора (другая вкладка расследования, переход в досье, пункт меню) с несохранённой правкой: таймер
+  // автосохранения уже не сработает, поэтому граф отправляется здесь — после идущего сохранения, с его версией.
+  useEffect(() => () => {
+    const { nodes: ns, edges: es, dirty: unsaved, editable: canEdit } = latest.current;
+    if (!unsaved || !canEdit) return;
+    const g = fromFlow(ns, es);
+    void (async () => {
+      await inFlight.current;
+      try {
+        const inv = await utils.client.investigations.saveGraph.mutate({ id: investigationId, version: versionRef.current, ...g });
+        utils.investigations.get.setData({ id: investigationId }, inv);
+      } catch (e) {
+        toast(t('Последние правки графа не сохранены: {why}', { why: errorText(e) }), 'error');
+        void utils.investigations.get.invalidate({ id: investigationId });
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Закрытие или перезагрузка вкладки с несохранённым графом — браузер переспросит.
+  useEffect(() => {
+    if (!dirty || !editable) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty, editable]);
 
   // Переход к узлу по ссылке (из фактов): сначала на его уровень, потом показать сам узел.
   useEffect(() => {
@@ -732,7 +774,7 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
           {selNode && (
             <div className="space-y-3">
               <Field label={t('Название')}>
-                <Input value={selNode.data.label} disabled={!editable} onChange={(e) => patchNode(selNode.id, { label: e.target.value })} />
+                <Input value={selNode.data.label} maxLength={256} disabled={!editable} onChange={(e) => patchNode(selNode.id, { label: e.target.value })} />
               </Field>
               <Field label={t('Пояснение')}>
                 <Textarea
@@ -793,11 +835,11 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
                 {shownLabel(nodes.find((n) => n.id === selEdge.source)?.data.label ?? '')} → {shownLabel(nodes.find((n) => n.id === selEdge.target)?.data.label ?? '')}
               </div>
               <Field label={t('Тип связи')}>
-                <Input list="relations" value={selEdge.data?.relation ?? ''} disabled={!editable} onChange={(e) => patchEdge(selEdge.id, { relation: e.target.value })} />
+                <Input list="relations" value={selEdge.data?.relation ?? ''} maxLength={64} disabled={!editable} onChange={(e) => patchEdge(selEdge.id, { relation: e.target.value })} />
                 <datalist id="relations">{RELATIONS.map((r) => <option key={r} value={t(r)} />)}</datalist>
               </Field>
               <Field label={t('Пояснение')}>
-                <Textarea rows={3} value={selEdge.data?.note ?? ''} disabled={!editable} onChange={(e) => patchEdge(selEdge.id, { note: e.target.value || undefined })} />
+                <Textarea rows={3} value={selEdge.data?.note ?? ''} maxLength={2000} disabled={!editable} onChange={(e) => patchEdge(selEdge.id, { note: e.target.value || undefined })} />
               </Field>
               <Field label={t('Достоверность')}>
                 <Select value={selEdge.data?.credibility ?? '6'} disabled={!editable} onChange={(e) => patchEdge(selEdge.id, { credibility: e.target.value as GraphEdge['credibility'] })} className="w-full">

@@ -126,7 +126,7 @@ export function InvestigationPage() {
                 <MarkdownEditor value={editDesc} onChange={setEditDesc} autoFocus />
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="ghost" onClick={() => setEditDesc(null)}>{t('Отмена')}</Button>
-                  <Button size="sm" variant="primary" onClick={() => { update.mutate({ id, version: inv.version, patch: { descriptionMd: editDesc } }); setEditDesc(null); }}>{t('Сохранить')}</Button>
+                  <Button size="sm" variant="primary" disabled={update.isPending} onClick={() => update.mutate({ id, version: inv.version, patch: { descriptionMd: editDesc } }, { onSuccess: () => setEditDesc(null) })}>{t('Сохранить')}</Button>
                 </div>
               </div>
             ) : (

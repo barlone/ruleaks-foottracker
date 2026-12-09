@@ -103,7 +103,16 @@ export function DossierPage() {
   const update = trpc.dossiers.update.useMutation(onDone);
   const createDossier = trpc.dossiers.create.useMutation();
   const addItem = trpc.dossiers.addItem.useMutation(onDone);
-  const updateItem = trpc.dossiers.updateItem.useMutation(onDone);
+  // Ответ — досье после правки: сразу в кэш. Иначе до конца повторной загрузки (у досье с медиа — секунды) страница
+  // держит прежний элемент, и следующая правка «только вида» (свернуть заметку, цвет метки) отправила бы его целиком —
+  // со старым текстом.
+  const updateItem = trpc.dossiers.updateItem.useMutation({
+    ...onDone,
+    onSuccess: (saved) => {
+      utils.dossiers.get.setData({ id }, (prev) => (prev ? { ...prev, ...saved } : prev));
+      void utils.dossiers.invalidate();
+    },
+  });
   const removeItem = trpc.dossiers.removeItem.useMutation(onDone);
   const reorder = trpc.dossiers.reorderItems.useMutation(onDone);
   const setVisibility = trpc.dossiers.setVisibility.useMutation(onDone);
@@ -228,10 +237,9 @@ export function DossierPage() {
                   <Button
                     variant="primary"
                     size="sm"
-                    onClick={() => {
-                      update.mutate({ id, version: d.version, patch: { summaryMd: editSummary } });
-                      setEditSummary(null);
-                    }}
+                    disabled={update.isPending}
+                    // Редактор закрывается только после ответа: при отказе (объект изменил кто-то другой) текст остаётся.
+                    onClick={() => update.mutate({ id, version: d.version, patch: { summaryMd: editSummary } }, { onSuccess: () => setEditSummary(null) })}
                   >
                     {t('Сохранить')}
                   </Button>

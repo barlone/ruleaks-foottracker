@@ -104,7 +104,9 @@ login/logout. Clearing a `__Host-` cookie needs the same Secure/Path (`clearOpts
 
 `same-origin.ts` (an `onRequest` hook on every route but `/health`) refuses requests from other pages with 403
 `CROSS_SITE`: `Sec-Fetch-Site` must be `same-origin` or `none`; without it `Origin` must match `Host`; a request with
-neither is not from a browser and passes. SameSite=Lax does not cover sibling subdomains (same site) — the
+neither is not from a browser and passes. With `auth = none` the same hook also refuses any request whose `Host` is
+not a local name (`localhost`, `*.localhost`, `127.0.0.1`, `[::1]`) with 403 `BAD_HOST` — a page whose name was
+rebound to 127.0.0.1 is «same-origin» to the browser, and there is no login to stop it. SameSite=Lax does not cover sibling subdomains (same site) — the
 WACZ player on `waczplayer.<domain>` runs archived JS. So proxies must pass `Host` unchanged: nginx
 `proxy_set_header Host $host`, Vite proxy `changeOrigin: false`.
 
@@ -626,7 +628,10 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   and the result only `WHERE runner = <its name>`; the name is new for every process start, so a task taken over after
   a crash cannot be changed by the old runner (`beat` → `lost`). SIGTERM / SIGINT (`stopTasks`) puts its tasks back to
   `queued`; after a crash they resume when the lease runs out. `attempts` counts pickups after a crash and is reset by
-  every saved progress — more than five in a row fail the task.
+  every saved progress — more than five in a row fail the task. An exception in a handler (usually one failed DB
+  query) is not a result either: the lease is cut to `RETRY_MS` (5 s) and the task is picked up again through the same
+  path (a worker gets `lost`); a refusal not worth retrying is returned by the handler itself (`StepFailed`). A runner
+  that re-claims its own still-running task (DB down longer than the lease) does not start it twice.
 - Cancel: a queued task is cancelled at once, a running one gets `cancel_requested` (seen at the next beat; the
   runner's own task is aborted immediately by `abortTask`).
 - The result and the bot notification are written in one transaction (`TaskRepo.finish(…, notify)`), so the message is

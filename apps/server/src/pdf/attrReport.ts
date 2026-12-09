@@ -5,6 +5,7 @@ import {
 import { FIELD_ORDER, fieldLabel, headerRows, pickAttr, sectionTitle, shownValue, step2Label } from '../export/attrPick.ts';
 import type { Deps, ScanMeta } from '../ports.ts';
 import { withEmoji } from './emoji.ts';
+import { pdfImageKind } from './images.ts';
 import { clean } from './markdown.ts';
 import { Report } from './report.ts';
 import { MINT } from './theme.ts';
@@ -169,13 +170,12 @@ async function scansSection(deps: Deps, leaks: LeakCard[]): Promise<Content[]> {
       }
       const buf = Buffer.from(await new Response(img.body).arrayBuffer());
       // pdfkit понимает только JPEG и PNG; битая картинка не должна сорвать весь отчёт.
-      const jpeg = buf[0] === 0xff && buf[1] === 0xd8;
-      const png = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
-      if (buf.length > SCAN_MAX_BYTES || (!jpeg && !png)) {
+      const kind = pdfImageKind(buf);
+      if (buf.length > SCAN_MAX_BYTES || !kind) {
         failed++;
         return;
       }
-      images.set(id, `data:image/${jpeg ? 'jpeg' : 'png'};base64,${buf.toString('base64')}`);
+      images.set(id, `data:image/${kind};base64,${buf.toString('base64')}`);
     } catch {
       failed++;
     }

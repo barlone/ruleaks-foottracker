@@ -1,5 +1,6 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import clsx from 'clsx';
+import { useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowUp, Asterisk, Cpu, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, Table2, UserSearch, Users, Wrench } from 'lucide-react';
 import { APP_VERSION, type Lang, type Theme } from '@ft/shared';
@@ -67,6 +68,13 @@ export function Root() {
 
 function Shell() {
   const me = trpc.auth.me.useQuery();
+  // Сессии больше нет (выход, истёкшая сессия): данные прежнего пользователя из кэша запросов убираются — следующий
+  // вошедший в этой вкладке не увидит их, пока его страницы загружаются. Запросы страницы входа остаются.
+  const queryClient = useQueryClient();
+  const signedOut = !me.isLoading && !me.data;
+  useEffect(() => {
+    if (signedOut) queryClient.removeQueries({ type: 'inactive' });
+  }, [signedOut, queryClient]);
   const path = useRouterState({ select: (s) => s.location.pathname });
   // Во весь экран (?full): редактор связей на странице расследования и сохранённые данные поиска по атрибутам /
   // геоданным — боковое меню и полосы над страницей убраны.

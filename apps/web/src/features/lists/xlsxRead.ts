@@ -45,6 +45,7 @@ function zipParts(buf: ArrayBuffer): Map<string, Part> {
   for (let i = 0; i < count; i++) {
     if (at + 46 > buf.byteLength || v.getUint32(at, true) !== 0x02014b50) throw new BadXlsx();
     const nameLen = v.getUint16(at + 28, true);
+    if (at + 46 + nameLen > buf.byteLength) throw new BadXlsx();
     const name = utf8.decode(new Uint8Array(buf, at + 46, nameLen));
     parts.set(name, { method: v.getUint16(at + 10, true), size: v.getUint32(at + 20, true), rawSize: v.getUint32(at + 24, true), offset: v.getUint32(at + 42, true) });
     at += 46 + nameLen + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
@@ -57,10 +58,28 @@ async function partText(buf: ArrayBuffer, p: Part): Promise<string> {
   // 0xffffffff — ZIP64: книги такого размера не читаем.
   if (p.size === 0xffffffff || p.rawSize > MAX_PART || p.offset + 30 > buf.byteLength || v.getUint32(p.offset, true) !== 0x04034b50) throw new BadXlsx();
   const start = p.offset + 30 + v.getUint16(p.offset + 26, true) + v.getUint16(p.offset + 28, true);
+  if (start + p.size > buf.byteLength) throw new BadXlsx();
   const bytes = new Uint8Array(buf, start, p.size);
   if (p.method === 0) return new TextDecoder().decode(bytes);
   if (p.method !== 8) throw new BadXlsx();
-  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  // Заявленному в каталоге размеру (rawSize) верить нельзя: распаковка считается по ходу и обрывается на пределе.
+  // Битый поток (ошибка распаковки) — тоже «файл не читается».
+  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > MAX_PART) throw new BadXlsx();
+      chunks.push(value);
+    }
+  } catch {
+    void reader.cancel().catch(() => {});
+    throw new BadXlsx();
+  }
+  return new Blob(chunks).text();
 }
 
 // ---------- XML ----------

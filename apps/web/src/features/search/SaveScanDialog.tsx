@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { newId } from '@ft/shared';
 import { Button, Dialog, Field, Input, Segmented, Select } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
@@ -39,6 +39,9 @@ export function SaveScanDialog({
   const [album, setAlbum] = useState(SCANS_ALBUM);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Новое досье, созданное этим окном: если скан в него не лёг (лимит медиа, сбой), повтор идёт в него же,
+  // а не заводит ещё одно пустое.
+  const created = useRef<{ id: string; title: string; kind: 'person' | 'group'; role: 'owner' } | null>(null);
 
   const editable = (options.data ?? []).filter((d) => d.role !== 'viewer');
   useEffect(() => {
@@ -48,6 +51,7 @@ export function SaveScanDialog({
     setCaption(defaultCaption);
     setAlbum(SCANS_ALBUM);
     setError(null);
+    created.current = null;
   }, [open, lastDossierId, defaultCaption]);
   // Сохранённое досье могли удалить или отозвать доступ — тогда выбор пустой.
   const selected = editable.some((d) => d.id === dossierId) ? dossierId : '';
@@ -59,8 +63,11 @@ export function SaveScanDialog({
       const url = await image();
       let target = editable.find((d) => d.id === selected);
       if (mode === 'new') {
-        const d = await create.mutateAsync({ kind: 'person', title: title.trim() || personGuess || t('Без названия'), summaryMd: '' });
-        target = { id: d.id, title: d.title, kind: d.kind, role: 'owner' };
+        if (!created.current) {
+          const d = await create.mutateAsync({ kind: 'person', title: title.trim() || personGuess || t('Без названия'), summaryMd: '' });
+          created.current = { id: d.id, title: d.title, kind: d.kind, role: 'owner' };
+        }
+        target = created.current;
       }
       if (!target) return;
       await addItem.mutateAsync({

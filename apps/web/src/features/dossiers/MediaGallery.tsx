@@ -40,7 +40,8 @@ export function MediaGallery({
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const byId = new Map(items.map((m) => [m.id, m]));
-  const ids = order?.filter((id) => byId.has(id)) ?? items.map((m) => m.id);
+  // Местный порядок после перетаскивания; файлы, добавленные позже, в нём ещё не значатся — они идут в конец.
+  const ids = order ? [...order.filter((id) => byId.has(id)), ...items.filter((m) => !order.includes(m.id)).map((m) => m.id)] : items.map((m) => m.id);
   const sorted = ids.map((id) => byId.get(id)!);
   // В просмотр картинок (Lightbox) идут только картинки: у видео и PDF свои окна.
   const images = sorted.filter((m) => !m.embedUrl && !isPdfMedia(m));

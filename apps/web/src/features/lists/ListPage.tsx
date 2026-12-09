@@ -35,7 +35,9 @@ export function ListPage() {
   const q = trpc.lists.get.useQuery({ id });
 
   const onDone = {
-    onSuccess: (l: ListData) => utils.lists.get.setData({ id }, l),
+    // Свойства и доступ строк не меняют: строки остаются те, что в кэше. Ответ сервера затёр бы строки, которые уже
+    // показаны, но ещё стоят в очереди на отправку (большая вставка идёт частями — lists.ts, useListOps).
+    onSuccess: (l: ListData) => utils.lists.get.setData({ id }, (prev) => (prev ? { ...l, rows: prev.rows } : l)),
     onError: (e: unknown) => {
       toast(errorText(e), 'error');
       void utils.lists.get.invalidate({ id });

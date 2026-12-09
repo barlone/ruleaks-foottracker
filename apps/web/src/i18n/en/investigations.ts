@@ -77,6 +77,7 @@ const en: Record<string, string> = {
   'Во весь экран': 'Full screen',
   'только просмотр': 'view only',
   'сохраняю': 'saving',
+  'Последние правки графа не сохранены: {why}': 'The last graph edits were not saved: {why}',
   'изменено': 'modified',
   '✓ сохранено · v{v}': '✓ saved · v{v}',
   'Связь': 'Link',

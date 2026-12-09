@@ -9,6 +9,7 @@ import { can } from '../authz.ts';
 import { exportFileName } from '../export/build.ts';
 import type { Deps } from '../ports.ts';
 import { graphSvg } from './graph.ts';
+import { IMAGE_HEAD_BYTES, pdfImageKind } from './images.ts';
 import { clean, markdownToPdf, type MdContext } from './markdown.ts';
 import { renderPdf, type PdfJob } from './render.ts';
 import { APP } from './theme.ts';
@@ -104,11 +105,10 @@ export class Report {
         return safeSvg(svg) ? { svg, fit } : null;
       }
       if (!base64) return null;
-      const head = Buffer.from(body.slice(0, 16), 'base64');
-      // pdfkit понимает только JPEG и PNG; проверяем сигнатуру, чтобы битая картинка не сорвала весь отчёт.
-      const jpeg = head[0] === 0xff && head[1] === 0xd8;
-      const png = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
-      return jpeg || png ? { image: url, fit } : null;
+      // pdfkit понимает только JPEG и PNG: битая картинка не должна сорвать весь отчёт, а PNG с огромным заявленным
+      // размером — развернуться в памяти (images.ts).
+      const head = Buffer.from(body.slice(0, Math.ceil(IMAGE_HEAD_BYTES / 3) * 4), 'base64');
+      return pdfImageKind(head) ? { image: url, fit } : null;
     } catch {
       return null;
     }

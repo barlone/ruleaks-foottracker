@@ -1,6 +1,6 @@
 import { alert, errorLine } from '../alerting.ts';
 import type { Deps, Task, WorkerRecord } from '../ports.ts';
-import { LEASE_MS, MAX_ATTEMPTS, TOO_MANY_ATTEMPTS, settleTask, waitQueued, wakeTasks } from './runner.ts';
+import { LEASE_MS, MAX_ATTEMPTS, RETRY_MS, TOO_MANY_ATTEMPTS, settleTask, waitQueued, wakeTasks } from './runner.ts';
 import { isStepRun, type StepHandler, type StepRun, type StepUnit } from './steps.ts';
 
 // Задания у внешних воркеров (маршруты /worker/v1 — worker-api.ts). Воркер исполняет только шаг — «выполни работу
@@ -133,6 +133,10 @@ export class RemoteTasks {
       const tasks = await this.deps.tasks.claim(runner, kinds, free, LEASE_MS, { ownerId: worker.ownerId });
       const jobs: WorkerJob[] = [];
       for (const task of tasks) {
+        // Своё же задание с истёкшей арендой, а воркер на связи по нему (база была недоступна дольше аренды):
+        // захват аренду продлил, второй раз то же задание воркеру не выдаётся — он вёл бы его дважды.
+        const mine = this.entries.get(task.id);
+        if (mine?.runner === runner && Date.now() - mine.touched < LEASE_MS) continue;
         this.log(`задание ${task.kind} ${task.id}: взял воркер «${worker.name}»${task.attempts ? ` (после сбоя исполнителя, подряд: ${task.attempts})` : ''}`);
         try {
           const job = await this.serial(task.id, () => this.begin(task, runner));
@@ -169,10 +173,11 @@ export class RemoteTasks {
       } catch (err) {
         this.log(`задание ${e.task.kind} ${taskId}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
         alert(`task:${e.task.kind}`, `Задание ${e.task.kind} прервалось (шаг от воркера): ${errorLine(err)}`);
-        // Ход — последний записанный: счётчики недоделанного шага в итог не идут.
-        const saved = (await this.deps.tasks.get(taskId))?.progress ?? e.task.progress;
-        await this.settle(e, { state: 'failed', error: 'Задание прервалось из-за ошибки на сервере', progress: saved });
-        return { state: 'done' };
+        // Сбой применения (чаще всего — один неудавшийся запрос к базе) — не итог, как и у исполнителя сайта:
+        // задание забывается здесь и с короткой арендой ждёт нового захвата (attempts + 1), шаг повторится.
+        this.entries.delete(taskId);
+        await this.deps.tasks.beat(taskId, runner, RETRY_MS).catch(() => {});
+        return { state: 'lost' };
       }
       if (end) {
         await this.settle(e, end);
@@ -200,6 +205,9 @@ export class RemoteTasks {
   beat(worker: WorkerRecord, boot: string, taskId: string): Promise<WorkerReply> {
     const runner = this.runner(worker, boot);
     return this.serial(taskId, async (): Promise<WorkerReply> => {
+      // Воркер на связи по этому заданию — даже если продление сейчас не пройдёт (см. claim).
+      const held = this.entries.get(taskId);
+      if (held?.runner === runner) held.touched = Date.now();
       const beat = await this.deps.tasks.beat(taskId, runner, LEASE_MS);
       if (beat === 'ok') return { state: 'continue' };
       const e = this.entries.get(taskId);

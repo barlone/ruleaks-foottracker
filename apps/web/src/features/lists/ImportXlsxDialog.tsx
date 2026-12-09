@@ -60,6 +60,10 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
     }
   };
 
+  // id строк — одни на всё время работы с этим листом: повтор после сбоя или отмены шлёт уже добавленные строки с
+  // прежними id, и сервер их пропускает (вставка по занятому id ничего не добавляет) — дублей нет.
+  const rowIds = useMemo(() => [] as string[], [sheet, hasHeader]);
+
   const tooManyRows = !!plan && list.rows.length + plan.rows.length > LIST_MAX_ROWS;
   const tooManyColumns = !!plan && list.columns.length + plan.created.length > LIST_MAX_COLUMNS;
   const ready = !!plan && plan.rows.length > 0 && !plan.clashes.length && !tooManyRows && !tooManyColumns;
@@ -84,7 +88,8 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
           }
           for (let i = 0; i < total; i += CHUNK) {
             p.set({ value: i / total, status: t('Добавлено строк: {n} из {total}', { n: i, total }) });
-            const rows = plan.rows.slice(i, i + CHUNK).map((cells) => ({ id: newId(), cells }));
+            while (rowIds.length < total) rowIds.push(newId());
+            const rows = plan.rows.slice(i, i + CHUNK).map((cells, k) => ({ id: rowIds[i + k]!, cells }));
             await utils.client.lists.addRows.mutate({ id, rows }, { signal: p.signal });
           }
         },

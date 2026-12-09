@@ -91,7 +91,8 @@ export function AttrSearchPage() {
   function run(k = effectiveKind, v = value, d = deep) {
     if (!k || !v.trim()) return;
     if (k === 'name' && parseNameQuery(v).problem) return;
-    void navigate({ search: { kind: k, q: v, deep: d } });
+    // from — досье, из которого пришли: ссылка «← в досье» переживает новый поиск.
+    void navigate({ search: (prev) => ({ kind: k, q: v, deep: d, from: prev.from }) });
     start.mutate({
       section: 'attr', kind: k, value: v.trim(), deep: d && !step2,
       ...(step2 ? { step2: [...step2Fields], step2by: [...step2By] } : {}),

@@ -137,16 +137,20 @@ export function useListOps(id: string) {
 
   const ops = useMemo(() => {
     const patch = (fn: (l: ListData) => ListData) => utils.lists.get.setData({ id }, (l) => (l ? fn(l) : l));
-    const send = (call: () => Promise<{ version: number; updatedAt: string }>) => {
+    // op — одна операция пользователя, порезанная на части: после сбоя части остальные её части не отправляются.
+    // Иначе вставка легла бы с дырой (позиции следующих частей рассчитаны на полный набор), а сообщение было бы одно.
+    const send = (op: { failed: boolean }, call: () => Promise<{ version: number; updatedAt: string }>) => {
       setPending((n) => n + 1);
       chain.current = chain.current
-        .then(call)
+        .then(() => (op.failed ? null : call()))
         .then(
           (stamp) => {
+            if (!stamp) return;
             patch((l) => ({ ...l, ...stamp }));
             void utils.lists.list.invalidate();
           },
           (e: unknown) => {
+            op.failed = true;
             toast(errorText(e), 'error');
             void utils.lists.get.invalidate({ id });
           },
@@ -163,9 +167,10 @@ export function useListOps(id: string) {
           next.splice(at ?? next.length, 0, ...fresh);
           return { ...l, rows: next };
         });
+        const op = { failed: false };
         for (let i = 0; i < rows.length; i += ROWS_CHUNK) {
           const chunk = rows.slice(i, i + ROWS_CHUNK);
-          send(() => utils.client.lists.addRows.mutate({ id, rows: chunk, at: at === undefined ? undefined : at + i }));
+          send(op, () => utils.client.lists.addRows.mutate({ id, rows: chunk, at: at === undefined ? undefined : at + i }));
         }
       },
       setCells(cells: ListCellEdit[]) {
@@ -175,16 +180,17 @@ export function useListOps(id: string) {
           for (const e of cells) byRow.set(e.rowId, [...(byRow.get(e.rowId) ?? []), e]);
           return { ...l, rows: l.rows.map((r) => (byRow.has(r.id) ? applyListCells(r, byRow.get(r.id)!, l.columns) : r)) };
         });
+        const op = { failed: false };
         for (let i = 0; i < cells.length; i += CELLS_CHUNK) {
           const chunk = cells.slice(i, i + CELLS_CHUNK);
-          send(() => utils.client.lists.setCells.mutate({ id, cells: chunk }));
+          send(op, () => utils.client.lists.setCells.mutate({ id, cells: chunk }));
         }
       },
       removeRows(rowIds: string[]) {
         if (!rowIds.length) return;
         const ids = new Set(rowIds);
         patch((l) => ({ ...l, rows: l.rows.filter((r) => !ids.has(r.id)) }));
-        send(() => utils.client.lists.removeRows.mutate({ id, rowIds }));
+        send({ failed: false }, () => utils.client.lists.removeRows.mutate({ id, rowIds }));
       },
     };
   }, [utils, id]);

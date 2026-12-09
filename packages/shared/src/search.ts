@@ -664,7 +664,7 @@ export const SCAN_DOCTYPES: Record<string, string> = {
   card: 'Карта',
   unknown: 'Документ',
 };
-export const scanDoctypeLabel = (t: string | undefined) => (t ? SCAN_DOCTYPES[t] ?? t : 'Документ');
+export const scanDoctypeLabel = (t: string | undefined) => (t ? (Object.hasOwn(SCAN_DOCTYPES, t) ? SCAN_DOCTYPES[t]! : t) : 'Документ');
 
 /** Значение атрибута для буфера обмена: у геолокации — только координаты, без радиуса. */
 export function attrCopyValue(field: string, value: string): string {

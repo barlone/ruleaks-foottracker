@@ -3,9 +3,10 @@ import { Link } from '@tanstack/react-router';
 import * as RDialog from '@radix-ui/react-dialog';
 import clsx from 'clsx';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileImage, FolderPlus, RotateCcw, RotateCw, X } from 'lucide-react';
-import { scanDoctypeLabel } from '@ft/shared';
+import { MEDIA_FILE_MAX_BYTES, scanDoctypeLabel } from '@ft/shared';
 import { Card, Spinner, Tag } from '../../components/ui.tsx';
 import { t, tn } from '../../lib/i18n.ts';
+import { imageDataUrl } from '../../lib/shotImage.ts';
 import { SaveScanDialog } from './SaveScanDialog.tsx';
 import type { FoundScans, Meta } from './foundScans.ts';
 
@@ -269,10 +270,13 @@ function ScanViewer({ scans, index, onIndex }: { scans: ViewerScan[]; index: num
       return t('Скопировано');
     });
 
-  /** Картинка для досье: исходный файл, а повёрнутая или слишком большая — перекодированная в JPEG. */
+  /**
+   * Картинка для досье: исходный файл, а повёрнутая или слишком большая — перекодированная в JPEG. Файл тяжелее
+   * предела встроенных медиа ужимается (как в окне добавления медиа) — иначе сервер отказал бы MEDIA_TOO_LARGE.
+   */
   const mediaDataUrl = async (s: ViewerScan) => {
     const big = !natural || Math.max(natural.w, natural.h) > MEDIA_MAX_SIDE;
-    return blobToDataUrl(deg === 0 && !big ? await fetchScan(s.src) : await renderScan(s.src, deg, 'image/jpeg', MEDIA_MAX_SIDE));
+    return imageDataUrl(deg === 0 && !big ? await fetchScan(s.src) : await renderScan(s.src, deg, 'image/jpeg', MEDIA_MAX_SIDE), MEDIA_FILE_MAX_BYTES);
   };
 
   // Пока размеры неизвестны — обычное вписывание; дальше — явные размеры с учётом поворота.

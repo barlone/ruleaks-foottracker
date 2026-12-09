@@ -24,7 +24,7 @@ const COLUMN_TYPE_KEYS = new Set<string>([...ATTR_TYPES.map((x) => x.key), ...LI
 export const isListAuxType = (type: string): type is ListAuxType => Object.hasOwn(AUX_LABELS, type);
 
 /** Подпись типа колонки (русская; интерфейс переводит её там, где показывает). */
-export const listColumnTypeLabel = (type: string): string => AUX_LABELS[type] ?? attrTypeLabel(type) ?? type;
+export const listColumnTypeLabel = (type: string): string => (Object.hasOwn(AUX_LABELS, type) ? AUX_LABELS[type] : undefined) ?? attrTypeLabel(type) ?? type;
 
 export const LIST_MAX_COLUMNS = 50;
 export const LIST_MAX_ROWS = 100_000;

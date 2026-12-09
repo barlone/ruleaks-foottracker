@@ -166,6 +166,14 @@ export class VkPool {
       const r = this.runtime(token.id);
       this.use(r, at);
       await this.until(r, at, opts.signal);
+      // Пока запрос ждал своей очереди, токен мог получить паузу (код 6 на запрос, ушедший раньше): слот занят
+      // наперёд, но слать этим токеном сейчас — снова код 6 и удвоенная пауза. Выбор токена — заново.
+      if (r.pausedUntil > Date.now()) {
+        r.requests--;
+        attempt--;
+        if (Date.now() + this.cfg.timeoutMs > deadline) throw last ?? new VkError('BUSY');
+        continue;
+      }
 
       const a = await vkRequest(this.cfg, method, params, token.token, opts.signal);
       if (a.ok) {

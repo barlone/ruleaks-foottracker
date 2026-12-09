@@ -66,10 +66,16 @@ async function insertItem(c: Tx, ownerId: string, dossierId: string, item: Dossi
     mediaId = await upsertMedia(c, ownerId, item.url, item.caption);
     data.mediaId = mediaId;
   }
+  // Время создания — из элемента: у импортированного оно из файла (иначе все заметки получили бы время импорта).
+  // Нечитаемая дата (файл импорта — чужие данные) — время вставки.
+  const created = Date.parse(item.createdAt);
   await c.query(
-    `INSERT INTO dossier_items (id, dossier_id, type, data, source, position, media_id, created_by)
-     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8)`,
-    [newObjectId(item.id), dossierId, item.type, json(data), item.source ? json(item.source) : null, item.position, mediaId, actorId],
+    `INSERT INTO dossier_items (id, dossier_id, type, data, source, position, media_id, created_by, created_at)
+     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, COALESCE($9::timestamptz, now()))`,
+    [
+      newObjectId(item.id), dossierId, item.type, json(data), item.source ? json(item.source) : null, item.position, mediaId, actorId,
+      Number.isFinite(created) ? new Date(created).toISOString() : null,
+    ],
   );
   // Снимок поиска в досье больше не удаляется при чистке истории.
   if (item.type === 'snapshot' && isUuid(item.searchId)) {

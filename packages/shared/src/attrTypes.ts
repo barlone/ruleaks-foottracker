@@ -58,4 +58,6 @@ export const pairAllowed = (parentKey: string, childKey: string) => ATTR_PAIRS.s
 export const ATTR_TYPE_LABELS: Readonly<Record<string, string>> = Object.fromEntries(ATTR_TYPES.map((t) => [t.key, t.label]));
 
 /** Подпись типа для формы: из списка ручного ввода, иначе из каталога поиска (поле есть в шлюзе, но в список не вошло). */
-export const attrTypeLabel = (key: string): string | undefined => ATTR_TYPE_LABELS[key] ?? LEAK_FIELDS[key as LeakField];
+export const attrTypeLabel = (key: string): string | undefined =>
+  // hasOwn: ключ приходит из данных досье — «__proto__» или «constructor» дали бы объект вместо подписи.
+  Object.hasOwn(ATTR_TYPE_LABELS, key) ? ATTR_TYPE_LABELS[key] : Object.hasOwn(LEAK_FIELDS, key) ? LEAK_FIELDS[key as LeakField] : undefined;

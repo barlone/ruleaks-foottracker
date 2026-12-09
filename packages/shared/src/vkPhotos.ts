@@ -25,10 +25,11 @@ export interface VkGeoPhoto {
   /** Когда загружено, ISO. */
   date: string | null;
   text: string;
-  lat: number;
-  lon: number;
-  /** Расстояние от точки поиска, метры. */
-  distanceM: number;
+  /** Координаты съёмки; null — VK нашёл фото в области, но координат в ответе не дал. */
+  lat: number | null;
+  lon: number | null;
+  /** Расстояние от точки поиска, метры; null — координат нет. */
+  distanceM: number | null;
   /** Адреса картинок на нашем сервере (прокси): миниатюра и полный размер. */
   thumb: string;
   full: string;
@@ -42,9 +43,31 @@ export interface VkGeoPhotos {
   /** Сколько фото пришло от VK и сколько из них вне круга пользователя (отсеяны). */
   received: number;
   outside: number;
+  /** Сколько из показанных без координат (на карте их нет, по кругу не проверены). */
+  noCoords: number;
+  /** Сколько фото пропущено: в ответе VK нет картинки или номера. */
+  broken: number;
   /** Радиус, с которым запрос ушёл в VK. */
   vkRadiusM: number;
   items: VkGeoPhoto[];
+}
+
+/** Дата «ГГГГ-ММ-ДД» (поле выбора даты). */
+export const VK_PHOTO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Границы периода загрузки фото в секундах Unix (start_time / end_time photos.search): день «с» — с его начала,
+ * день «по» — до конца, по UTC. null — граница не задана или дата не разобрана.
+ */
+export function vkPhotoPeriod(from?: string | null, to?: string | null): { start: number | null; end: number | null } {
+  const day = (s: string | null | undefined) => {
+    if (!s || !VK_PHOTO_DATE_RE.test(s)) return null;
+    const ms = Date.parse(`${s}T00:00:00Z`);
+    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+  };
+  const start = day(from);
+  const end = day(to);
+  return { start, end: end === null ? null : end + 86_400 - 1 };
 }
 
 /** Метры между двумя точками (гаверсинус). */

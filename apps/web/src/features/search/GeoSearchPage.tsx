@@ -92,9 +92,13 @@ function GeoSearch({ config }: { config: GeoConfig }) {
   const vk = trpc.geo.vk.useQuery(undefined, { staleTime: 60_000 });
   const photos = trpc.geo.vkPhotos.useMutation();
   // Найденные фото — метками на карте: щелчок по метке открывает фото, плитка под указателем выделяет метку.
-  const marks = useMemo(() => photos.data?.items.map((p) => ({ key: p.key, lat: p.lat, lon: p.lon })), [photos.data]);
+  const marks = useMemo(() => photos.data?.items.flatMap((p) => (p.lat !== null && p.lon !== null ? [{ key: p.key, lat: p.lat, lon: p.lon }] : [])), [photos.data]);
   const [openPhoto, setOpenPhoto] = useState<string | null>(null);
   const [hoverPhoto, setHoverPhoto] = useState<string | null>(null);
+  // Период загрузки фото («ГГГГ-ММ-ДД», пусто — без границы): без него VK отдаёт только самые новые.
+  const [photoFrom, setPhotoFrom] = useState('');
+  const [photoTo, setPhotoTo] = useState('');
+  const periodBad = !!photoFrom && !!photoTo && photoFrom > photoTo;
 
   // Сохранённые данные во весь экран (?full) — как в поиске по атрибутам.
   const editing = !!jobId && isEditingJob(job.data);
@@ -260,9 +264,9 @@ function GeoSearch({ config }: { config: GeoConfig }) {
                   <Button
                     type="button"
                     className="h-12"
-                    disabled={disabled || !point || !searchRadius || photos.isPending}
+                    disabled={disabled || !point || !searchRadius || photos.isPending || periodBad}
                     title={t('Фотографии ВКонтакте, снятые в этой области')}
-                    onClick={() => point && searchRadius && photos.mutate({ lat: point.lat, lon: point.lon, radius: searchRadius })}
+                    onClick={() => point && searchRadius && photos.mutate({ lat: point.lat, lon: point.lon, radius: searchRadius, from: photoFrom || null, to: photoTo || null })}
                   >
                     {photos.isPending ? <Spinner /> : <Camera size={16} />} {t('Фото ВК')}
                   </Button>
@@ -273,6 +277,22 @@ function GeoSearch({ config }: { config: GeoConfig }) {
               </div>
             </div>
           </div>
+          {vk.data?.photos && (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-dim">
+              <Camera size={14} className="text-mint/70" />
+              <span>{t('Фото ВК — период загрузки: с')}</span>
+              <Input type="date" value={photoFrom} max={photoTo || undefined} onChange={(e) => setPhotoFrom(e.target.value)} className="h-9 !w-40 font-mono" />
+              <span>{t('по')}</span>
+              <Input type="date" value={photoTo} min={photoFrom || undefined} onChange={(e) => setPhotoTo(e.target.value)} className="h-9 !w-40 font-mono" />
+              {(photoFrom || photoTo) && (
+                <Button type="button" size="sm" variant="ghost" title={t('Убрать период')} onClick={() => { setPhotoFrom(''); setPhotoTo(''); }}>
+                  <Eraser size={14} />
+                </Button>
+              )}
+              {periodBad && <Tag tone="warn">{t('начало периода позже конца')}</Tag>}
+              {!photoFrom && !photoTo && <span className="text-mute">{t('не задан — самые новые')}</span>}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3 text-sm text-dim">
             <span className="flex items-center gap-1.5"><MapPin size={14} className="text-mint/70" /> {t('Щёлкните по карте или перетащите маркер; пару «широта, долгота» или ссылку на карту можно вставить в любое поле.')}</span>
             {latBad && <Tag tone="warn">{t('широта — число от −90 до 90')}</Tag>}

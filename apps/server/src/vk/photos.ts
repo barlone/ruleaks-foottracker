@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { geoDistanceM, VK_PHOTO_PAGE, vkPhotoRadius, type VkGeoPhoto, type VkGeoPhotos } from '@ft/shared';
+import { geoDistanceM, VK_PHOTO_PAGE, vkPhotoPeriod, vkPhotoRadius, type VkGeoPhoto, type VkGeoPhotos } from '@ft/shared';
 import type { VkPool } from './pool.ts';
 
 // Фото ВК по геолокации: photos.search по точке и радиусу — то, что делало старое приложение vk-photo
@@ -51,32 +51,42 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 
 export async function searchVkPhotos(
   pool: VkPool,
-  q: { lat: number; lon: number; radiusM: number },
+  q: { lat: number; lon: number; radiusM: number; from?: string | null; to?: string | null },
   signal?: AbortSignal,
+  log: (msg: string) => void = () => {},
 ): Promise<VkGeoPhotos> {
   const vkRadiusM = vkPhotoRadius(q.radiusM);
-  const { response } = await pool.call(
-    'photos.search',
-    { lat: String(q.lat), long: String(q.lon), radius: String(vkRadiusM), sort: '0', count: String(VK_PHOTO_PAGE) },
-    { signal },
-  );
+  const params: Record<string, string> = { lat: String(q.lat), long: String(q.lon), radius: String(vkRadiusM), sort: '0', count: String(VK_PHOTO_PAGE) };
+  // Период загрузки фото: без него VK отдаёт самые новые.
+  const period = vkPhotoPeriod(q.from, q.to);
+  if (period.start !== null) params.start_time = String(period.start);
+  if (period.end !== null) params.end_time = String(period.end);
+  const { response } = await pool.call('photos.search', params, { signal });
   const r = (response ?? {}) as { count?: unknown; items?: unknown };
   const raw = Array.isArray(r.items) ? (r.items as Record<string, unknown>[]) : [];
 
   const items: VkGeoPhoto[] = [];
   let outside = 0;
+  let noCoords = 0;
+  let broken = 0;
   for (const p of raw) {
     const id = num(p?.id);
     const ownerId = num(p?.owner_id);
-    const lat = num(p?.lat);
-    const lon = num(p?.long);
     const sizes = sizesOf(p?.sizes);
-    if (id === null || ownerId === null || lat === null || lon === null || !sizes.length) continue;
-    const distanceM = Math.round(geoDistanceM(q.lat, q.lon, lat, lon));
-    if (distanceM > q.radiusM) {
+    if (id === null || ownerId === null || !sizes.length) {
+      broken++;
+      continue;
+    }
+    // Координаты VK даёт не всегда: такое фото он сам отнёс к области — показываем, но по кругу проверить нечем.
+    const lat = num(p.lat);
+    const lon = num(p.long);
+    const located = lat !== null && lon !== null;
+    const distanceM = located ? Math.round(geoDistanceM(q.lat, q.lon, lat, lon)) : null;
+    if (distanceM !== null && distanceM > q.radiusM) {
       outside++;
       continue;
     }
+    if (!located) noCoords++;
     // Миниатюра — наименьший размер не уже 300 px (плитка), полный — наибольший.
     const thumb = sizes.find((s) => s.width >= 300) ?? sizes[sizes.length - 1]!;
     const full = sizes[sizes.length - 1]!;
@@ -89,8 +99,8 @@ export async function searchVkPhotos(
       userId: userId !== null && userId > 0 && userId !== 100 && userId !== ownerId ? userId : null,
       date: date ? new Date(date * 1000).toISOString() : null,
       text: typeof p.text === 'string' ? p.text.slice(0, 2000) : '',
-      lat,
-      lon,
+      lat: located ? lat : null,
+      lon: located ? lon : null,
       distanceM,
       thumb: proxied(thumb.url),
       full: proxied(full.url),
@@ -98,5 +108,11 @@ export async function searchVkPhotos(
       height: full.height || null,
     });
   }
-  return { total: num(r.count) ?? raw.length, received: raw.length, outside, vkRadiusM, items };
+  const total = num(r.count) ?? raw.length;
+  // Что именно ответил VK — в журнал (без координат запроса): по этой строке видно, пуст ли ответ или фото отсеяны.
+  log(`vk: photos.search — радиус ${vkRadiusM} м${period.start !== null || period.end !== null ? ', с периодом' : ''}: count ${total}, получено ${raw.length}, показано ${items.length}, вне круга ${outside}, без координат ${noCoords}, без картинки ${broken}`);
+  // Форма ответа — только имена полей, без значений: пустой ответ, непривычная структура или фото без lat / long.
+  const shape = (v: unknown) => (v && typeof v === 'object' ? (Array.isArray(v) ? `массив[${v.length}]` : Object.keys(v).sort().join(',')) : typeof v);
+  log(`vk: photos.search — параметры: ${Object.keys(params).sort().join(',')}; ответ: {${shape(response)}}${raw.length ? `; поля первого фото: ${shape(raw[0])}` : ''}`);
+  return { total, received: raw.length, outside, noCoords, broken, vkRadiusM, items };
 }

@@ -3,7 +3,7 @@ import { appConfig } from '../config.ts';
 import { GEO_ASSETS_PATH, GEO_TILES_PATH } from '../geo-files.ts';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { GEO_RADIUS_MAX_M } from '@ft/shared';
+import { GEO_RADIUS_MAX_M, VK_PHOTO_DATE_RE } from '@ft/shared';
 import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 import { VkError } from '../vk/pool.ts';
 import { searchVkPhotos } from '../vk/photos.ts';
@@ -52,11 +52,14 @@ export const geoRouter = router({
       lat: z.number().min(-90).max(90),
       lon: z.number().min(-180).max(180),
       radius: z.number().int().min(1).max(GEO_RADIUS_MAX_M),
+      /** Период загрузки фото, «ГГГГ-ММ-ДД»; обе границы включительно и необязательны. */
+      from: z.string().regex(VK_PHOTO_DATE_RE).nullish(),
+      to: z.string().regex(VK_PHOTO_DATE_RE).nullish(),
     }))
     .mutation(async ({ ctx, input, signal }) => {
       if (!geo.enabled) throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
       try {
-        return await searchVkPhotos(ctx.deps.vk, { lat: input.lat, lon: input.lon, radiusM: input.radius }, signal);
+        return await searchVkPhotos(ctx.deps.vk, { lat: input.lat, lon: input.lon, radiusM: input.radius, from: input.from, to: input.to }, signal, (m) => console.log(m));
       } catch (e) {
         if (!(e instanceof VkError)) throw e;
         // Отказ VK по самому запросу — в журнал целиком, пользователю — общий текст.

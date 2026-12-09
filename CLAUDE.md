@@ -396,7 +396,11 @@ circle. The button shows only while the VK token pool has usable tokens (`geo.vk
 `geo.vkPhotos` (`activeProcedure` mutation → `vk/photos.ts` `searchVkPhotos`) calls `photos.search` through the pool
 (`sort=0`, `count=1000`). VK accepts only a few radii (`VK_PHOTO_RADII` in `@ft/shared` `vkPhotos.ts`), so the next
 bigger one is asked and photos outside the user's circle are dropped by their own coordinates (`outside` in the
-answer). Nothing is stored — no history, no snapshot. Images never load from VK's CDN in the browser (VK is blocked
+answer). An optional upload period (two date fields under the form, `from` / `to` as `YYYY-MM-DD` →
+`start_time` / `end_time`, UTC days, `vkPhotoPeriod`) moves the window of 1000 photos back in time. A photo VK
+returned without coordinates is shown but not on the map (`noCoords`); every search logs one line with VK's
+counts (`vk: photos.search — … count, получено, показано, вне круга…`, no coordinates) — the way to tell an empty
+VK answer from photos dropped here. Nothing is stored — no history, no snapshot. Images never load from VK's CDN in the browser (VK is blocked
 in some countries, the CSP has no foreign image source): `vk-photo-files.ts` serves `GET /geo/vk-photo/<sig>/<url>`
 behind the session, through `pages/outbound.ts`, images only; the URL is HMAC-signed with a per-process key, so only
 URLs that came in a VK answer are fetched. UI: `features/search/VkPhotos.tsx` (tile grid, newest / nearest order,

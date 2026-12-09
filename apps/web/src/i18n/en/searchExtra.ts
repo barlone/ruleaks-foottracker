@@ -411,8 +411,6 @@ const en: Record<string, string> = {
   'в исходном списке нет колонок «Флаг»': 'the source list has no “Flag” columns',
   'исходный список доступен вам только для чтения': 'the source list is read-only for you',
   'Флаг поднимается у строки, по которой все поиски прошли без ошибок и всё найденное записано (отсеянное фильтром не в счёт; ничего не найдено — тоже обработано). С условием допуска «флаг снят» повторный поиск такие строки пропустит.': 'The flag is set on a row whose searches all went without errors and everything found was written (rows the filter rejected do not count; nothing found is processed too). With the admission condition “flag is off” a repeated search skips such rows.',
-  'VK насчитал {total}, отдаёт {n} самых новых': 'VK counted {total}, returns the {n} newest',
-  'В этой области фото ВК с геометкой не найдено.': 'No geotagged VK photos found in this area.',
   'Загрузил': 'Uploaded by',
   'Открыть в полном размере': 'Open in full size',
   'Показать ещё': 'Show more',
@@ -430,6 +428,18 @@ const en: Record<string, string> = {
   'м': 'm',
   'фото|фото|фото': 'photo|photos',
   'отмечены на карте': 'marked on the map',
+  'VK вернул фото, но все они вне выбранного круга. Увеличьте радиус.': 'VK returned photos, but all of them are outside the chosen circle. Increase the radius.',
+  'VK вернул: {n}': 'VK returned: {n}',
+  'VK не вернул ни одного фото для этой области и периода. Попробуйте задать период или другой радиус.': 'VK returned no photos for this area and period. Try setting a period or another radius.',
+  'Убрать период': 'Clear the period',
+  'Фото ВК — период загрузки: с': 'VK photos — upload period: from',
+  'без картинки: {n}': 'without an image: {n}',
+  'без координат: {n}': 'without coordinates: {n}',
+  'из {total} (самые новые за период)': 'of {total} (the newest in the period)',
+  'координат нет': 'no coordinates',
+  'начало периода позже конца': 'the period starts after it ends',
+  'не задан — самые новые': 'not set — the newest',
+  'по': 'to',
 };
 
 export default en;

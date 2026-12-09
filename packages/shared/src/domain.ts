@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MEDIA_DATA_URL_RE } from './media.ts';
+import { mediaUrlOk } from './media.ts';
 
 // Общие Zod-схемы предметной области. Источник истины для tRPC-ввода на сервере,
 // типов на фронте и (в будущем) для проверки JSONB-колонок перед записью в БД.
@@ -50,7 +50,7 @@ export const Source = z.object({
   note: z.string().max(2000).optional(),
   reliability: SourceReliability.default('F'),
   credibility: InfoCredibility.default('6'),
-  capturedAt: z.string(), // ISO
+  capturedAt: z.string().max(40), // ISO
 });
 
 // ---------- Пользователь и его доступ ----------
@@ -176,7 +176,7 @@ const itemBase = {
   id: Id,
   position: z.number().int(),
   source: Source.optional(),
-  createdAt: z.string(),
+  createdAt: z.string().max(40),
 };
 
 export const AttributeItem = z.object({
@@ -265,6 +265,8 @@ export const LinkItem = z.object({
  */
 export const DRIVE_EMBED_RE = /^https:\/\/drive\.google\.com\/file\/d\/[\w-]{10,}\/preview$/;
 
+const MEDIA_URL_MESSAGE = 'Встроить можно только изображение или PDF; внешний адрес — не длиннее 2048 символов и без пробелов';
+
 export const MediaItem = z.object({
   ...itemBase,
   type: z.literal('media'),
@@ -273,8 +275,9 @@ export const MediaItem = z.object({
    * Изображение или документ: внешний адрес либо встроенный файл (data URL — только картинка или PDF, media.ts).
    * У видео и PDF с Гугл-диска здесь миниатюра.
    */
-  url: z.string().refine((u) => !u.startsWith('data:') || MEDIA_DATA_URL_RE.test(u), 'Встроить можно только изображение или PDF'),
-  thumbUrl: z.string().optional(),
+  url: z.string().refine(mediaUrlOk, MEDIA_URL_MESSAGE),
+  /** Миниатюра (интерфейс её не показывает; есть в файле экспорта). Те же правила и те же лимиты, что у url. */
+  thumbUrl: z.string().refine(mediaUrlOk, MEDIA_URL_MESSAGE).optional(),
   caption: z.string().max(1000).optional(),
   album: z.string().max(128).optional(),
   /** Видео: адрес встраиваемого плеера для iframe (Гугл-диск …/preview); url тогда — кадр или миниатюра. */
@@ -296,10 +299,10 @@ export const SnapshotItem = z.object({
   type: z.literal('snapshot'),
   searchId: Id,
   section: z.enum(['attr', 'tg', 'fuzzy', 'geo']).default('attr'),
-  kind: z.string(),
-  query: z.string(),
+  kind: z.string().max(64),
+  query: z.string().max(4000),
   deep: z.boolean(),
-  summary: z.string(),
+  summary: z.string().max(4000),
 });
 
 /** Активность в соцсетях: свой пост, комментарий, ответ на чужое сообщение, реакция. */
@@ -322,7 +325,7 @@ export const PostItem = z.object({
   /** Ссылка на само сообщение. */
   url: HttpUrl.optional(),
   /** Время публикации (для реакции — время реакции), ISO в UTC; null — неизвестно. */
-  at: z.string().nullable(),
+  at: z.string().max(40).nullable(),
   /** Текст поста/комментария; для реакции — текст сообщения, на которое реагировали. */
   text: z.string().max(20_000),
   /** Текст сообщения, на которое отвечали. */
@@ -378,6 +381,9 @@ export const NODE_TYPE_LABELS: Record<z.infer<typeof NodeType>, string> = {
   document: 'Документ',
 };
 
+/** Наибольшая длина одного свойства узла: картинка 128×128 (data URL) занимает до нескольких десятков килобайт. */
+const NODE_PROP_MAX = 100_000;
+
 export const GraphNode = z.object({
   id: Id,
   type: NodeType,
@@ -393,7 +399,7 @@ export const GraphNode = z.object({
    * Для событий — дата, для мест — координаты и т.п.; note — многострочное пояснение (всплывает при наведении);
    * image — своя картинка узла, data URL 128×128 (у персоны с досье показывается обложка досье).
    */
-  props: z.record(z.string(), z.string()),
+  props: z.record(z.string().max(64), z.string().max(NODE_PROP_MAX)).refine((p) => Object.keys(p).length <= 32, 'Слишком много свойств узла'),
   position: z.object({ x: z.number(), y: z.number() }),
 });
 
@@ -415,16 +421,16 @@ export const GraphEdge = z.object({
   /** Пояснение (многострочное); в графе показываются первые три слова, целиком — при наведении. */
   label: z.string().max(2000).optional(),
   credibility: InfoCredibility.default('6'),
-  factIds: z.array(Id).default([]),
+  factIds: z.array(Id).max(5000).default([]),
 });
 
 export const Fact = z.object({
   id: Id,
   textMd: z.string().max(20_000),
-  occurredAt: z.string().nullable(),
-  sources: z.array(Source),
-  nodeIds: z.array(Id),
-  createdAt: z.string(),
+  occurredAt: z.string().max(40).nullable(),
+  sources: z.array(Source).max(100),
+  nodeIds: z.array(Id).max(2000),
+  createdAt: z.string().max(40),
 });
 
 export const HypothesisStatus = z.enum(['open', 'supported', 'confirmed', 'refuted']);
@@ -446,7 +452,7 @@ export const Hypothesis = z.object({
   textMd: z.string().max(20_000),
   status: HypothesisStatus,
   /** Факты расследования, отмеченные как подкрепляющие или противоречащие. */
-  evidence: z.array(z.object({ factId: Id, stance: HypothesisStance })),
+  evidence: z.array(z.object({ factId: Id, stance: HypothesisStance })).max(5000),
   /** Доводы «за» и «против» — два списка в редакторе гипотезы. */
   args: z.array(HypothesisArgument).max(200).default([]),
   createdAt: z.string(),

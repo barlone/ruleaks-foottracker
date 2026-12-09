@@ -103,7 +103,8 @@ class Builder {
 
   /** [@Имя](/dossiers/<id>) → [@Имя](ft:d1); ссылка на объект вне файла остаётся только текстом. */
   markdown(md: string): string {
-    return md.replace(/\[([^\]]*)\]\(\/(dossiers|investigations)\/([^)\s/?#]+)\)/g, (all, text: string, kind: string, id: string) => {
+    // Текст ссылки — без «[»: иначе на тексте из одних «[» время квадратичное (см. import.ts).
+    return md.replace(/\[([^\][]*)\]\(\/(dossiers|investigations)\/([^)\s/?#]+)\)/g, (all, text: string, kind: string, id: string) => {
       const key = kind === 'dossiers' ? this.dossierKeys.get(id) : this.root?.type === 'investigation' && this.root.id === id ? 'i1' : undefined;
       return key ? `[${text}](${EXPORT_LINK_PREFIX}${key})` : text;
     });

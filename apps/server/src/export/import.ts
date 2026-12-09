@@ -193,7 +193,9 @@ class Converter {
   /** [@Имя](ft:d1) → [@Имя](/dossiers/<id>); ссылка на то, чего нет в файле, — просто текст. */
   private markdown(md: string): string {
     const prefix = EXPORT_LINK_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return md.replace(new RegExp(`\\[([^\\]]*)\\]\\(${prefix}([a-z]+\\d+)\\)`, 'g'), (_all, text: string, key: string) => {
+    // Текст ссылки — без «[»: с [^\]]* поиск от каждой «[» шёл бы до конца текста (квадратичное время на строке из
+    // одних «[» — файл импорта чужой, а замена идёт в основном потоке).
+    return md.replace(new RegExp(`\\[([^\\][]*)\\]\\(${prefix}([a-z]+\\d+)\\)`, 'g'), (_all, text: string, key: string) => {
       const d = this.dossierIds.get(key);
       if (d) return `[${text}](/dossiers/${d})`;
       if (this.investigationId && key === this.pkg.investigation?.key) return `[${text}](/investigations/${this.investigationId})`;

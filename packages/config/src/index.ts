@@ -109,7 +109,7 @@ const SECTIONS = {
     port: int(3001, 1, 65535),
     'cookie-secret': str(),
     /** Вход без бота по Telegram ID пользователя (пока бот не умеет подтверждать вход). Только на localhost. */
-    'dev-login': bool(true),
+    'dev-login': bool(false),
     'session-ttl-days': int(30, 1, 365),
     /** Сервер за обратным прокси (nginx, Cloudflare): каким прокси верить в X-Forwarded-For (см. trustProxy). */
     'trust-proxy': trustProxy,
@@ -729,13 +729,27 @@ function validate(cfg: AppConfig) {
   if (!cfg.server.secureCookie) {
     cfg.warnings.push('[server] secure-cookie = false: cookie сессии уходит и по http — только для отладки в локальной сети');
   }
+  // Сервер виден не только с этой машины: слушает внешний адрес ИЛИ стоит за обратным прокси. Прод слушает
+  // 127.0.0.1 за nginx, поэтому одного loopback мало — признаки прокси: trust-proxy задан или у сайта есть
+  // внешний адрес ([telegram] site-url). Тогда dev-вход и общеизвестный секрет cookie недопустимы.
+  const proxied = cfg.server.trustProxy !== false || !!cfg.telegram.siteUrl;
+  const exposed = !cfg.server.loopback || proxied;
+  const why = !cfg.server.loopback ? 'сервер слушает не только localhost' : 'сервер за обратным прокси: задан trust-proxy или [telegram] site-url';
+  const devSecret = cfg.server.cookieSecret === DEV_COOKIE_SECRET;
+  const devLogin = mode === 'internal' && cfg.server.devLogin;
   if (!cfg.server.loopback) {
     if (cfg.server.trustProxy === false) {
       cfg.warnings.push('[server] trust-proxy = false: за обратным прокси req.ip — адрес прокси, а не клиента (лимит попыток пароля общий на всех)');
     }
     if (mode === 'none') missing.push('[config] auth (none — только при host = 127.0.0.1 / localhost: сайт открыт без входа)');
-    if (cfg.server.cookieSecret === DEV_COOKIE_SECRET || cfg.server.cookieSecret.length < 32) missing.push('[server] cookie-secret (не короче 32 символов — сервер слушает не только localhost)');
     if (cfg.server.devLogin) missing.push('[server] dev-login = false (вход без бота допустим только на localhost)');
+  }
+  if (exposed) {
+    if (devSecret || cfg.server.cookieSecret.length < 32) missing.push(`[server] cookie-secret (не короче 32 символов — ${why})`);
+    if (cfg.server.loopback && devLogin) missing.push(`[server] dev-login = false (вход без бота — любой посетитель вошёл бы под чужим Telegram ID; ${why})`);
+  } else {
+    if (devSecret) cfg.warnings.push('[server] cookie-secret не задан: cookie подписаны строкой из исходников — только для разработки; за nginx задайте свой (не короче 32 символов)');
+    if (devLogin) cfg.warnings.push('[server] dev-login = true: вход без бота по Telegram ID открыт всем, кто достучится до порта, — только для разработки; за nginx выключите');
   }
   if (missing.length) throw new ConfigError(`Не заданы или недопустимы: ${missing.join(', ')}`);
 }

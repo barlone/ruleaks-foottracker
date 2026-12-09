@@ -141,7 +141,9 @@ Exact format and a Python reference are in ARCHITECTURE.md §4.0; `npm run login
 `[telegram] site-url` (`https://<site>`, no path) is the base of the «Открыть» button in bot notifications; empty —
 no button.
 
-`[server] dev-login` (allowed only when `host` is loopback; internal mode only) enables login without the bot: demo-profile buttons, or a
+`[server] dev-login` (default `false`; internal mode only; a startup error when `host` is not loopback or the server is
+behind a reverse proxy — `trust-proxy` or `[telegram] site-url` set — the same signs make an empty `cookie-secret` an
+error, since production listens on 127.0.0.1 behind nginx) enables login without the bot: demo-profile buttons, or a
 Telegram-ID field when `[project-db]` is on (the user must already be in `users`), plus a «Войти как …» button when `[config] dev-quick-login-tg-id` is
 set (the ID comes from the server via `auth.devLogin`, never from the bundle).
 

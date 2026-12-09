@@ -26,6 +26,14 @@ const PLATFORM: Record<string, string> = {
 const SOURCE_KIND: Record<Source['kind'], string> = { search: 'поиск', url: 'веб', manual: 'вручную', humint: 'HUMINT', document: 'документ' };
 const HYPOTHESIS_STATUS = { open: 'открыта', supported: 'подкреплена', confirmed: 'подтверждена', refuted: 'опровергнута' } as const;
 
+/**
+ * SVG из медиа досье рисует svg-to-pdfkit внутри pdfmake, и его <image href="…"> pdfkit открывает сам: не data-адрес
+ * читается с диска сервера (fs.readFileSync) в обход запретов pdfmake — редактор досье получил бы в отчёте чужой файл.
+ * Поэтому SVG с вложенной картинкой (в том числе с префиксом пространства имён) или с объявлениями DOCTYPE / ENTITY,
+ * которыми тег можно собрать по частям, в отчёт не идёт. Свои значки персон (glyphs.ts) таких элементов не содержат.
+ */
+const safeSvg = (svg: string) => !/<(?:[\w.-]+:)?image[\s/>]|<!DOCTYPE|<!ENTITY/i.test(svg);
+
 /** headlineLevel — заголовок не остаётся один внизу страницы (см. pageBreakBefore). */
 const h2 = (text: string): Content => ({ text, style: 'h2', headlineLevel: 1 });
 const empty = (text = 'нет'): Content => ({ text, style: 'muted' });
@@ -91,7 +99,10 @@ export class Report {
     const base64 = m[2]!.toLowerCase().includes(';base64');
     const body = url.slice(m[0].length);
     try {
-      if (mime === 'image/svg+xml') return { svg: base64 ? Buffer.from(body, 'base64').toString('utf8') : decodeURIComponent(body), fit };
+      if (mime === 'image/svg+xml') {
+        const svg = base64 ? Buffer.from(body, 'base64').toString('utf8') : decodeURIComponent(body);
+        return safeSvg(svg) ? { svg, fit } : null;
+      }
       if (!base64) return null;
       const head = Buffer.from(body.slice(0, 16), 'base64');
       // pdfkit понимает только JPEG и PNG; проверяем сигнатуру, чтобы битая картинка не сорвала весь отчёт.

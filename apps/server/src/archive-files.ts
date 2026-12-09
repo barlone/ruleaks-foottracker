@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { Transform } from 'node:stream';
+import { Transform, type Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ARCHIVE_FORMATS, type ArchiveFormat } from '@ft/shared';
 import { can } from './authz.ts';
@@ -146,7 +146,12 @@ export function registerArchiveFiles(app: FastifyInstance, deps: Deps) {
         .header('X-Content-Type-Options', 'nosniff')
         .header('X-Archive-SHA256', file.sha256)
         .header('Cache-Control', 'private, no-store');
-      return reply.send(got.body.pipe(check));
+      // pipe() не передаёт ошибку источника и не закрывает его: без этих двух обработчиков обрыв Диска (или его тайм-аут
+      // после того, как читатель закрыл вкладку) стал бы ошибкой потока без слушателя — uncaughtException и выход процесса.
+      const body = got.body as Readable;
+      body.on('error', (e) => check.destroy(e));
+      check.on('close', () => body.destroy());
+      return reply.send(body.pipe(check));
     },
   );
 

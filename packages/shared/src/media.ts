@@ -19,9 +19,23 @@ export const isPdfUrl = (url: string) => /^data:application\/pdf[;,]/i.test(url)
 /** Медиафайл — документ PDF: встроенный или на Гугл-диске (format = pdf, открывается плеером Диска). */
 export const isPdfMedia = (m: { url: string; format?: string }) => m.format === 'pdf' || isPdfUrl(m.url);
 
+/** Наибольшая длина внешнего адреса медиафайла. */
+export const MEDIA_URL_MAX = 2048;
+
+/** Встроенный файл (data URL). Схема — без учёта регистра, как её читает браузер: DATA:… — тот же встроенный файл. */
+export const isDataUrl = (url: string) => /^data:/i.test(url);
+
+/**
+ * Адрес медиафайла годится: встроенный файл — только картинка или PDF; внешний адрес — не длиннее MEDIA_URL_MAX и
+ * без пробелов и управляющих символов. Браузер выбрасывает их из адреса, так что « data:…» или «da\tta:…» он открыл
+ * бы как встроенный файл, а в лимиты медиа (mediaBytes) такой адрес не попал бы.
+ */
+export const mediaUrlOk = (url: string) =>
+  isDataUrl(url) ? MEDIA_DATA_URL_RE.test(url) : url.length <= MEDIA_URL_MAX && !/[\s\u0000-\u001f\u007f]/.test(url);
+
 /** Размер встроенного изображения (data URL) в байтах; внешняя ссылка — 0. */
 export function mediaBytes(url: string): number {
-  if (!url.startsWith('data:')) return 0;
+  if (!isDataUrl(url)) return 0;
   const comma = url.indexOf(',');
   if (comma < 0) return 0;
   const body = url.slice(comma + 1);
@@ -30,11 +44,11 @@ export function mediaBytes(url: string): number {
   return Math.floor((body.length * 3) / 4) - pad;
 }
 
-type WithImages = { type: string; url?: string; shots?: readonly { url: string }[] };
+type WithImages = { type: string; url?: string; thumbUrl?: string; shots?: readonly { url: string }[] };
 
-/** Встроенные изображения элемента досье: сам медиафайл или снимки страницы у ссылки. */
+/** Встроенные изображения элемента досье: сам медиафайл (и его миниатюра) или снимки страницы у ссылки. */
 export function itemImages(i: WithImages): string[] {
-  if (i.type === 'media') return i.url ? [i.url] : [];
+  if (i.type === 'media') return [i.url, i.thumbUrl].filter((u): u is string => !!u);
   if (i.type === 'link') return (i.shots ?? []).map((s) => s.url);
   return [];
 }

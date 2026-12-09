@@ -46,6 +46,8 @@ const OVERLOAD_PAUSES_MS = [250, 500, 1_000, 2_000];
 const SPACING_MARGIN_MS = 50;
 /** Сколько действует ответ /limits (и сколько не повторяется неудавшийся запрос за ним). */
 const LIMITS_TTL_MS = 10 * 60_000;
+/** Первый повтор /limits после сбоя. */
+const LIMITS_RETRY_MS = 60_000;
 const LIMITS_PATH = '/limits';
 
 /** Что клиенту нужно из /limits. */
@@ -92,6 +94,7 @@ export class HttpGateway implements SearchGateway {
   /** Пределы шлюза (общие для всех токенов); null — ещё не получены или шлюз их не отдаёт. */
   private limits: Limits | null = null;
   private limitsAt = 0;
+  private limitsFails = 0;
   private limitsInflight: Promise<void> | null = null;
 
   constructor(private api: Api) {}
@@ -144,10 +147,15 @@ export class HttpGateway implements SearchGateway {
           console.log(`gateway: пределы шлюза — запросы раз в ${next.reqMs} мс, опрос задачи раз в ${next.jobResultsMs} мс, цепочка ${next.maxSeq || 'без предела'}`);
         }
         this.limits = next;
+        this.limitsFails = 0;
       } catch (e) {
-        if (this.limitsAt === 0) console.log(`gateway: ${LIMITS_PATH} не получен (${(e as Error).message}) — интервал по [api] min-interval-ms = ${this.api.minIntervalMs}`);
+        if (this.limitsFails === 0) console.log(`gateway: ${LIMITS_PATH} не получен (${(e as Error).message}) — интервал по [api] min-interval-ms = ${this.api.minIntervalMs}`);
+        this.limitsFails++;
       } finally {
-        this.limitsAt = Date.now();
+        // После сбоя — повтор не через LIMITS_TTL_MS, а скоро (минута, дальше вдвое реже): разовый сбой первого запроса
+        // не оставляет клиент на десять минут без пределов шлюза и цепочек кодов последовательности.
+        const wait = this.limitsFails ? Math.min(LIMITS_TTL_MS, LIMITS_RETRY_MS * 2 ** (this.limitsFails - 1)) : LIMITS_TTL_MS;
+        this.limitsAt = Date.now() - LIMITS_TTL_MS + wait;
         this.limitsInflight = null;
       }
     })();

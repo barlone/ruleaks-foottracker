@@ -176,7 +176,9 @@ Adding PostgreSQL storage means new repo adapters + a branch in `deps.ts`; route
 
 - **Procedures** (`src/trpc.ts`): `publicProcedure` → `authedProcedure` (session cookie `__Host-ft_sid`, signed) →
   `activeProcedure` (access active, i.e. a valid token). No access = read-only site: reads work, search and every
-  mutation throw `FORBIDDEN SUBSCRIPTION_INACTIVE`. Machine-readable error codes travel in the error `message`
+  mutation throw `FORBIDDEN SUBSCRIPTION_INACTIVE` — except the user's own settings and withdrawals of what they
+  granted or started (`settings.update`, `siteArchive.disconnectDrive`, `workers.revoke`, `dismiss` of a finished
+  job card, cancels): losing the token must not lock someone out of revoking access. Machine-readable error codes travel in the error `message`
   (`NO_SESSION`, `VERSION_CONFLICT`, `NO_RIGHTS`, …) and are mapped to Russian text in `apps/web/src/lib/errors.ts`.
   Unhandled errors leave the server as `INTERNAL` with no stack (`errorFormatter` in `trpc.ts`); details go to the log.
   The access answer is cached 60 s (`loadAccess`).

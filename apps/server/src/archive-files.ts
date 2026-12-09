@@ -127,14 +127,20 @@ export function registerArchiveFiles(app: FastifyInstance, deps: Deps) {
       // Подмену содержимого при том же размере видно только по sha256 — в конце потока; тогда передача обрывается
       // (Content-Length известен — браузер считает загрузку неудавшейся).
       const hash = createHash('sha256');
+      // Последний кусок придерживается до сверки: при несовпадении читатель недополучает байты (Content-Length больше
+      // отданного) — и файл у него заведомо битый, а не целый с «ошибкой в конце», которую браузер не заметит.
+      let held: Buffer | null = null;
       const check = new Transform({
         transform(chunk: Buffer, _enc, cb) {
           hash.update(chunk);
-          cb(null, chunk);
+          const out = held;
+          held = chunk;
+          if (out) cb(null, out);
+          else cb();
         },
         flush(cb) {
           const sha = hash.digest('hex');
-          if (sha === file.sha256) return cb();
+          if (sha === file.sha256) return cb(null, held ?? undefined);
           req.log.warn(`drive: архив ${archiveId} (${format}) — sha256 не совпал, передача оборвана`);
           cb(new Error('sha256 mismatch'));
         },

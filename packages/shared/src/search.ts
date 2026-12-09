@@ -575,8 +575,23 @@ export interface SavedValueRestore extends SavedValueRef {
   by?: string[];
 }
 
-/** Отмена удаления: строки глубокого поиска снова живые, значения простого возвращаются на свои места. */
-export function restoreSavedValues<T>(result: T, back: { valIds?: readonly number[]; values?: readonly SavedValueRestore[] }): T {
+/** Есть ли значение в ответе поиска (в той же утечке, записи и поле); для значения второго шага — по чему оно найдено. */
+function originalValue(original: unknown, x: SavedValueRef): { by?: Step2Value['by'] } | null {
+  const t = (original as { job?: { leaks?: LeakCard[] } } | null | undefined)?.job?.leaks?.[x.leak]?.tuples?.find((u) => u.tuple === x.tuple);
+  if (!t || !Object.hasOwn(LEAK_FIELDS, x.f)) return null;
+  if (x.step2) {
+    const s = t.step2?.find((v) => v.f === x.f && v.v === x.v);
+    return s ? { by: s.by } : null;
+  }
+  return t[x.f as LeakField]?.includes(x.v) ? {} : null;
+}
+
+/**
+ * Отмена удаления: строки глубокого поиска снова живые, значения простого возвращаются на свои места.
+ * original — исходный ответ поиска: с ним возвращается только то, что в нём было (сервер не верит запросу — копия
+ * идёт в PDF и Excel как результат поиска), и «найдено по» берётся из него же.
+ */
+export function restoreSavedValues<T>(result: T, back: { valIds?: readonly number[]; values?: readonly SavedValueRestore[] }, original?: unknown): T {
   const res = result as { job?: { leaks?: LeakCard[]; rows?: DeepRow[] } } | null | undefined;
   if (!res?.job) return result;
   const job = { ...res.job };
@@ -589,7 +604,12 @@ export function restoreSavedValues<T>(result: T, back: { valIds?: readonly numbe
     });
   }
   if (back.values?.length && job.leaks) {
-    const refs = back.values;
+    const refs = original === undefined
+      ? back.values
+      : back.values.flatMap((x) => {
+          const was = originalValue(original, x);
+          return was ? [{ ...x, by: was.by }] : [];
+        });
     job.leaks = job.leaks.map((card, i) => {
       const mine = refs.filter((x) => x.leak === i);
       if (!mine.length) return card;

@@ -14,11 +14,18 @@ interface Confirmed {
 
 type Req = { status: 'pending' | 'confirmed' | 'consumed'; expiresAt: number; user?: Confirmed };
 
+/** Чистка просроченных — не чаще этого: иначе каждый запрос входа перебирал бы всю карту. */
+const SWEEP_MS = 30_000;
+/** Предел числа живых запросов: сверх него вытесняются самые старые (карта хранит порядок вставки). */
+const MAX_REQUESTS = 5000;
+
 export class LoginRequestStore {
   private requests = new Map<string, Req>();
+  private sweptAt = 0;
 
   create() {
     this.sweep();
+    while (this.requests.size >= MAX_REQUESTS) this.requests.delete(this.requests.keys().next().value!);
     const nonce = nanoid(24);
     const expiresAt = Date.now() + config.loginTtlMs;
     this.requests.set(nonce, { status: 'pending', expiresAt });
@@ -47,6 +54,8 @@ export class LoginRequestStore {
 
   private sweep() {
     const now = Date.now();
+    if (now - this.sweptAt < SWEEP_MS) return;
+    this.sweptAt = now;
     for (const [k, r] of this.requests) if (r.expiresAt < now) this.requests.delete(k);
   }
 }

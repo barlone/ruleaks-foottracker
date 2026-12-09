@@ -136,6 +136,15 @@ const zeroSpent = () => ({
 
 const sec = (ms: number) => (ms / 1000).toFixed(1);
 
+/** Запрос к шлюзу по одному поиску строки; null — вид поиска сайту неизвестен. */
+function callOf(q: PlannedListRow['queries'][number]): GatewayCall | null {
+  const kind = findKind(q.kind);
+  return kind ? { path: rawSearchPath(kind, q.value), params: searchParams(kind, q.value), poll: '/ruleaks/v1/job.results' } : null;
+}
+
+/** Сколько id строк результата прошлой попытки убирается перед повтором строки (см. applyStep). */
+const RETRY_SWEEP_ROWS = 5000;
+
 /** Идущее задание: строки плана, ход и запись найденного. Шаг seq — строка плана с этим номером. */
 class ListSearchRun implements StepRun {
   readonly context: GatewayContext;
@@ -163,13 +172,26 @@ class ListSearchRun implements StepRun {
     return { ...this.v };
   }
 
+  /** Первый шаг после захвата задания ещё не записан: его строка могла быть найдена и записана до сбоя. */
+  private firstStep = true;
+
+  /**
+   * Перед записью первой после захвата строки убираются строки её прошлой попытки: id строки результата зависит от
+   * её номера после свёртки, и если шлюз на повторе ответил иначе, вставка по занятым id оставила бы старые (возможно,
+   * неполные) строки вместо новых.
+   */
+  private async sweepRetry(pos: number): Promise<void> {
+    if (!this.firstStep) return;
+    this.firstStep = false;
+    const { req } = this.task.params as Params;
+    await this.deps.lists.removeRows(req.targetId, Array.from({ length: RETRY_SWEEP_ROWS }, (_, n) => resultRowId(this.task, pos, n)));
+    this.targetRows = (await this.deps.lists.head(req.targetId))?.rowCount ?? this.targetRows;
+  }
+
   next(): StepUnit | null {
     const row = this.rows[this.v.done];
     if (!row) return null;
-    const calls = row.queries.map((q): GatewayCall | null => {
-      const kind = findKind(q.kind);
-      return kind ? { path: rawSearchPath(kind, q.value), params: searchParams(kind, q.value), poll: '/ruleaks/v1/job.results' } : null;
-    });
+    const calls = row.queries.map(callOf);
     return { seq: this.v.done, work: { calls, maxFails: MAX_FAILS_IN_ROW - this.fails } satisfies GatewayWork };
   }
 
@@ -253,6 +275,13 @@ class ListSearchRun implements StepRun {
     // Отказ «неверные параметры» сбоем не считается — повтор ничего не изменит.
     let complete = true;
     for (let i = 0; i < row.queries.length; i++) {
+      // Запрос был, а ответа нет: исполнитель бросил шаг после сбоев (его предел maxFails считан на начало шага и
+      // успехом внутри шага не сбрасывается). Поиск не выполнялся — строка неполна, это не «неверные параметры».
+      if (!outcomes[i] && callOf(row.queries[i]!)) {
+        v.errors++;
+        complete = false;
+        continue;
+      }
       const res = outcomes[i] ?? { ok: false as const, error: `неизвестный вид поиска ${row.queries[i]!.kind}`, code: GATEWAY_BAD_PARAMS };
       if (res.ok) {
         leaks.push(...leaksOf(res.body));
@@ -278,6 +307,7 @@ class ListSearchRun implements StepRun {
     const found = folded.filter((cells) => listRowPasses(cells, req.checks, cols, now));
     v.rejected += folded.length - found.length;
     lap('filter');
+    await this.sweepRetry(row.pos);
     if (found.length) {
       const fit = found.slice(0, Math.max(0, LIST_MAX_ROWS - this.targetRows));
       if (fit.length) {
@@ -387,7 +417,6 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   const token = await deps.bot.getApiToken(user.tgId);
   if (!token) throw new ListSearchRefused('NO_API_TOKEN');
 
-  if (target.rows.length && req.targetMode === 'clear') await deps.lists.removeRows(target.id, target.rows.map((r) => r.id));
 
   const params: Params = { req, sourceTitle: source.title, targetTitle: target.title, cols };
   const progress: Progress = { ...ZERO, total: rows.length, skipped };
@@ -396,6 +425,17 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   const task = await deps.tasks.create({ id: newId(), kind: LIST_SEARCH_KIND, ownerId: user.id, params, plan: rows, progress, siteDelayMs: headStart ? WORKER_HEAD_START_MS : 0 }).catch((e: unknown) => {
     throw e instanceof TaskBusy ? busy() : e;
   });
+  // Очистка списка результатов — после постановки задания: отказ очереди (уже идёт другой поиск) или сбой до неё
+  // не оставляют пользователя с пустым списком и без задания. Удаляются строки, бывшие в списке до запуска, — свои
+  // строки задание пишет под другими id. Очистка не удалась — задание снимается.
+  if (target.rows.length && req.targetMode === 'clear') {
+    try {
+      await deps.lists.removeRows(target.id, target.rows.map((r) => r.id));
+    } catch (e) {
+      if ((await deps.tasks.cancel(task.id, user.id).catch(() => null)) === 'requested') abortTask(task.id);
+      throw e;
+    }
+  }
   console.log(`list-search ${task.id}: в очереди — строк ${rows.length} (пропущено отбором ${skipped}), вариантов ${variants.length}, колонок ${cols.length}${headStart ? '; фора воркеру' : ''}`);
   wakeTasks();
   if (headStart) setTimeout(wakeTasks, WORKER_HEAD_START_MS + 500).unref();

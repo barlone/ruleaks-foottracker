@@ -67,7 +67,7 @@ export function verifyLoginLink(secret: string, link: LoginLink, ttlMs: number, 
   const got = Buffer.from(link.sig);
   if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, code: 'BAD_LINK' };
   const issued = Number(link.ts) * 1000;
-  if (issued > now + FUTURE_SKEW_MS || issued + ttlMs < now) return { ok: false, code: 'LINK_EXPIRED' };
+  if (issued > now + FUTURE_SKEW_MS || issued + ttlMs <= now) return { ok: false, code: 'LINK_EXPIRED' };
   if (Number(link.ts) <= STARTED_SEC) return { ok: false, code: 'LINK_STALE' };
   sweep(now);
   const key = `${link.tg}:${link.n}`;

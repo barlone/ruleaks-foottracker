@@ -156,6 +156,8 @@ export const dossiersRouter = router({
       const patch = { ...input.patch };
       if (patch.tagIds) patch.tagIds = await checkTagIds(ctx, d.tags, patch.tagIds);
       if (patch.memberIds) {
+        // Участники есть только у группы.
+        if (d.kind !== 'group') throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_MEMBERS' });
         // Добавить в группу можно только досье, которое правящий может читать (саму группу — нет);
         // уже состоящие участники остаются, даже если правящему они недоступны (их поставил владелец).
         const added = [...new Set(patch.memberIds)].filter((m) => !d.memberIds.includes(m));
@@ -184,6 +186,7 @@ export const dossiersRouter = router({
     const d = await load(ctx, input.id, 'edit');
     const { items, skipped } = prepareItems(d, input.items);
     checkMediaLimits(d, items);
+    for (const i of items) checkAttrParent(d, i);
     return { ...withRole(ctx, items.length ? await ctx.deps.dossiers.addItems(input.id, items, ctx.user.id) : d), skipped };
   }),
 

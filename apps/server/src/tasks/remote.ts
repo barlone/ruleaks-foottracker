@@ -130,6 +130,8 @@ export class RemoteTasks {
     const runner = this.runner(worker, boot);
     const deadline = Date.now() + CLAIM_WAIT_MS;
     for (;;) {
+      // Воркер отключился за время ожидания — задание не захватывается: оно стояло бы за ним до конца аренды.
+      if (gone()) return [];
       const tasks = await this.deps.tasks.claim(runner, kinds, free, LEASE_MS, { ownerId: worker.ownerId });
       const jobs: WorkerJob[] = [];
       for (const task of tasks) {

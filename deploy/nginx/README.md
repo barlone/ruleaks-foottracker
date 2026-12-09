@@ -33,6 +33,19 @@
 поиск по геоданным (карта), поиск по Google с фото профиля, сканы документов, экспорт PDF/файла, импорт. Если в консоли
 пусто — заменить в сниппете имя заголовка на `Content-Security-Policy` и снова `reload`.
 
+Пока второй шаг не сделан, CSP ничего не защищает. Проверка, что он сделан (в ответе не должно быть `-Report-Only`):
+
+```
+curl -sI "https://<сайт>/" | grep -i content-security-policy
+```
+
+## Журнал доступа
+
+Ввод query-процедур tRPC лежит в строке запроса (`/trpc/search.job?input=…`): поисковые запросы, id досье. Поэтому в
+`location /trpc/` примера стоит `access_log off;`. Если журнал нужен — завести в `http { }` формат без параметров
+(`log_format ft_noargs '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent';`) и указать его:
+`access_log /var/log/nginx/foottracker.trpc.log ft_noargs;`. То же касается журналов Cloudflare, если они включены.
+
 На сборке (локально, `apps/web/dist` с этими заголовками) уже проверено: список досье, досье с медиа, граф,
 страницы поиска — без нарушений. Карта грузила растровые тайлы `tile.openstreetmap.org` (`[geo-search] tiles = raster`,
 режим для разработки) — CSP их заблокировал. Если на проде в `[geo-search]` `tiles`/`assets` стоят https-адреса,

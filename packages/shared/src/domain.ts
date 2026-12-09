@@ -174,7 +174,8 @@ export const DossierKind = z.enum(['person', 'group']);
 
 const itemBase = {
   id: Id,
-  position: z.number().int(),
+  // Колонка integer: число за её пределами база отвергла бы ошибкой сервера.
+  position: z.number().int().min(-2_000_000_000).max(2_000_000_000),
   source: Source.optional(),
   createdAt: z.string().max(40),
 };
@@ -424,10 +425,17 @@ export const GraphEdge = z.object({
   factIds: z.array(Id).max(5000).default([]),
 });
 
+/** Дата, которую примет база: читается и лежит в пределах 0001–9999 годов. */
+const dateText = (v: string | null) => {
+  if (v === null) return true;
+  const t = Date.parse(v);
+  return Number.isFinite(t) && t > -62_135_600_000_000 && t < 253_402_300_800_000;
+};
+
 export const Fact = z.object({
   id: Id,
   textMd: z.string().max(20_000),
-  occurredAt: z.string().max(40).nullable(),
+  occurredAt: z.string().max(40).nullable().refine(dateText, 'Дата события задана неверно'),
   sources: z.array(Source).max(100),
   nodeIds: z.array(Id).max(2000),
   createdAt: z.string().max(40),

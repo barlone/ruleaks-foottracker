@@ -79,7 +79,8 @@ async function insertItem(c: Tx, ownerId: string, dossierId: string, item: Dossi
   );
   // Снимок поиска в досье больше не удаляется при чистке истории.
   if (item.type === 'snapshot' && isUuid(item.searchId)) {
-    await c.query(`UPDATE search_jobs SET pinned = true WHERE id = $1`, [item.searchId]);
+    // Только свой поиск: id чужого в элементе досье не должен менять чужую историю.
+    await c.query(`UPDATE search_jobs SET pinned = true WHERE id = $1 AND user_id = $2`, [item.searchId, actorId]);
   }
   return mediaId;
 }

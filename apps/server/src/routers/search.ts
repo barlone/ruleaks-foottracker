@@ -301,7 +301,7 @@ export const searchRouter = router({
     .input(z.object({ section: SearchSectionSchema }))
     .query(({ ctx, input }) => ctx.deps.searches.listRecent(ctx.user.id, input.section, 30)),
 
-  clearHistory: authedProcedure
+  clearHistory: activeProcedure
     .input(z.object({ section: SearchSectionSchema }))
     .mutation(({ ctx, input }) => ctx.deps.searches.clear(ctx.user.id, input.section)),
 
@@ -357,7 +357,7 @@ export const searchRouter = router({
       savedTurn(`${ctx.user.id}:${input.id}`, async () => {
         const job = await loadSavable(ctx, input.id);
         if (job.savedResult == null) throw new TRPCError({ code: 'BAD_REQUEST', message: 'NOT_SAVED' });
-        await ctx.deps.searches.setSaved(job.id, ctx.user.id, restoreSavedValues(job.savedResult, input));
+        await ctx.deps.searches.setSaved(job.id, ctx.user.id, restoreSavedValues(job.savedResult, input, job.result));
       })),
 
   /** PDF-отчёт по своему завершённому поиску в Telegram (из сохранённого снимка — шлюз не вызывается). */

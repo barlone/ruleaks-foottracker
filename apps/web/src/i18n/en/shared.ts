@@ -51,6 +51,7 @@ const en: Record<string, string> = {
   'Встроить можно только плеер Гугл-диска': 'Only the Google Drive player can be embedded',
   'Встроить можно только изображение или PDF; внешний адрес — не длиннее 2048 символов и без пробелов': 'Only an image or a PDF can be embedded; an external address is at most 2048 characters long and has no spaces',
   'Слишком много свойств узла': 'Too many node properties',
+  'Дата события задана неверно': 'The event date is invalid',
   // POST_KIND_LABELS
   'Пост': 'Post',
   'Комментарий': 'Comment',

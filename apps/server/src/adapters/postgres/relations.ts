@@ -75,6 +75,10 @@ export class PgRelations implements RelationRepo {
     actorId: string,
   ) {
     const id = await tx(this.db, async (c) => {
+      // Одна пара досье и тип — по очереди: иначе два одновременных запроса (A→B и B→A, или один и тот же дважды)
+      // оба не нашли бы связи и завели две — либо второй упёрся бы в UNIQUE и ушёл ошибкой сервера.
+      const [a, b] = [rel.dossierId, rel.otherId].sort();
+      await c.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`dossier-relation:${a}:${b}:${rel.typeId}`]);
       // Та же связь в любом направлении — обновляем пояснения сторон, а не заводим вторую.
       const same = await c.query<{ id: string; from_id: string }>(
         `SELECT id, from_id FROM dossier_relations

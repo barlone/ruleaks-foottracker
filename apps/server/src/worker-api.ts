@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { newId } from '@ft/shared';
+import { isUuid, newId } from '@ft/shared';
 import { workerPairings } from './adapters/worker-pairings.ts';
 import { appConfig } from './config.ts';
 import type { Deps, WorkerRecord } from './ports.ts';
@@ -149,6 +149,8 @@ export function registerWorkerApi(app: FastifyInstance, deps: Deps, steps: reado
     const worker = await workerOf(req, reply);
     const b = worker && body(ResultBody, req, reply);
     if (!worker || !b) return;
+    // Не uuid — такого задания нет (база на таком id ответила бы ошибкой, а не «не найдено»).
+    if (!isUuid(req.params.id)) return { state: 'lost' };
     return remote.result(worker, b.boot, req.params.id, b.seq, b.result);
   });
 
@@ -156,6 +158,7 @@ export function registerWorkerApi(app: FastifyInstance, deps: Deps, steps: reado
     const worker = await workerOf(req, reply);
     const b = worker && body(BootBody, req, reply);
     if (!worker || !b) return;
+    if (!isUuid(req.params.id)) return { state: 'lost' };
     return remote.beat(worker, b.boot, req.params.id);
   });
 

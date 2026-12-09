@@ -135,6 +135,8 @@ export const authRouter = router({
   ),
 
   start: botProcedure.mutation(async ({ ctx }) => {
+    // Запрос входа нужен только dev-входу; без него (прод) процедуры нет — анонимам нечего заводить в памяти сервера.
+    if (!ctx.deps.bot.devLogin) throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
     const r = await ctx.deps.bot.createLoginRequest({ userAgent: ctx.req.headers['user-agent'] });
     ctx.res.setCookie(LOGIN_COOKIE, loginBinding(r.nonce), loginCookieOpts);
     return r;
@@ -142,7 +144,7 @@ export const authRouter = router({
 
   status: botProcedure.input(z.object({ nonce: z.string().min(10).max(64) })).query(async ({ ctx, input }) => {
     // Без cookie этого браузера nonce не принимается — и не расходуется: настоящий браузер ещё войдёт.
-    if (!loginBound(ctx, input.nonce)) return { status: 'expired' as const };
+    if (!ctx.deps.bot.devLogin || !loginBound(ctx, input.nonce)) return { status: 'expired' as const };
     const r = await ctx.deps.bot.getLoginRequest(input.nonce);
     if (r.status !== 'confirmed') return { status: r.status };
     // Сначала пользователь и сессия, потом nonce помечается использованным: если база откажет посреди,

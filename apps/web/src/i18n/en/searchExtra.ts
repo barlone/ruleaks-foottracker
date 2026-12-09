@@ -432,7 +432,6 @@ const en: Record<string, string> = {
   'VK вернул: {n}': 'VK returned: {n}',
   'VK не вернул ни одного фото для этой области и периода. Попробуйте задать период или другой радиус.': 'VK returned no photos for this area and period. Try setting a period or another radius.',
   'Убрать период': 'Clear the period',
-  'Фото ВК — период загрузки: с': 'VK photos — upload period: from',
   'без картинки: {n}': 'without an image: {n}',
   'без координат: {n}': 'without coordinates: {n}',
   'из {total} (самые новые за период)': 'of {total} (the newest in the period)',
@@ -440,6 +439,9 @@ const en: Record<string, string> = {
   'начало периода позже конца': 'the period starts after it ends',
   'не задан — самые новые': 'not set — the newest',
   'по': 'to',
+  'Искать фото': 'Search photos',
+  'Период загрузки фото: с': 'Photo upload period: from',
+  'Поиск по базе': 'Database search',
 };
 
 export default en;

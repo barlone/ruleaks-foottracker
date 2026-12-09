@@ -57,7 +57,7 @@ export const tgSearchRoute = createRoute({
 export const geoSearchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/search/geo',
-  validateSearch: z.object({ q: text, full: z.boolean().optional().catch(undefined) }),
+  validateSearch: z.object({ q: text, full: z.boolean().optional().catch(undefined), tab: z.enum(['vk']).optional().catch(undefined) }),
   component: lazyRouteComponent(() => import('./features/search/GeoSearchPage.tsx'), 'GeoSearchPage'),
 });
 

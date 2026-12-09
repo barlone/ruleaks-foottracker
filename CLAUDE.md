@@ -392,7 +392,9 @@ lookup breaks after Vite bundling). Map controls are restyled in `styles.css` un
 lazy chunk's CSS loads later, so equal-specificity selectors would lose).
 
 «Фото ВК» on the same page (port of the old `D:\PyProjs\vk_photoX\vk-photo`): VK photos geotagged inside the
-circle. The button shows only while the VK token pool has usable tokens (`geo.vk` → `deps.vk.available()`);
+circle. It is the second tab of the page (`?tab=vk`, `GEO_TABS`; «Поиск по базе» is the first; point, radius and
+map are shared, the submit button, the period row, the photo marks and the results belong to their tab). The tab
+row shows only while the VK token pool has usable tokens (`geo.vk` → `deps.vk.available()`);
 `geo.vkPhotos` (`activeProcedure` mutation → `vk/photos.ts` `searchVkPhotos`) calls `photos.search` through the pool
 (`sort=0`, `count=1000`). VK accepts only a few radii (`VK_PHOTO_RADII` in `@ft/shared` `vkPhotos.ts`), so the next
 bigger one is asked and photos outside the user's circle are dropped by their own coordinates (`outside` in the

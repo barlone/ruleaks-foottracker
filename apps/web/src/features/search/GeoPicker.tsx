@@ -22,12 +22,18 @@ function markerElement() {
   return el;
 }
 
+/** Метка на карте (фото ВК): щелчок по ней — onMark, а не выбор точки. */
+export type GeoMark = { key: string; lat: number; lon: number };
+
+const NO_MARKS: GeoMark[] = [];
+
 /**
  * Карта MapLibre с выбором точки: щелчок ставит маркер, маркер можно перетаскивать; вокруг точки — круг радиуса radiusM.
  * focus — счётчик: при его изменении карта показывает круг (или точку) целиком.
+ * marks — метки найденного (точки другого цвета), activeMark — выделенная из них.
  */
 export function GeoPicker({
-  config, point, radiusM, onPick, focus, className,
+  config, point, radiusM, onPick, focus, className, marks = NO_MARKS, activeMark = null, onMark,
 }: {
   config: GeoConfig;
   point: GeoPoint | null;
@@ -35,11 +41,15 @@ export function GeoPicker({
   onPick: (p: GeoPoint) => void;
   focus: number;
   className?: string;
+  marks?: GeoMark[];
+  activeMark?: string | null;
+  onMark?: (key: string) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const pickRef = useRef(onPick);
+  const markRef = useRef(onMark);
   /** Вид карты: при смене темы она создаётся заново, а показывать должна то же место. */
   const viewRef = useRef<{ center: [number, number]; zoom: number } | null>(null);
   // Слой круга можно добавить только после загрузки стиля.
@@ -48,17 +58,40 @@ export function GeoPicker({
 
   useEffect(() => {
     pickRef.current = onPick;
-  }, [onPick]);
+    markRef.current = onMark;
+  }, [onPick, onMark]);
 
   useEffect(() => {
     const view = viewRef.current;
     const map = createMap(box.current!, config, theme, view?.center ?? (point ? [point.lon, point.lat] : DEFAULT_CENTER), view?.zoom ?? 10);
     const accent = cssColor('--color-mint');
-    map.on('click', (e) => pickRef.current(toPoint(e.lngLat)));
+    const markColor = cssColor('--color-warn');
+    const markEdge = cssColor('--color-bg');
+    map.on('click', (e) => {
+      // Щелчок по метке открывает её (верхнюю из лежащих в этом месте), а не переносит точку поиска.
+      const hit = map.getLayer('marks') ? map.queryRenderedFeatures(e.point, { layers: ['marks', 'marks-active'] })[0] : undefined;
+      const key = hit?.properties?.key;
+      if (typeof key === 'string' && markRef.current) markRef.current(key);
+      else pickRef.current(toPoint(e.lngLat));
+    });
     map.on('load', () => {
       map.addSource('pick', { type: 'geojson', data: EMPTY });
       map.addLayer({ id: 'pick-fill', type: 'fill', source: 'pick', paint: { 'fill-color': accent, 'fill-opacity': 0.12 } });
       map.addLayer({ id: 'pick-line', type: 'line', source: 'pick', paint: { 'line-color': accent, 'line-width': 1.5 } });
+      map.addSource('marks', { type: 'geojson', data: EMPTY });
+      map.addLayer({
+        id: 'marks', type: 'circle', source: 'marks',
+        paint: { 'circle-radius': 5, 'circle-color': markColor, 'circle-opacity': 0.85, 'circle-stroke-color': markEdge, 'circle-stroke-width': 1 },
+      });
+      // Выделенная метка — поверх остальных, крупнее и с обводкой цвета меток.
+      map.addLayer({
+        id: 'marks-active', type: 'circle', source: 'marks', filter: ['==', ['get', 'key'], ''],
+        paint: { 'circle-radius': 9, 'circle-color': markEdge, 'circle-stroke-color': markColor, 'circle-stroke-width': 3 },
+      });
+      for (const layer of ['marks', 'marks-active']) {
+        map.on('mouseenter', layer, () => (map.getCanvas().style.cursor = 'pointer'));
+        map.on('mouseleave', layer, () => (map.getCanvas().style.cursor = ''));
+      }
       setReady(true);
     });
 
@@ -94,6 +127,18 @@ export function GeoPicker({
     const src = mapRef.current?.getSource<GeoJSONSource>('pick');
     src?.setData(lat !== undefined && lon !== undefined && radiusM ? circle({ lat, lon }, radiusM) : EMPTY);
   }, [ready, lat, lon, radiusM]);
+
+  useEffect(() => {
+    if (!ready) return;
+    mapRef.current?.getSource<GeoJSONSource>('marks')?.setData({
+      type: 'FeatureCollection',
+      features: marks.map((m) => ({ type: 'Feature', properties: { key: m.key }, geometry: { type: 'Point', coordinates: [m.lon, m.lat] } })),
+    });
+  }, [ready, marks]);
+
+  useEffect(() => {
+    if (ready) mapRef.current?.setFilter('marks-active', ['==', ['get', 'key'], activeMark ?? '']);
+  }, [ready, activeMark]);
 
   useEffect(() => {
     const map = mapRef.current;

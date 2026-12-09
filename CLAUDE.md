@@ -400,7 +400,10 @@ answer). Nothing is stored — no history, no snapshot. Images never load from V
 in some countries, the CSP has no foreign image source): `vk-photo-files.ts` serves `GET /geo/vk-photo/<sig>/<url>`
 behind the session, through `pages/outbound.ts`, images only; the URL is HMAC-signed with a per-process key, so only
 URLs that came in a VK answer are fetched. UI: `features/search/VkPhotos.tsx` (tile grid, newest / nearest order,
-dialog with links to the photo and its owner, «Точка на карте» moves the search point to the photo).
+dialog with links to the photo and its owner, «Точка на карте» moves the search point to the photo). The photos are
+also dots on the map (`GeoPicker` `marks` / `activeMark` / `onMark`: a geojson source with two circle layers): a
+click on a dot opens that photo instead of moving the search point, a hovered tile or the open photo is highlighted;
+the open-photo key lives in `GeoSearchPage`.
 
 ### Personal pages search
 

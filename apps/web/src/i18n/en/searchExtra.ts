@@ -429,6 +429,7 @@ const en: Record<string, string> = {
   'км': 'km',
   'м': 'm',
   'фото|фото|фото': 'photo|photos',
+  'отмечены на карте': 'marked on the map',
 };
 
 export default en;

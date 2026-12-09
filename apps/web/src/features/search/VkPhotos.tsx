@@ -14,17 +14,23 @@ const PAGE = 120;
 const meters = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 10_000 ? 0 : 1)} ${t('км')}` : `${m} ${t('м')}`);
 
 export function VkPhotosView({
-  data, loading, error, onPoint,
+  data, loading, error, onPoint, openKey, onOpen, onHover,
 }: {
   data: VkGeoPhotos | undefined;
   loading: boolean;
   error: string | null;
+  /** Открытое фото (ключ) — состояние у страницы: фото открывает и щелчок по его метке на карте. */
+  openKey: string | null;
+  onOpen: (key: string | null) => void;
+  /** Плитка под указателем — её метка выделяется на карте. */
+  onHover: (key: string | null) => void;
   /** Поставить точку поиска на место съёмки. */
   onPoint: (p: { lat: number; lon: number }) => void;
 }) {
   const [sort, setSort] = useState<'date' | 'near'>('date');
   const [shown, setShown] = useState(PAGE);
-  const [open, setOpen] = useState<VkGeoPhoto | null>(null);
+  const open: VkGeoPhoto | null = (openKey && data?.items.find((p) => p.key === openKey)) || null;
+  const setOpen = (p: VkGeoPhoto | null) => onOpen(p?.key ?? null);
   // VK отдаёт новые первыми; «ближе» — от точки поиска.
   const items = useMemo(() => {
     const list = data?.items ?? [];
@@ -39,6 +45,7 @@ export function VkPhotosView({
         {data && !loading && (
           <span className="font-mono text-xs text-mute">
             {t('в области: {n}', { n: data.items.length })}
+            {data.items.length > 0 && ` · ${t('отмечены на карте')}`}
             {data.total > data.received && ` · ${t('VK насчитал {total}, отдаёт {n} самых новых', { total: data.total, n: data.received })}`}
             {data.outside > 0 && ` · ${t('вне круга отсеяно: {n}', { n: data.outside })}`}
           </span>
@@ -60,6 +67,8 @@ export function VkPhotosView({
               key={p.key}
               type="button"
               onClick={() => setOpen(p)}
+              onMouseEnter={() => onHover(p.key)}
+              onMouseLeave={() => onHover(null)}
               className="group relative aspect-square cursor-pointer overflow-hidden rounded-lg border border-line bg-bg/60 transition hover:border-mint/60"
               title={p.text || undefined}
             >

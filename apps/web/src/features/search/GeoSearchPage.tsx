@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ClipboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ClipboardEvent } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Camera, Crosshair, Eraser, Link2, MapPin } from 'lucide-react';
 import { GEO_RADIUS_MAX_M, geoQuery, parseGeoloc } from '@ft/shared';
@@ -91,6 +91,10 @@ function GeoSearch({ config }: { config: GeoConfig }) {
   // «Фото ВК» — фотографии ВКонтакте, снятые в том же круге. Кнопка есть, пока у сервера есть живые токены VK.
   const vk = trpc.geo.vk.useQuery(undefined, { staleTime: 60_000 });
   const photos = trpc.geo.vkPhotos.useMutation();
+  // Найденные фото — метками на карте: щелчок по метке открывает фото, плитка под указателем выделяет метку.
+  const marks = useMemo(() => photos.data?.items.map((p) => ({ key: p.key, lat: p.lat, lon: p.lon })), [photos.data]);
+  const [openPhoto, setOpenPhoto] = useState<string | null>(null);
+  const [hoverPhoto, setHoverPhoto] = useState<string | null>(null);
 
   // Сохранённые данные во весь экран (?full) — как в поиске по атрибутам.
   const editing = !!jobId && isEditingJob(job.data);
@@ -281,11 +285,11 @@ function GeoSearch({ config }: { config: GeoConfig }) {
 
       {/* isolate — z-index элементов управления карты не выходят за её пределы и не перекрывают кнопку «наверх». */}
       <div className={full ? 'hidden' : 'isolate animate-fade-up overflow-hidden rounded-2xl border border-line'}>
-        <GeoPicker config={config} point={point} radiusM={radiusM} onPick={pick} focus={focus} className="ft-map h-[480px] w-full" />
+        <GeoPicker config={config} point={point} radiusM={radiusM} onPick={pick} focus={focus} className="ft-map h-[480px] w-full" marks={marks} activeMark={openPhoto ?? hoverPhoto} onMark={setOpenPhoto} />
       </div>
 
       {!full && (photos.data || photos.isPending || photos.error) && (
-        <VkPhotosView data={photos.data} loading={photos.isPending} error={photos.error ? errorText(photos.error) : null} onPoint={setPoint} />
+        <VkPhotosView data={photos.data} loading={photos.isPending} error={photos.error ? errorText(photos.error) : null} onPoint={setPoint} openKey={openPhoto} onOpen={setOpenPhoto} onHover={setHoverPhoto} />
       )}
 
       {jobId && (

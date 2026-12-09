@@ -28,7 +28,8 @@ export async function vkRequest(
     res = await fetch(`${cfg.apiUrl}/method/${method}`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ ...params, access_token: token, v: VK_API_VERSION }),
+      // v в params — своя версия API для этого вызова (диагностика); токен подменить нельзя.
+      body: new URLSearchParams({ v: VK_API_VERSION, ...params, access_token: token }),
       redirect: 'manual',
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });

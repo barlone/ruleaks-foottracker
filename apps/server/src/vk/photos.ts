@@ -35,6 +35,38 @@ export function photoUrlOf(sig: string, data: string): string | null {
   return a.length === b.length && timingSafeEqual(a, b) ? url : null;
 }
 
+/**
+ * VK ответил пустым списком — в чём дело? Тот же запрос с одним изменением за раз (только при включённой
+ * диагностике, несколько лишних запросов): по строке журнала видно, что именно обнуляет выдачу — период, радиус,
+ * версия API, сортировка — или геопоиск фото не отвечает вовсе.
+ */
+async function probeEmpty(pool: VkPool, params: Record<string, string>, log: (msg: string) => void, signal?: AbortSignal) {
+  const { start_time: _s, end_time: _e, ...noPeriod } = params;
+  const { radius: _r, ...noRadius } = noPeriod;
+  const year = (y: number) => String(Date.UTC(y, 0, 1) / 1000);
+  const tries: [string, Record<string, string>][] = [
+    ['без периода', noPeriod],
+    ['без периода, радиус 6000', { ...noPeriod, radius: '6000' }],
+    ['без периода и радиуса', noRadius],
+    ['период 2014–2016', { ...noPeriod, start_time: year(2014), end_time: year(2017) }],
+    ['период 2019–2021', { ...noPeriod, start_time: year(2019), end_time: year(2022) }],
+    ['без периода, sort=1', { ...noPeriod, sort: '1' }],
+    ['без периода, версия API 5.199', { ...noPeriod, v: '5.199' }],
+    ['без периода, count=100', { ...noPeriod, count: '100' }],
+    ['текстовый поиск q=Москва без координат', { q: 'Москва', count: '10' }],
+  ];
+  const out: string[] = [];
+  for (const [name, p] of tries) {
+    try {
+      const r = ((await pool.call('photos.search', p, { signal })).response ?? {}) as { count?: unknown; items?: unknown };
+      out.push(`${name}: count ${String(r.count)}, получено ${Array.isArray(r.items) ? r.items.length : '—'}`);
+    } catch (e) {
+      out.push(`${name}: ошибка ${e instanceof Error ? e.message.slice(0, 120) : String(e)}`);
+    }
+  }
+  log(`vk: photos.search — пустой ответ, пробные запросы: ${out.join(' | ')}`);
+}
+
 interface Size { url: string; width: number; height: number }
 
 function sizesOf(raw: unknown): Size[] {
@@ -53,8 +85,11 @@ export async function searchVkPhotos(
   pool: VkPool,
   q: { lat: number; lon: number; radiusM: number; from?: string | null; to?: string | null },
   signal?: AbortSignal,
-  log: (msg: string) => void = () => {},
+  /** Журнал диагностики; задан — пустой ответ VK ещё и разбирается пробными запросами (probeEmpty). */
+  diag?: (msg: string) => void,
 ): Promise<VkGeoPhotos> {
+  const diagnose = !!diag;
+  const log = diag ?? (() => {});
   const vkRadiusM = vkPhotoRadius(q.radiusM);
   const params: Record<string, string> = { lat: String(q.lat), long: String(q.lon), radius: String(vkRadiusM), sort: '0', count: String(VK_PHOTO_PAGE) };
   // Период загрузки фото: без него VK отдаёт самые новые.
@@ -114,5 +149,6 @@ export async function searchVkPhotos(
   // Форма ответа — только имена полей, без значений: пустой ответ, непривычная структура или фото без lat / long.
   const shape = (v: unknown) => (v && typeof v === 'object' ? (Array.isArray(v) ? `массив[${v.length}]` : Object.keys(v).sort().join(',')) : typeof v);
   log(`vk: photos.search — параметры: ${Object.keys(params).sort().join(',')}; ответ: {${shape(response)}}${raw.length ? `; поля первого фото: ${shape(raw[0])}` : ''}`);
+  if (!raw.length && diagnose) await probeEmpty(pool, params, log, signal);
   return { total, received: raw.length, outside, noCoords, broken, vkRadiusM, items };
 }

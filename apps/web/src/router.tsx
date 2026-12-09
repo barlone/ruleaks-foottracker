@@ -137,8 +137,15 @@ export const listRoute = createRoute({
   component: lazyRouteComponent(() => import('./features/lists/ListPage.tsx'), 'ListPage'),
 });
 
+// Раздел администратора (users.admin): системные настройки и возможности.
+export const adminRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin',
+  component: lazyRouteComponent(() => import('./features/admin/AdminPage.tsx'), 'AdminPage'),
+});
+
 const routeTree = rootRoute.addChildren([
-  indexRoute, loginRoute, searchRoute, tgSearchRoute, geoSearchRoute, pagesSearchRoute, emailSearchRoute, googleSearchRoute, fuzzySearchRoute, dossiersRoute, dossierRoute, investigationsRoute, investigationRoute, listsRoute, listRoute,
+  indexRoute, loginRoute, searchRoute, tgSearchRoute, geoSearchRoute, pagesSearchRoute, emailSearchRoute, googleSearchRoute, fuzzySearchRoute, dossiersRoute, dossierRoute, investigationsRoute, investigationRoute, listsRoute, listRoute, adminRoute,
 ]);
 
 // Значения из адреса роутер разбирает как JSON. Длинное целое (Gaia ID — 21 цифра, номер карты) стало бы числом

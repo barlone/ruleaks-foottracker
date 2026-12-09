@@ -738,9 +738,13 @@ Telegram ID (`parseShareTarget` in `@ft/shared` `shareTarget.ts`: digits only = 
 the `users` row with no nick, which the site learns only at the first login, so the ID reaches users who never logged in.
 Last activity: `user_activity` (UNLOGGED, one row per user; migration `20261209120000_users-admin-activity`) —
 `seen_at` = last request of any kind, `at` / `operation` = last tRPC procedure the user ran (name only, never the
-input; job polls excluded — `POLL` in `apps/server/src/activity.ts`). `noteActivity` in `authedProcedure` marks it in
+input; job polls and shell queries (`*.config`, `auth.*`) excluded — `POLL` in `apps/server/src/activity.ts`). `noteActivity` in `authedProcedure` marks it in
 memory, a timer writes the batch every 10 s through `ActivityRepo` (`deps.activity`, `null` without `[project-db]`).
 It tells who is working right now (when to deploy, whom to warn through the bot). ARCHITECTURE.md §4.3.
+Admin section «Система» (`/admin`, `features/admin/AdminPage.tsx`, `routers/admin.ts`): for `users.admin` (or the solo
+user) — `isAdmin` / `adminProcedure` in `trpc.ts` (others get `NOT_FOUND`, `admin.config` → `null`). Its first tool is
+the activity table. The entry is the `version X` label at the bottom of the expanded sidebar (plain text for
+non-admins; a wrench icon when the sidebar is compact) — a new admin tool goes on that page.
 Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
 `bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`
 of dossiers / investigations / lists calls `notify/share.ts` (`notifyShared`): new access or changed rights, in the

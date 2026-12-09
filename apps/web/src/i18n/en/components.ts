@@ -132,6 +132,20 @@ const en: Record<string, string> = {
   'Привязать воркер': 'Pair a worker',
   'Общий воркер исполняет задания всех пользователей сайта — через него проходят их токены API. Ставьте его только на сервер, которому доверяете.': 'A shared worker runs the tasks of every site user — their API tokens pass through it. Install it only on a server you trust.',
   'Личный воркер исполняет только ваши задания. Вместе с заданием он получает ваш токен API и держит его только в памяти.': 'A personal worker runs only your tasks. With a task it receives your API token and keeps it in memory only.',
+  // AppShell.tsx (версия), features/admin/AdminPage.tsx
+  'Система': 'System',
+  'Системные настройки и возможности — раздел администратора.': 'System settings and tools — the administrator section.',
+  'Раздел доступен только администратору.': 'This section is available to the administrator only.',
+  'Активность пользователей': 'User activity',
+  'сейчас на сайте: {n}': 'on the site now: {n}',
+  'пользователь|пользователя|пользователей': 'user|users',
+  'Последняя операция каждого пользователя: кто работает прямо сейчас. «Был на сайте» — последний запрос открытой вкладки, включая фоновые; «Действие» — последняя операция самого пользователя.': 'The last operation of every user: who is working right now. “Last seen” is the last request of an open tab, background ones included; “Action” is the last operation the user ran.',
+  'Активность не ведётся: для неё нужна база данных сайта ([project-db]).': 'Activity is not tracked: it needs the site database ([project-db]).',
+  'Пока никого не было': 'Nobody yet',
+  'Был на сайте': 'Last seen',
+  'Действие': 'Action',
+  'Когда': 'When',
+  'Сейчас на сайте': 'On the site now',
 };
 
 export default en;

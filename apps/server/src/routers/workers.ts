@@ -2,9 +2,9 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { workerPairings } from '../adapters/worker-pairings.ts';
 import { appConfig } from '../config.ts';
-import type { Deps, WorkerRecord } from '../ports.ts';
+import type { WorkerRecord } from '../ports.ts';
 import { WORKER_ONLINE_MS } from '../tasks/remote.ts';
-import { activeProcedure, authedProcedure, router } from '../trpc.ts';
+import { activeProcedure, authedProcedure, isAdmin, router } from '../trpc.ts';
 
 // Раздел «Воркеры» в окне пользователя: привязка службы dsStalkerWorker к аккаунту, список и отзыв привязок.
 // Сам воркер сюда не ходит — его маршруты в worker-api.ts (/worker/v1).
@@ -13,11 +13,6 @@ import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 //     (users.admin; в соло-режимах — единственный пользователь): через общий воркер проходят токены шлюза всех.
 
 const notFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
-
-/** Может ли пользователь распоряжаться общими воркерами. */
-async function isAdmin(deps: Deps, userId: string): Promise<boolean> {
-  return deps.soloUserId === userId || (await deps.users.isAdmin(userId));
-}
 
 function view(w: WorkerRecord) {
   return {

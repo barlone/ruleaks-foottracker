@@ -101,3 +101,14 @@ export const activeProcedure = authedProcedure.use(({ ctx, next }) => {
   }
   return next();
 });
+
+/** Администратор сайта: users.admin; в соло-режимах — единственный пользователь. */
+export async function isAdmin(deps: Deps, userId: string): Promise<boolean> {
+  return deps.soloUserId === userId || (await deps.users.isAdmin(userId));
+}
+
+/** Раздел администратора. Остальным — NOT_FOUND: раздела для них нет. */
+export const adminProcedure = authedProcedure.use(async ({ ctx, next }) => {
+  if (!(await isAdmin(ctx.deps, ctx.user.id))) throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
+  return next();
+});

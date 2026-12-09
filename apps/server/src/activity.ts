@@ -12,10 +12,11 @@ import type { ActivityMark, ActivityRepo } from './ports.ts';
 const FLUSH_MS = 10_000;
 
 /**
- * Фоновые опросы открытой вкладки (ход заданий, списки с автообновлением): они идут и без пользователя, поэтому
+ * Фоновые опросы открытой вкладки (ход заданий, списки с автообновлением) идут и без пользователя, а служебные
+ * запросы оболочки (*.config, auth.*) сопровождают каждую загрузку страницы и ничего о работе не говорят: они
  * обновляют только «вкладка открыта» (seen_at), а не последнее действие.
  */
-const POLL = /\.(job|current|recent)$|^(siteArchive|workers)\.list$/;
+const POLL = /\.(job|current|recent|config)$|^(siteArchive|workers)\.list$|^admin\.activity$|^auth\./;
 
 /** Имя процедуры приходит из адреса запроса: в базу — только похожее на имя. */
 const NAME = /^[\w.]{1,100}$/;
@@ -46,6 +47,11 @@ export function noteActivity(userId: string, path: string) {
     m.operation = path;
   }
   pending.set(userId, m);
+}
+
+/** Записать накопленное сейчас — перед чтением таблицы, чтобы она не отставала на FLUSH_MS. */
+export async function flushActivity() {
+  await flush();
 }
 
 async function flush() {

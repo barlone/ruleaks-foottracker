@@ -1,8 +1,8 @@
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
-import { ArrowUp, Asterisk, Cpu, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, Table2, UserSearch } from 'lucide-react';
-import type { Lang, Theme } from '@ft/shared';
+import { ArrowUp, Asterisk, Cpu, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, Table2, UserSearch, Wrench } from 'lucide-react';
+import { APP_VERSION, type Lang, type Theme } from '@ft/shared';
 import { trpc } from '../lib/trpc.ts';
 import { toasts } from '../lib/toast.ts';
 import { create, useStore } from '../lib/store.ts';
@@ -237,6 +237,8 @@ function Sidebar() {
   // Внешние воркеры ([config] workers): кнопка в окне пользователя открывает их окно.
   const workers = trpc.workers.config.useQuery(undefined, { staleTime: Infinity });
   const [workersOpen, setWorkersOpen] = useState(false);
+  // Раздел администратора (users.admin): ссылка на него — надпись версии, в свёрнутой панели — значок.
+  const admin = !!trpc.admin.config.useQuery(undefined, { staleTime: Infinity }).data;
 
   return (
     <aside className={clsx('relative z-10 flex shrink-0 flex-col border-r border-line bg-panel/80 backdrop-blur', compact ? 'w-16' : 'w-64')}>
@@ -279,9 +281,20 @@ function Sidebar() {
         })}
       </nav>
       {/* Свернуть / развернуть — в нижнем левом углу. В узком окне панель и так свёрнута, кнопки нет. */}
-      {!narrow && (
-        <div className={clsx('flex shrink-0 border-t border-line p-2', collapsed && 'justify-center')}>
-          <button
+      {(!narrow || admin) && (
+        <div className={clsx('flex shrink-0 items-center border-t border-line p-2', compact ? 'flex-col gap-1' : 'justify-between')}>
+          {compact && admin && (
+            <Link
+              to="/admin"
+              title={t('Система')}
+              aria-label={t('Система')}
+              className="grid size-9 place-items-center rounded-lg text-mute transition hover:bg-mint/5 hover:text-mint"
+              activeProps={{ className: '!bg-mint/10 !text-mint' }}
+            >
+              <Wrench size={18} />
+            </Link>
+          )}
+          {!narrow && <button
             type="button"
             onClick={() => setSidebarCollapsed(!collapsed)}
             title={collapsed ? t('Развернуть панель') : t('Свернуть панель')}
@@ -289,7 +302,20 @@ function Sidebar() {
             className="grid size-9 cursor-pointer place-items-center rounded-lg text-mute transition hover:bg-mint/5 hover:text-mint"
           >
             {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
-          </button>
+          </button>}
+          {/* Версия — только в развёрнутой панели; администратору она же открывает раздел «Система». */}
+          {!compact && (admin ? (
+            <Link
+              to="/admin"
+              title={t('Система')}
+              className="rounded-lg px-2 py-1.5 font-mono text-[11px] text-mute transition hover:bg-mint/5 hover:text-mint"
+              activeProps={{ className: '!bg-mint/10 !text-mint' }}
+            >
+              version {APP_VERSION}
+            </Link>
+          ) : (
+            <span className="px-2 font-mono text-[11px] text-mute">version {APP_VERSION}</span>
+          ))}
         </div>
       )}
       <Dialog open={userOpen} onOpenChange={setUserOpen} title={t('Пользователь')}>

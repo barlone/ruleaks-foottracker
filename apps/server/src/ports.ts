@@ -249,6 +249,19 @@ export interface ActivityMark {
 /** Последняя активность пользователей (user_activity): по строке на пользователя. Пишет activity.ts пачками. */
 export interface ActivityRepo {
   save(marks: ActivityMark[]): Promise<void>;
+  /** Все отметки, недавние первыми (раздел администратора). */
+  list(): Promise<ActivityRow[]>;
+}
+
+/** Строка таблицы активности для раздела администратора; время — ISO. */
+export interface ActivityRow {
+  userId: string;
+  tgId: string;
+  displayName: string;
+  username: string | null;
+  seenAt: string;
+  at: string | null;
+  operation: string | null;
 }
 
 export interface SessionRepo {

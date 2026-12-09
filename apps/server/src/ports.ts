@@ -1,6 +1,8 @@
 // Порты (интерфейсы) сервера. Роутеры зависят только от них; реализации выбирает src/deps.ts
 // по флагам enabled в config.ini: adapters/memory (демо), adapters/postgres, adapters/http.
 // actorId — кто выполняет действие (created_by / granted_by в БД).
+import type { VkTokenView } from '@ft/shared';
+import type { VkCheck } from './vk/check.ts';
 
 import type {
   Access, ArchiveFormat, ArchivePartStatus, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
@@ -565,6 +567,29 @@ export interface WorkerRecord {
 export type WorkerInfo = Pick<WorkerRecord, 'capabilities' | 'slots' | 'version' | 'platform'>;
 
 /** Привязки воркеров: adapters/postgres/workers.ts при [project-db], иначе adapters/memory/workers.ts. */
+/** Токен API VK со значением — только внутри сервера; в браузер уходит VkTokenView (@ft/shared) с маской. */
+export interface VkTokenRecord extends Omit<VkTokenView, 'tokenMask'> {
+  token: string;
+}
+
+/** Правка токена: не заданное не меняется. Новый token сбрасывает итог прежней проверки и владельца. */
+export interface VkTokenPatch {
+  token?: string;
+  note?: string;
+  enabled?: boolean;
+}
+
+/** Нативные токены API VK (vk_tokens) — раздел администратора. Повтор токена — Conflict('VK_TOKEN_EXISTS'). */
+export interface VkTokenRepo {
+  list(): Promise<VkTokenRecord[]>;
+  get(id: string): Promise<VkTokenRecord | null>;
+  create(t: { id: string; token: string; note: string; enabled: boolean }, actorId: string): Promise<VkTokenRecord>;
+  update(id: string, patch: VkTokenPatch): Promise<VkTokenRecord | null>;
+  remove(id: string): Promise<boolean>;
+  /** Итог проверки токена token; null — строки нет или токен в ней уже другой (итог не записан). */
+  setCheck(id: string, token: string, check: VkCheck): Promise<VkTokenRecord | null>;
+}
+
 export interface WorkerRepo {
   create(w: { id: string; ownerId: string | null; name: string; secretHash: string; createdBy: string }): Promise<WorkerRecord>;
   get(id: string): Promise<WorkerRecord | null>;
@@ -607,6 +632,7 @@ export interface Deps {
   lists: DataListRepo;
   tasks: TaskRepo;
   workers: WorkerRepo;
+  vkTokens: VkTokenRepo;
 }
 
 /** Конфликт версий (оптимистичная блокировка) — роутер превращает в CONFLICT. */

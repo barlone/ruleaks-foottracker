@@ -167,6 +167,11 @@ const SECTIONS = {
      */
     'gateway-url': str(),
   }),
+  'vk-api': z.object({
+    /** Адрес API VK. Меняется, только если сервер ходит к VK через свой прокси-адрес (с сервера VK может быть закрыт). */
+    'api-url': str('https://api.vk.com'),
+    'timeout-sec': int(10, 1, 120),
+  }),
   'pages-search': z.object({
     /** Сколько ждать ответа одного сайта. */
     'timeout-sec': int(15, 1, 120),
@@ -284,6 +289,7 @@ const Schema = z.object({
   'geo-search': SECTIONS['geo-search'].prefault({}),
   'scanstore-api': SECTIONS['scanstore-api'].prefault({}),
   workers: SECTIONS.workers.prefault({}),
+  'vk-api': SECTIONS['vk-api'].prefault({}),
   'pages-search': SECTIONS['pages-search'].prefault({}),
   'google-search': SECTIONS['google-search'].prefault({}),
   'email-search': SECTIONS['email-search'].prefault({}),
@@ -357,6 +363,8 @@ export interface AppConfig {
   scanstore: { enabled: boolean; url: string; token: string; timeoutMs: number };
   /** Внешние воркеры длительных заданий. gatewayUrl — адрес шлюза для них. */
   workers: { enabled: boolean; gatewayUrl: string };
+  /** API VK: проверка нативных токенов в разделе администратора. */
+  vk: { apiUrl: string; timeoutMs: number };
   /** Поиск личных страниц по имени пользователя (манифест сайтов Sherlock). */
   pages: { enabled: boolean; timeoutMs: number; concurrency: number; sideEffectProbes: boolean };
   /** Поиск по Google (перенос GHunt). masterToken пуст — имитация с вымышленными данными. В браузер токен не уходит. */
@@ -556,6 +564,7 @@ export function loadConfig(): AppConfig {
       enabled: c.config.workers,
       gatewayUrl: (c.workers['gateway-url'].trim() || c.api['base-url']).replace(/\/+$/, ''),
     },
+    vk: { apiUrl: c['vk-api']['api-url'].replace(/\/+$/, ''), timeoutMs: c['vk-api']['timeout-sec'] * 1000 },
     pages: {
       enabled: c.config['pages-search'],
       timeoutMs: c['pages-search']['timeout-sec'] * 1000,
@@ -675,6 +684,7 @@ function validate(cfg: AppConfig) {
     if (!isUrl(cfg.scanstore.url)) missing.push('[scanstore-api] url');
     if (!cfg.scanstore.token) missing.push('[scanstore-api] token');
   }
+  if (!isUrl(cfg.vk.apiUrl)) missing.push('[vk-api] api-url (https://api.vk.com)');
   if (cfg.google.enabled && cfg.google.reverseGeocodeUrl && !isUrl(cfg.google.reverseGeocodeUrl)) missing.push('[google-search] reverse-geocode (https-адрес Nominatim или пусто)');
   if (cfg.google.enabled && cfg.google.masterToken && !cfg.google.masterToken.startsWith('aas_et/')) {
     missing.push('[google-search] master-token (мастер-токен Android начинается с aas_et/ — npm run google-login)');

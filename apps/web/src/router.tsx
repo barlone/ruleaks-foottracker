@@ -141,6 +141,8 @@ export const listRoute = createRoute({
 export const adminRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin',
+  // section — «Система» (по умолчанию) или «Настройки»; tab — вкладка «Настроек».
+  validateSearch: z.object({ section: z.enum(['system', 'settings']).optional().catch(undefined), tab: z.enum(['vk-tokens']).optional().catch(undefined) }),
   component: lazyRouteComponent(() => import('./features/admin/AdminPage.tsx'), 'AdminPage'),
 });
 

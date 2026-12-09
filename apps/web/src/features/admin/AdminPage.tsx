@@ -1,30 +1,77 @@
 import clsx from 'clsx';
+import { useNavigate, useSearch } from '@tanstack/react-router';
+import { KeyRound } from 'lucide-react';
 import { Empty, Spinner } from '../../components/ui.tsx';
 import { tableCls } from '../../lib/listView.ts';
 import { trpc } from '../../lib/trpc.ts';
 import { ago, fmtDate } from '../../lib/format.ts';
 import { errorText } from '../../lib/errors.ts';
 import { t, tn } from '../../lib/i18n.ts';
+import { VkTokens } from './VkTokens.tsx';
 
-// Раздел администратора (users.admin): системные настройки и возможности. Открывается надписью версии внизу
-// боковой панели. Первая возможность — таблица последней активности пользователей (user_activity).
+// Раздел администратора (users.admin). Открывается надписью версии внизу боковой панели. Два раздела рядом в
+// заголовке: «Система» (возможности; первая — таблица последней активности пользователей, user_activity) и
+// «Настройки» с вкладками (первая — нативные токены API VK). Раздел и вкладка — в адресе (?section=&tab=).
+
+const SECTIONS = [
+  { id: 'system', label: 'Система', hint: 'Системные возможности — раздел администратора.' },
+  { id: 'settings', label: 'Настройки', hint: 'Системные настройки — раздел администратора.' },
+] as const;
+
+const SETTINGS_TABS = [{ id: 'vk-tokens', label: 'Нативные токены API VK', icon: KeyRound }] as const;
 
 /** Пользователь «сейчас на сайте»: его вкладка обращалась к серверу в последние минуты. */
 const ONLINE_MS = 5 * 60_000;
 
 export function AdminPage() {
   const config = trpc.admin.config.useQuery(undefined, { staleTime: Infinity });
+  const search = useSearch({ from: '/admin' });
+  const navigate = useNavigate({ from: '/admin' });
+  const section = search.section ?? 'system';
+  const tab = search.tab ?? 'vk-tokens';
 
   if (config.isLoading) return <div className="grid h-full place-items-center"><Spinner className="size-6" /></div>;
   return (
     <div className="space-y-6 pt-2.5 pb-6 pl-6 pr-[30px]">
       <header>
-        <h1 className="text-2xl font-extrabold">{t('Система')}</h1>
-        <p className="mt-1 text-sm text-dim">{t('Системные настройки и возможности — раздел администратора.')}</p>
+        {/* Разделы — рядом, как заголовки страницы: текущий ярче. */}
+        <div className="flex flex-wrap items-baseline gap-x-7 gap-y-1">
+          {SECTIONS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => void navigate({ search: s.id === 'system' ? {} : { section: s.id } })}
+              className={clsx('cursor-pointer text-2xl font-extrabold transition', section === s.id ? 'text-text' : 'text-mute hover:text-dim')}
+            >
+              {section === s.id ? <h1>{t(s.label)}</h1> : t(s.label)}
+            </button>
+          ))}
+        </div>
+        <p className="mt-1 text-sm text-dim">{t(SECTIONS.find((s) => s.id === section)!.hint)}</p>
       </header>
       {config.error && <Empty>{errorText(config.error)}</Empty>}
       {config.data === null && <Empty>{t('Раздел доступен только администратору.')}</Empty>}
-      {config.data && <Activity enabled={config.data.activity} />}
+      {config.data && section === 'system' && <Activity enabled={config.data.activity} />}
+      {config.data && section === 'settings' && (
+        <>
+          <nav className="flex gap-1 border-b border-line">
+            {SETTINGS_TABS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => void navigate({ search: { section: 'settings', tab: id } })}
+                className={clsx(
+                  '-mb-px flex cursor-pointer items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition',
+                  tab === id ? 'border-mint text-mint' : 'border-transparent text-dim hover:text-text',
+                )}
+              >
+                <Icon size={15} /> {t(label)}
+              </button>
+            ))}
+          </nav>
+          {tab === 'vk-tokens' && <VkTokens />}
+        </>
+      )}
     </div>
   );
 }

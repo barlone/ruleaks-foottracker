@@ -17,3 +17,4 @@ export * from './version.ts';
 export * from './siteArchive.ts';
 export * from './shareTarget.ts';
 export * from './listSearch.ts';
+export * from './vkTokens.ts';

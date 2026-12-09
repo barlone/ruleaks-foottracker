@@ -744,7 +744,18 @@ It tells who is working right now (when to deploy, whom to warn through the bot)
 Admin section «Система» (`/admin`, `features/admin/AdminPage.tsx`, `routers/admin.ts`): for `users.admin` (or the solo
 user) — `isAdmin` / `adminProcedure` in `trpc.ts` (others get `NOT_FOUND`, `admin.config` → `null`). Its first tool is
 the activity table. The entry is the `version X` label at the bottom of the expanded sidebar (plain text for
-non-admins; a wrench icon when the sidebar is compact) — a new admin tool goes on that page.
+non-admins; a wrench icon when the sidebar is compact). The page has two sections side by side in its header
+(`?section=`): «Система» (tools) and «Настройки» with tabs (`?tab=`) — a new admin tool or settings tab goes there.
+First settings tab — «Нативные токены API VK» (`features/admin/VkTokens.tsx`, `admin.vkTokens.*`, table `vk_tokens`,
+migration `20261209180000_vk-tokens`, port `VkTokenRepo`, memory adapter without `[project-db]`): a pool of VK user
+access tokens for the server's future calls to api.vk.com. The token value never goes back to the browser
+(`VkTokenView.tokenMask`, `maskVkToken`) and is never logged; it can be replaced, not read. The input also takes a
+whole `…#access_token=…` URL (`parseVkToken` in `@ft/shared` `vkTokens.ts`). Check = `users.get` with no params
+(`vk/check.ts`, API 5.131, token in the POST body — the method of `D:\PyProjs\vk_friends\crawler.py`): owner → `ok`,
+VK error 5 / 27 / 28 → `invalid`, any other error, timeout or no connection → `error` (says nothing about the token);
+run on create, on token replace and by the row / «Проверить все» buttons. `[vk-api]` (`api-url`, `timeout-sec`) —
+VK is blocked in some countries, so the dev machine may need a VPN while the production server reaches it directly.
+The VK error codes come from memory and the crawler, not from VK's docs (dev.vk.com was unreachable when written).
 Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
 `bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`
 of dossiers / investigations / lists calls `notify/share.ts` (`notifyShared`): new access or changed rights, in the

@@ -22,12 +22,26 @@ export function maskVkToken(token: string): string {
   return token.length > 16 ? `${token.slice(0, 6)}…${token.slice(-4)}` : '…';
 }
 
-/** ok — действует; invalid — VK отказал в авторизации; error — проверить не удалось. */
-export const VkTokenState = z.enum(['ok', 'invalid', 'error']);
+/**
+ * ok — действует; invalid — не действует (VK отказал в авторизации, страница заблокирована); captcha / validation —
+ * VK требует капчу / валидацию пользователя: токен цел, но в работу не берётся, пока её не пройдут в VK;
+ * error — проверить не удалось (о токене ничего не говорит).
+ */
+export const VkTokenState = z.enum(['ok', 'invalid', 'error', 'captcha', 'validation']);
 export type VkTokenState = z.infer<typeof VkTokenState>;
 
 /** Причины ошибки проверки на нашей стороне (не ответ VK) — в VkTokenView.checkError вместо текста VK. */
 export const VK_CHECK_LOCAL = ['NET', 'TIMEOUT', 'PARSE'] as const;
+
+/** Использование токена пулом с запуска сервера (в памяти процесса). */
+export interface VkTokenUsage {
+  requests: number;
+  lastUsedAt: string | null;
+  /** Пауза после «слишком много запросов в секунду» (код 6) — до какого времени. */
+  pausedUntil: string | null;
+  /** Методы, которые этим токеном пока не вызываются: флуд-контроль (код 9) или лимит метода (29). */
+  holds: { method: string; until: string; code: number }[];
+}
 
 /** Строка таблицы токенов, как её видит администратор. */
 export interface VkTokenView {
@@ -45,4 +59,5 @@ export interface VkTokenView {
   vkUserName: string | null;
   createdAt: string;
   updatedAt: string;
+  usage: VkTokenUsage;
 }

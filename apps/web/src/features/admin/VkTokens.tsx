@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pencil, Plus, RefreshCw } from 'lucide-react';
+import { Pencil, Plus, RefreshCw, Shuffle } from 'lucide-react';
 import { parseVkToken, VK_NOTE_MAX, type VkTokenView } from '@ft/shared';
 import { Button, ConfirmDeleteBtn, Dialog, Empty, Field, Input, Spinner, Tag, Textarea } from '../../components/ui.tsx';
 import { tableCls } from '../../lib/listView.ts';
@@ -7,10 +7,12 @@ import { trpc } from '../../lib/trpc.ts';
 import { ago, fmtDate } from '../../lib/format.ts';
 import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
-import { t, tn } from '../../lib/i18n.ts';
+import { locale, t, tn } from '../../lib/i18n.ts';
 
 // «Настройки» → «Нативные токены API VK»: пул токенов пользователей VK для обращений сервера к api.vk.com.
 // Значение токена сервер обратно не отдаёт — в таблице только его начало и конец; заменить можно, прочитать нельзя.
+// Запросы к VK идут через пул сервера (ротация, лимит частоты на токен, реакции на коды флуда): колонка
+// «Использование» показывает его счётчики с запуска сервера, «Пробный запрос» — каким токеном ушёл запрос.
 
 /** Причина «проверить не удалось» на нашей стороне (не ответ VK). */
 const LOCAL_ERRORS: Record<string, string> = {
@@ -23,7 +25,18 @@ type Editing = { mode: 'add' } | { mode: 'edit'; token: VkTokenView };
 
 export function VkTokens() {
   const utils = trpc.useUtils();
-  const list = trpc.admin.vkTokens.list.useQuery();
+  // Счётчики использования меняются без участия страницы — таблица обновляется сама.
+  const list = trpc.admin.vkTokens.list.useQuery(undefined, { refetchInterval: 15_000 });
+  const probe = trpc.admin.vkTokens.probe.useMutation({
+    onSuccess: (r) => {
+      toast(t('Ответ получен токеном {mask} за {ms} мс', { mask: r.tokenMask, ms: r.ms }));
+      void utils.admin.vkTokens.list.invalidate();
+    },
+    onError: (e) => {
+      toast(errorText(e), 'error');
+      void utils.admin.vkTokens.list.invalidate();
+    },
+  });
   const [editing, setEditing] = useState<Editing | null>(null);
   // Какие строки сейчас проверяются (по кнопке строки или «Проверить все»).
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
@@ -55,8 +68,11 @@ export function VkTokens() {
     <section className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         <p className="max-w-3xl flex-1 text-sm text-dim">
-          {t('Токены пользователей VK, с которыми сервер обращается к API VK (api.vk.com). После сохранения значение токена не показывается — только его начало и конец. Проверка — запрос users.get: действующий токен отвечает своим владельцем.')}
+          {t('Токены пользователей VK, с которыми сервер обращается к API VK (api.vk.com). После сохранения значение токена не показывается — только его начало и конец. Проверка — запрос users.get: действующий токен отвечает своим владельцем. Запросы расходятся по токенам по очереди, не чаще лимита VK на каждый; токен, которому VK ответил капчей или отказом, выводится из работы.')}
         </p>
+        <Button size="sm" disabled={probe.isPending || !rows.length} onClick={() => probe.mutate()} title={t('Запрос users.get через пул токенов: показывает, каким токеном он ушёл')}>
+          <Shuffle size={14} /> {t('Пробный запрос')}
+        </Button>
         <Button size="sm" disabled={busy || !rows.length} onClick={() => void check(rows.map((r) => r.id))}>
           <RefreshCw size={14} /> {t('Проверить все')}
         </Button>
@@ -72,7 +88,7 @@ export function VkTokens() {
       {!!rows.length && (
         <>
           <div className="font-mono text-xs text-mute">
-            {rows.length} {tn(rows.length, 'токен|токена|токенов')} · {t('действует: {n}', { n: rows.filter((r) => r.checkState === 'ok' && r.enabled).length })}
+            {rows.length} {tn(rows.length, 'токен|токена|токенов')} · {t('в работе: {n}', { n: rows.filter(inWork).length })}
           </div>
           <div className={tableCls.wrap}>
             <table className={tableCls.table}>
@@ -82,6 +98,7 @@ export function VkTokens() {
                   <th className={tableCls.th}>{t('Примечание')}</th>
                   <th className={tableCls.th}>{t('Владелец в VK')}</th>
                   <th className={tableCls.th}>{t('Состояние')}</th>
+                  <th className={tableCls.th}>{t('Использование')}</th>
                   <th className={tableCls.th}>{t('Включён')}</th>
                   <th className={tableCls.th} />
                 </tr>
@@ -93,6 +110,7 @@ export function VkTokens() {
                     <td className={`${tableCls.td} max-w-xs break-words`}>{r.note || <span className="text-mute">—</span>}</td>
                     <td className={tableCls.td}><Owner row={r} /></td>
                     <td className={tableCls.td}>{checking.has(r.id) ? <Spinner /> : <State row={r} />}</td>
+                    <td className={tableCls.td}><Usage row={r} /></td>
                     <td className={tableCls.td}>
                       <input
                         type="checkbox"
@@ -123,6 +141,31 @@ export function VkTokens() {
     </section>
   );
 }
+
+/** Берёт ли пул токен в работу: включён и не выведен из неё ответом VK. Не проверявшийся — берёт. */
+const inWork = (r: VkTokenView) => r.enabled && r.checkState !== 'invalid' && r.checkState !== 'captcha' && r.checkState !== 'validation';
+
+/** Счётчики пула с запуска сервера: запросы, пауза по частоте, исключённые методы. */
+function Usage({ row }: { row: VkTokenView }) {
+  const u = row.usage;
+  if (!u.requests && !u.pausedUntil && !u.holds.length) return <span className="text-mute">—</span>;
+  return (
+    <div className="space-y-1 font-mono text-[11px]">
+      <div className="whitespace-nowrap text-dim">
+        {u.requests} {tn(u.requests, 'запрос|запроса|запросов')}
+        {u.lastUsedAt && <span className="ml-2 text-mute" title={fmtDate(u.lastUsedAt, true)}>{ago(u.lastUsedAt)}</span>}
+      </div>
+      {u.pausedUntil && <div className="text-warn">{t('пауза по частоте до {time}', { time: clock(u.pausedUntil) })}</div>}
+      {u.holds.map((h) => (
+        <div key={h.method} className="text-warn" title={h.code === 29 ? t('Достигнут лимит VK на число вызовов метода') : t('VK: слишком много однотипных действий')}>
+          {t('{method} исключён до {time} (код {n})', { method: h.method, time: fmtDate(h.until, true), n: h.code })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 function IconBtn({ title, onClick, disabled, children }: { title: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
   return (
@@ -157,12 +200,16 @@ function State({ row }: { row: VkTokenView }) {
   const local = row.checkError ? LOCAL_ERRORS[row.checkError] : undefined;
   // Текст VK (error_msg) — на английском, как пришёл; свои причины переводятся.
   const detail = row.checkState === 'ok' ? null : local ? t(local) : row.checkError;
+  // Капчу и валидацию проходит владелец аккаунта в самом VK; вернуть токен в работу — кнопка «Проверить».
+  const manual = row.checkState === 'captcha' || row.checkState === 'validation';
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
         {row.checkState === 'ok' && <Tag className="whitespace-nowrap">{t('действует')}</Tag>}
         {row.checkState === 'invalid' && <Tag tone="danger" className="whitespace-nowrap">{t('не действует')}</Tag>}
         {row.checkState === 'error' && <Tag tone="warn" className="whitespace-nowrap">{t('проверить не удалось')}</Tag>}
+        {row.checkState === 'captcha' && <Tag tone="danger" className="whitespace-nowrap">{t('нужна капча')}</Tag>}
+        {row.checkState === 'validation' && <Tag tone="danger" className="whitespace-nowrap">{t('нужна валидация')}</Tag>}
         {row.checkedAt && <span className="whitespace-nowrap font-mono text-[11px] text-mute" title={fmtDate(row.checkedAt, true)}>{ago(row.checkedAt)}</span>}
       </div>
       {(detail || row.checkCode !== null) && (
@@ -171,6 +218,7 @@ function State({ row }: { row: VkTokenView }) {
           {detail}
         </div>
       )}
+      {manual && <div className="max-w-sm text-[11px] text-dim">{t('Токен выведен из работы. Войдите в этот аккаунт VK, выполните требование и нажмите «Проверить».')}</div>}
     </div>
   );
 }
@@ -185,7 +233,7 @@ function TokenDialog({ editing, onClose }: { editing: Editing; onClose: () => vo
   const done = (row: VkTokenView) => {
     void utils.admin.vkTokens.list.invalidate();
     onClose();
-    if (row.checkState === 'invalid') toast(t('Токен сохранён, но VK его не принимает'), 'error');
+    if (row.checkState === 'invalid' || row.checkState === 'captcha' || row.checkState === 'validation') toast(t('Токен сохранён, но VK его не принимает'), 'error');
     else if (row.checkState === 'error') toast(t('Токен сохранён, но проверить его не удалось'), 'error');
   };
   const create = trpc.admin.vkTokens.create.useMutation({ onSuccess: done });

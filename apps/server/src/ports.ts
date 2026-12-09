@@ -3,6 +3,7 @@
 // actorId — кто выполняет действие (created_by / granted_by в БД).
 import type { VkTokenView } from '@ft/shared';
 import type { VkCheck } from './vk/check.ts';
+import type { VkPool } from './vk/pool.ts';
 
 import type {
   Access, ArchiveFormat, ArchivePartStatus, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
@@ -568,7 +569,7 @@ export type WorkerInfo = Pick<WorkerRecord, 'capabilities' | 'slots' | 'version'
 
 /** Привязки воркеров: adapters/postgres/workers.ts при [project-db], иначе adapters/memory/workers.ts. */
 /** Токен API VK со значением — только внутри сервера; в браузер уходит VkTokenView (@ft/shared) с маской. */
-export interface VkTokenRecord extends Omit<VkTokenView, 'tokenMask'> {
+export interface VkTokenRecord extends Omit<VkTokenView, 'tokenMask' | 'usage'> {
   token: string;
 }
 
@@ -610,6 +611,8 @@ export interface Deps {
   bot: BotBridge;
   /** Уведомления через бота; в соло-режимах бота нет — null. */
   notifier: UserNotifier | null;
+  /** Пул токенов API VK: через него идут все запросы сервера к api.vk.com. */
+  vk: VkPool;
   /** Последняя активность пользователей; без [project-db] не ведётся — null. */
   activity: ActivityRepo | null;
   /** Единственный пользователь соло-режима ([config] user-tg-id); при входе через бота — null. */

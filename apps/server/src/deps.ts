@@ -33,6 +33,7 @@ import { PgWorkers } from './adapters/postgres/workers.ts';
 import { MemoryWorkers } from './adapters/memory/workers.ts';
 import { PgVkTokens } from './adapters/postgres/vkTokens.ts';
 import { MemoryVkTokens } from './adapters/memory/vkTokens.ts';
+import { VkPool } from './vk/pool.ts';
 import { PgActivity } from './adapters/postgres/activity.ts';
 import { PgNotifier } from './adapters/postgres/notifications.ts';
 import { LogNotifier } from './adapters/memory/notifier.ts';
@@ -57,7 +58,7 @@ export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Pr
   if (cfg.auth.mode !== 'internal') {
     const { tgId, displayName } = cfg.auth.user;
     const { id } = await store.users.upsertByTgId({ tgId, displayName, username: null });
-    return { bot: new SoloBridge(soloApiToken(cfg.api)), notifier: null, soloUserId: id, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), ...store };
+    return { bot: new SoloBridge(soloApiToken(cfg.api)), notifier: null, soloUserId: id, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), ...store };
   }
 
   const devLogin = cfg.server.devLogin && cfg.server.loopback;
@@ -65,7 +66,7 @@ export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Pr
   // Уведомления через бота-компаньона — очередь bot_notifications в базе сайта; без неё — только в журнал.
   const notifier: Deps['notifier'] = project ? project.notifier : new LogNotifier(log);
 
-  return { bot, notifier, soloUserId: null, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), ...store };
+  return { bot, notifier, soloUserId: null, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), ...store };
 }
 
 const gateway = (cfg: AppConfig) => (cfg.api.enabled ? new HttpGateway(cfg.api) : new MemoryGateway());

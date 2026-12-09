@@ -171,6 +171,11 @@ const SECTIONS = {
     /** Адрес API VK. Меняется, только если сервер ходит к VK через свой прокси-адрес (с сервера VK может быть закрыт). */
     'api-url': str('https://api.vk.com'),
     'timeout-sec': int(10, 1, 120),
+    /**
+     * Наименьший интервал между запросами одним токеном. Лимит VK для токена пользователя — 3 запроса в секунду
+     * (334 мс); по умолчанию запас — 2 в секунду.
+     */
+    'min-interval-ms': int(500, 334, 60_000),
   }),
   'pages-search': z.object({
     /** Сколько ждать ответа одного сайта. */
@@ -364,7 +369,7 @@ export interface AppConfig {
   /** Внешние воркеры длительных заданий. gatewayUrl — адрес шлюза для них. */
   workers: { enabled: boolean; gatewayUrl: string };
   /** API VK: проверка нативных токенов в разделе администратора. */
-  vk: { apiUrl: string; timeoutMs: number };
+  vk: { apiUrl: string; timeoutMs: number; minIntervalMs: number };
   /** Поиск личных страниц по имени пользователя (манифест сайтов Sherlock). */
   pages: { enabled: boolean; timeoutMs: number; concurrency: number; sideEffectProbes: boolean };
   /** Поиск по Google (перенос GHunt). masterToken пуст — имитация с вымышленными данными. В браузер токен не уходит. */
@@ -564,7 +569,7 @@ export function loadConfig(): AppConfig {
       enabled: c.config.workers,
       gatewayUrl: (c.workers['gateway-url'].trim() || c.api['base-url']).replace(/\/+$/, ''),
     },
-    vk: { apiUrl: c['vk-api']['api-url'].replace(/\/+$/, ''), timeoutMs: c['vk-api']['timeout-sec'] * 1000 },
+    vk: { apiUrl: c['vk-api']['api-url'].replace(/\/+$/, ''), timeoutMs: c['vk-api']['timeout-sec'] * 1000, minIntervalMs: c['vk-api']['min-interval-ms'] },
     pages: {
       enabled: c.config['pages-search'],
       timeoutMs: c['pages-search']['timeout-sec'] * 1000,

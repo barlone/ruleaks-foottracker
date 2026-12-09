@@ -5,6 +5,7 @@ import { flushActivity } from '../activity.ts';
 import { appConfig } from '../config.ts';
 import type { Deps, VkTokenRecord } from '../ports.ts';
 import { checkVkToken } from '../vk/check.ts';
+import { VkError } from '../vk/pool.ts';
 import { adminProcedure, authedProcedure, isAdmin, router } from '../trpc.ts';
 
 // Раздел администратора: «Система» (возможности) и «Настройки». Доступен users.admin (в соло-режимах —
@@ -13,9 +14,9 @@ import { adminProcedure, authedProcedure, isAdmin, router } from '../trpc.ts';
 const notFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
 
 /** Значение токена в браузер не уходит — только начало и конец. */
-function view(t: VkTokenRecord): VkTokenView {
+function view(deps: Deps, t: VkTokenRecord): VkTokenView {
   const { token, ...rest } = t;
-  return { ...rest, tokenMask: maskVkToken(token) };
+  return { ...rest, tokenMask: maskVkToken(token), usage: deps.vk.usage(t.id) };
 }
 
 /** Поле токена: сам токен или адрес с access_token=…; не похоже на токен — BAD_VK_TOKEN. */
@@ -30,15 +31,20 @@ const TokenId = z.object({ id: z.string().max(64) });
 
 /** Проверить токен в VK и записать итог. Значение токена и ответ VK в журнал не пишутся — только итог. */
 async function check(deps: Deps, t: VkTokenRecord): Promise<VkTokenRecord> {
+  // Проверка — тоже запрос этим токеном: занимает его слот частоты, как запросы пула.
+  await deps.vk.slot(t.id);
   const result = await checkVkToken(t.token, appConfig.vk);
   console.log(`vk-токен ${t.id}: проверка → ${result.state}${result.code !== null ? ` (код ${result.code})` : result.error ? ` (${result.error})` : ''}`);
   // null — пока шла проверка, токен удалили или заменили: показываем то, что было.
-  return (await deps.vkTokens.setCheck(t.id, t.token, result)) ?? t;
+  const saved = await deps.vkTokens.setCheck(t.id, t.token, result);
+  // Пул узнаёт итог сразу: проверенный токен возвращается в работу, отказавший — выходит из неё.
+  deps.vk.invalidate();
+  return saved ?? t;
 }
 
 /** Нативные токены API VK: «Настройки» → первая вкладка. */
 const vkTokensRouter = router({
-  list: adminProcedure.query(async ({ ctx }) => (await ctx.deps.vkTokens.list()).map(view)),
+  list: adminProcedure.query(async ({ ctx }) => (await ctx.deps.vkTokens.list()).map((t) => view(ctx.deps, t))),
 
   /** Новый токен сразу проверяется; недействительный всё равно сохраняется — итог виден в таблице. */
   create: adminProcedure
@@ -46,7 +52,7 @@ const vkTokensRouter = router({
     .mutation(async ({ ctx, input }) => {
       const t = await ctx.deps.vkTokens.create({ id: newId(), ...input }, ctx.user.id);
       console.log(`vk-токен ${t.id}: добавлен пользователем ${ctx.user.id}`);
-      return view(await check(ctx.deps, t));
+      return view(ctx.deps, await check(ctx.deps, t));
     }),
 
   /** token не задан — значение остаётся прежним; заданный новый проверяется сразу. */
@@ -58,12 +64,16 @@ const vkTokensRouter = router({
       const t = before && (await ctx.deps.vkTokens.update(id, patch));
       if (!before || !t) throw notFound();
       const replaced = t.token !== before.token;
-      if (replaced) console.log(`vk-токен ${t.id}: значение заменено пользователем ${ctx.user.id}`);
-      return view(replaced ? await check(ctx.deps, t) : t);
+      if (replaced) {
+        console.log(`vk-токен ${t.id}: значение заменено пользователем ${ctx.user.id}`);
+        ctx.deps.vk.forget(t.id);
+      } else ctx.deps.vk.invalidate();
+      return view(ctx.deps, replaced ? await check(ctx.deps, t) : t);
     }),
 
   remove: adminProcedure.input(TokenId).mutation(async ({ ctx, input }) => {
     if (!(await ctx.deps.vkTokens.remove(input.id))) throw notFound();
+    ctx.deps.vk.forget(input.id);
     console.log(`vk-токен ${input.id}: удалён пользователем ${ctx.user.id}`);
     return { ok: true };
   }),
@@ -72,7 +82,23 @@ const vkTokensRouter = router({
   check: adminProcedure.input(TokenId).mutation(async ({ ctx, input }) => {
     const t = await ctx.deps.vkTokens.get(input.id);
     if (!t) throw notFound();
-    return view(await check(ctx.deps, t));
+    return view(ctx.deps, await check(ctx.deps, t));
+  }),
+
+  /**
+   * Пробный запрос через пул (users.get по id 1): каким токеном он ушёл и за сколько. Показывает, что ротация
+   * работает, не дожидаясь первого настоящего запроса.
+   */
+  probe: adminProcedure.mutation(async ({ ctx }) => {
+    const started = Date.now();
+    try {
+      const { tokenId } = await ctx.deps.vk.call('users.get', { user_ids: '1' });
+      const t = await ctx.deps.vkTokens.get(tokenId);
+      return { tokenId, tokenMask: t ? maskVkToken(t.token) : '…', ms: Date.now() - started };
+    } catch (e) {
+      if (e instanceof VkError) throw new TRPCError({ code: 'BAD_GATEWAY', message: e.message });
+      throw e;
+    }
   }),
 });
 

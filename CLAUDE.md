@@ -757,6 +757,18 @@ run on create, on token replace and by the row / «Проверить все» b
 VK is blocked in some countries, so the dev machine may need a VPN while the production server reaches it directly.
 The check and the error codes were verified against live api.vk.com and dev.vk.com/ru/reference/errors (2026-12-09);
 a user token is limited to 3 requests per second (error 6), flood answers are 9 / 14 (captcha) / 29.
+**Every server request to VK goes through the pool** — `deps.vk.call(method, params)` (`vk/pool.ts`, `VkPool`; one
+HTTP request + error classes in `vk/request.ts`: `vkRequest`, `vkErrorKind`). Rotation: among enabled tokens whose
+state is not `invalid` / `captcha` / `validation` it takes the one whose next free moment is earliest. Rate: one
+request per `[vk-api] min-interval-ms` per token (500 = 2/s, never below 334), re-checked against the real send time;
+the admin's check takes the same slot (`slot()`). Reactions: 6 → the token is paused (1 s doubling to 30 s, reset by a
+success) and the request goes to another; 9 / 29 → the *method* is held for that token (1 h / 24 h, in memory); 14 /
+17 → state `captcha` / `validation` (migration `20261209200000_vk-token-states`), 5 / 18 / 27 / 28 → `invalid` —
+written to the DB, alerted (`vk:token-out`), back in work only after the admin's «Проверить» succeeds; 1 / 10 →
+retry; any other code is the request's fault → `VkError('API')` to the caller. No usable token → `NO_TOKENS`
+(alert `vk:no-tokens`). Runtime counters (`VkTokenUsage`: requests, pause, held methods) are per process and shown in
+the table's «Использование» column; «Пробный запрос» (`admin.vkTokens.probe`) sends `users.get` through the pool.
+Admin mutations must call `deps.vk.invalidate()` / `forget(id)` — the pool caches the token list for 15 s.
 Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
 `bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`
 of dossiers / investigations / lists calls `notify/share.ts` (`notifyShared`): new access or changed rights, in the

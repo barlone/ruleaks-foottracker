@@ -58,7 +58,7 @@ export function TgSearchPage() {
   }, [shownJob?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function run(m: TgModeId = mode, v = value) {
-    if (!v.trim()) return;
+    if (start.isPending || !v.trim()) return; // двойной щелчок по кандидату не начинает два поиска
     setMode(m);
     setValue(v);
     void navigate({ search: { mode: m, q: v } });

@@ -167,9 +167,9 @@ function BotLogin() {
         <div className="mt-8 border-t border-dashed border-line pt-5">
           <div className="mb-3 font-mono text-[11px] uppercase tracking-widest text-warn">{t('dev · имитация подтверждения ботом')}</div>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => devConfirm.mutate({ nonce, profile: 'active' })}>{t('Следопыт (подписка)')}</Button>
-            <Button size="sm" onClick={() => devConfirm.mutate({ nonce, profile: 'colleague' })}>{t('Коллега (безлимит)')}</Button>
-            <Button size="sm" variant="danger" onClick={() => devConfirm.mutate({ nonce, profile: 'expired' })}>{t('Без подписки')}</Button>
+            <Button size="sm" disabled={devConfirm.isPending} onClick={() => devConfirm.mutate({ nonce, profile: 'active' })}>{t('Следопыт (подписка)')}</Button>
+            <Button size="sm" disabled={devConfirm.isPending} onClick={() => devConfirm.mutate({ nonce, profile: 'colleague' })}>{t('Коллега (безлимит)')}</Button>
+            <Button size="sm" variant="danger" disabled={devConfirm.isPending} onClick={() => devConfirm.mutate({ nonce, profile: 'expired' })}>{t('Без подписки')}</Button>
           </div>
         </div>
       )}

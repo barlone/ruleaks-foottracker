@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { ClipboardPaste, ImagePlus, Plus, Star, User, Users } from 'lucide-react';
 import { MEDIA_FILE_MAX_BYTES, mediaBytes, newId, type DossierItem } from '@ft/shared';
@@ -108,6 +108,9 @@ function PhotosDialog({
   const update = trpc.dossiers.update.useMutation();
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
+  // Чтение буфера и сжатие файла идут до busy: без этой отметки двойной Ctrl+V добавил бы фото дважды.
+  const reading = useRef(false);
+  const pasting = useRef(false);
 
   const refresh = () => utils.dossiers.invalidate();
   const realPhotos = photos.filter((p) => !glyphOf(p.url));
@@ -152,6 +155,15 @@ function PhotosDialog({
 
   /** Файлы-изображения (выбранные, вставленные из буфера) → фото досье. */
   async function addFiles(files: File[], caption?: (f: File) => string | undefined) {
+    if (reading.current) return;
+    reading.current = true;
+    try {
+      await addFilesNow(files, caption);
+    } finally {
+      reading.current = false;
+    }
+  }
+  async function addFilesNow(files: File[], caption?: (f: File) => string | undefined) {
     const images = files.filter((f) => f.type.startsWith('image/'));
     if (!images.length) return;
     let photos: { url: string; caption?: string }[];
@@ -190,6 +202,8 @@ function PhotosDialog({
 
   /** Кнопка «Вставить из буфера»: Clipboard API (браузер может спросить разрешение). */
   async function pasteButton() {
+    if (pasting.current) return;
+    pasting.current = true;
     try {
       const files: File[] = [];
       for (const item of await navigator.clipboard.read()) {
@@ -200,6 +214,8 @@ function PhotosDialog({
       else toast(t('В буфере обмена нет изображения'), 'error');
     } catch {
       toast(t('Браузер не дал прочитать буфер обмена — нажмите Ctrl+V в этом окне'), 'error');
+    } finally {
+      pasting.current = false;
     }
   }
 

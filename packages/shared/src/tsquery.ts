@@ -188,11 +188,18 @@ export function fulltextHighlight(raw: string): FtHighlight {
   for (const g of checkFulltext(raw).groups) {
     for (const t of g) {
       if (t.not || t.stop) continue;
-      for (const w of t.text.split(' ')) {
-        if (RU_STOP.has(w)) continue;
-        if (/^-?\p{N}+$/u.test(w)) h.numbers.push(w.replace(/^-/, ''));
-        else if (/^[a-z0-9_]+$/.test(w)) h.latin.push(w);
-        else h.stems.add(stemRu(w));
+      // Слово с дефисом, точкой, апострофом или «@» («санкт-петербург», e-mail) в тексте сообщения разбирается
+      // на части (highlightParts берёт только буквы и цифры) — подсвечиваем по частям.
+      // Однобуквенную часть составного слова («д» из «д'артаньян») не берём: она подсветила бы каждую такую букву.
+      for (const word of t.text.split(' ')) {
+        const parts = word.split(/[-.'@]+/).filter(Boolean);
+        for (const w of parts) {
+          if (RU_STOP.has(w)) continue;
+          if (/^\p{N}+$/u.test(w)) h.numbers.push(w);
+          else if (parts.length > 1 && w.length < 2) continue;
+          else if (/^[a-z0-9_]+$/.test(w)) h.latin.push(w);
+          else h.stems.add(stemRu(w));
+        }
       }
     }
   }

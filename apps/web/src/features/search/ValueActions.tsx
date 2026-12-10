@@ -43,9 +43,9 @@ function actionsFor(field: string, value: string): ValueAction[] {
       const d = phoneDigits(v);
       if (!d) return [];
       return [
-        { title: t('Открыть чат в Telegram'), href: `https://t.me/+${d}`, icon: Send, hover: 'hover:text-[#27A5E7]' },
-        { title: t('Открыть чат в WhatsApp'), href: `https://wa.me/${d}`, icon: MessageCircle, hover: 'hover:text-[#25D366]' },
-        { title: t('Открыть чат в Viber'), href: `viber://chat?number=%2B${d}`, icon: Phone, hover: 'hover:text-[#8F7CF7]' },
+        { title: t('Открыть чат в Telegram'), href: `https://t.me/+${d}`, icon: Send, hover: 'hover:text-(--ft-brand-telegram)' },
+        { title: t('Открыть чат в WhatsApp'), href: `https://wa.me/${d}`, icon: MessageCircle, hover: 'hover:text-(--ft-brand-whatsapp)' },
+        { title: t('Открыть чат в Viber'), href: `viber://chat?number=%2B${d}`, icon: Phone, hover: 'hover:text-(--ft-brand-viber)' },
       ];
     }
     case 'emails':
@@ -69,7 +69,7 @@ function actionsFor(field: string, value: string): ValueAction[] {
     case 'tgids':
     case 'tgid':
       // tg:// открывает профиль, только если клиент Telegram «знает» пользователя (общий чат, контакт).
-      return /^\d+$/.test(v) ? [{ title: t('Открыть профиль в Telegram'), href: `tg://user?id=${v}`, icon: Send, hover: 'hover:text-[#27A5E7]' }] : [];
+      return /^\d+$/.test(v) ? [{ title: t('Открыть профиль в Telegram'), href: `tg://user?id=${v}`, icon: Send, hover: 'hover:text-(--ft-brand-telegram)' }] : [];
     default:
       return [];
   }

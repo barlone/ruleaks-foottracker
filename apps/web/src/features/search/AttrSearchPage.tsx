@@ -89,7 +89,8 @@ export function AttrSearchPage() {
   const setFull = (on: boolean) => void navigate({ search: (prev) => ({ ...prev, full: on || undefined }), replace: !on });
 
   function run(k = effectiveKind, v = value, d = deep) {
-    if (!k || !v.trim()) return;
+    // Кнопки «искать по этому значению» не гаснут на время запуска — двойной щелчок не должен начать два поиска.
+    if (start.isPending || !k || !v.trim()) return;
     if (k === 'name' && parseNameQuery(v).problem) return;
     // from — досье, из которого пришли: ссылка «← в досье» переживает новый поиск.
     void navigate({ search: (prev) => ({ kind: k, q: v, deep: d, from: prev.from }) });

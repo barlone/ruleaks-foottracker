@@ -79,7 +79,7 @@ export function MediaGallery({
         close={() => setOpen(-1)}
         plugins={[Captions]}
         slides={images.map((m) => ({ src: m.url, title: m.caption, description: m.album && albumLabel(m.album) }))}
-        styles={{ container: { backgroundColor: 'rgba(0,0,0,.92)' } }}
+        styles={{ container: { backgroundColor: 'var(--ft-lightbox)' } }}
       />
       {/* Видео: встраиваемый плеер (Гугл-диск) — iframe в окне, Lightbox работает только с картинками и прямыми файлами. */}
       <Dialog open={!!video} onOpenChange={(v) => !v && setVideo(null)} title={video?.caption || (video && isPdfMedia(video) ? 'PDF' : t('Видео'))} wide>

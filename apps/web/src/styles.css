@@ -57,6 +57,10 @@
   --ft-node-group: #4fd6e8;
   --ft-node-location: #ff8a5c;
   --ft-node-asset: #c792ea;
+  --ft-lightbox: rgb(0 0 0 / 0.92); /* фон просмотра фото: тёмный в обеих темах — кнопки просмотрщика белые */
+  --ft-brand-telegram: #27a5e7;
+  --ft-brand-whatsapp: #25d366;
+  --ft-brand-viber: #8f7cf7;
 }
 
 /* Светлая тема: <html data-theme="light"> (lib/theme.ts). Тёмная — без атрибута, значения из @theme и :root выше.
@@ -84,6 +88,9 @@
   --ft-node-group: #0c7c8c;
   --ft-node-location: #b8481a;
   --ft-node-asset: #7c3fb0;
+  --ft-brand-telegram: #0b78b4;
+  --ft-brand-whatsapp: #0d7f40;
+  --ft-brand-viber: #6247d6;
 }
 
 html, body, #root { height: 100%; }

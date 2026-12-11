@@ -30,7 +30,8 @@ export function useDossierArchives(dossierId: string, enabled: boolean) {
  * отменённый или неудавшийся повторный захват не прячет уже снятый архив, — иначе последнее любое.
  */
 export function latestFor(jobs: ArchiveJobView[], itemId: string): ArchiveJobView | null {
-  const mine = jobs.filter((j) => j.itemId === itemId);
+  // «Открыть с сервера» — не архив: свой ход и плеер в WebLinks.tsx, у ссылки не показывается.
+  const mine = jobs.filter((j) => j.itemId === itemId && !j.preview);
   return mine.find(busy) ?? mine.find((j) => j.state === 'done') ?? mine[0] ?? null;
 }
 

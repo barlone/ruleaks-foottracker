@@ -68,6 +68,27 @@ export const siteArchiveRouter = router({
       }
     })),
 
+  /**
+   * «Открыть с сервера»: страницу снимает служба (с адреса сервера — для сайтов, которые не открываются у
+   * пользователя без VPN), WACZ сразу открывается в плеере. Досье не меняется, поэтому хватает права чтения;
+   * адрес — из элемента досье, как у start. Без плеера смотреть нечем — ARCHIVE_NO_PLAYER.
+   */
+  preview: activeProcedure
+    .input(z.object({ dossierId: Id, itemId: Id }))
+    .mutation(({ ctx, input }) => enabled(async () => {
+      if (!sa.playerUrl) throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_NO_PLAYER' });
+      const d = await ctx.deps.dossiers.get(input.dossierId);
+      if (!d || !can(ctx.user.id, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
+      const item = d.items.find((i) => i.id === input.itemId);
+      if (!item || item.type !== 'link' || !/^https?:\/\//i.test(item.url)) throw new TRPCError({ code: 'NOT_FOUND' });
+      try {
+        return startArchive(ctx.user.id, { dossierId: d.id, itemId: item.id, url: item.url, formats: ['wacz'], preview: true });
+      } catch (e) {
+        if (e instanceof ArchiveRefused) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: e.message, cause: e });
+        throw e;
+      }
+    })),
+
   job: authedProcedure.input(z.object({ id: Id })).query(({ ctx, input }) => {
     const j = archiveJob(ctx.user.id, input.id);
     if (!j) throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });

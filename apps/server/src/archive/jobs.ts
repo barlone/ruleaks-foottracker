@@ -40,6 +40,8 @@ interface Job {
   itemId: string;
   url: string;
   formats: ArchiveFormat[];
+  /** «Открыть с сервера» (ArchiveJobView.preview): только просмотр, на Диск не уходит. */
+  preview: boolean;
   state: ArchiveJobState;
   startedAt: string;
   finishedAt: string | null;
@@ -161,7 +163,7 @@ async function run(j: Job) {
       }
       // Диск подключён — архив сразу уходит туда и записывается в досье; иначе файлы ждут скачивания или
       // ручного «Сохранить на Google Диск» (после подключения).
-      if (deps.drive && (await deps.drive.status(j.userId))) {
+      if (!j.preview && deps.drive && (await deps.drive.status(j.userId))) {
         j.state = 'uploading';
         await upload(j);
         if (signal.aborted) return;
@@ -202,6 +204,8 @@ async function upload(j: Job) {
 export function saveArchiveJob(userId: string, id: string): ArchiveJobView {
   const j = jobs.get(id);
   if (!j || j.userId !== userId) throw new ArchiveRefused('NOT_FOUND');
+  // Просмотр мог заказать и читатель досье, а запись архива в досье — право редактора: сохраняется обычный захват.
+  if (j.preview) throw new ArchiveRefused('ARCHIVE_PREVIEW');
   if (j.state !== 'done' || j.drive.status === 'saved' || j.drive.status === 'uploading') return view(j);
   if (!j.ref || ![...j.parts.values()].some((p) => p.status === 'ok' && p.file)) throw new ArchiveRefused('ARCHIVE_EXPIRED');
   j.drive = { status: 'uploading', error: null, archiveId: null };
@@ -211,10 +215,14 @@ export function saveArchiveJob(userId: string, id: string): ArchiveJobView {
 
 const mine = (userId: string) => [...jobs.values()].filter((j) => j.userId === userId).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 
-/** Ставит захват ссылки; уже идущий захват той же ссылки тем же пользователем возвращается как есть. */
-export function startArchive(userId: string, t: { dossierId: string; itemId: string; url: string; formats: ArchiveFormat[] }): ArchiveJobView {
+/**
+ * Ставит захват ссылки; уже идущий захват той же ссылки тем же пользователем (того же вида — архив или просмотр)
+ * возвращается как есть. preview — «Открыть с сервера»: только WACZ, без Диска.
+ */
+export function startArchive(userId: string, t: { dossierId: string; itemId: string; url: string; formats: ArchiveFormat[]; preview?: boolean }): ArchiveJobView {
   if (!archiver) throw new ArchiveRefused('ARCHIVE_DISABLED');
-  const same = mine(userId).find((j) => j.itemId === t.itemId && isArchiveActive(j.state));
+  const preview = t.preview === true;
+  const same = mine(userId).find((j) => j.itemId === t.itemId && j.preview === preview && isArchiveActive(j.state));
   if (same) return view(same);
   if (mine(userId).filter((j) => isArchiveActive(j.state)).length >= PER_USER_RUNNING) throw new ArchiveRefused('ARCHIVE_USER_BUSY');
   if ([...jobs.values()].filter((j) => isArchiveActive(j.state)).length >= MAX_RUNNING) throw new ArchiveRefused('ARCHIVE_BUSY');
@@ -222,12 +230,15 @@ export function startArchive(userId: string, t: { dossierId: string; itemId: str
     jobs.delete(j.id);
     void dropCapture(j);
   }
-  const formats = ARCHIVE_FORMATS.filter((f) => t.formats.includes(f));
+  const formats = preview ? (['wacz'] as ArchiveFormat[]) : ARCHIVE_FORMATS.filter((f) => t.formats.includes(f));
   const job: Job = {
     id: randomBytes(12).toString('base64url'),
     userId,
-    ...t,
+    dossierId: t.dossierId,
+    itemId: t.itemId,
+    url: t.url,
     formats,
+    preview,
     state: 'queued',
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -287,6 +298,7 @@ function view(j: Job): ArchiveJobView {
     itemId: j.itemId,
     url: j.url,
     formats: j.formats,
+    preview: j.preview,
     state: j.state,
     startedAt: j.startedAt,
     finishedAt: j.finishedAt,

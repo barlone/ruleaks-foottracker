@@ -56,6 +56,11 @@ export interface ArchiveJobView {
   itemId: string;
   url: string;
   formats: ArchiveFormat[];
+  /**
+   * «Открыть с сервера»: только WACZ, сразу в плеер, на Диск и в досье не сохраняется, файлы удаляются при закрытии
+   * плеера. Для ссылок, которые открываются только с адреса сервера.
+   */
+  preview: boolean;
   state: ArchiveJobState;
   startedAt: string;
   finishedAt: string | null;

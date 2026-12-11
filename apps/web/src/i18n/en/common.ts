@@ -107,6 +107,7 @@ const en: Record<string, string> = {
   // errors.ts — Google Диск
   'Файлы архива уже удалены со службы — снимите архив заново': 'The archive files are already deleted from the service — archive the page again',
   'Плеер веб-архивов не настроен на сервере — архив можно только скачать': 'The web archive player is not set up on the server — the archive can only be downloaded',
+  'Просмотр с сервера не сохраняется — снимите архив страницы': 'Server previews are not saved — archive the page instead',
   'Ссылку удалили из досье, пока снимался архив — он не сохранён': 'The link was deleted from the dossier while archiving — the archive is not saved',
   'Google Диск не подключён': 'Google Drive is not connected',
   'Доступ к Google Диску отозван — подключите Диск заново': 'Access to Google Drive was revoked — connect the Drive again',

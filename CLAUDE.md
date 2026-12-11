@@ -692,6 +692,11 @@ progress window (`ProgressDialog` with the new `onHide` = «Свернуть»),
 else the last finished one, so a cancelled retake does not hide a ready archive) and the result dialog. Error codes
 `ARCHIVE_*` / `DRIVE_*` are in `lib/errors.ts` (`codeText` for codes that arrive as a field). ARCHITECTURE.md §6.1.
 
+«Открыть с сервера» (`siteArchive.preview`, `ScanEye` icon on a link, only with a player): a job with `preview = true`
+— WACZ only, never uploaded to Drive (`saveToDrive` → `ARCHIVE_PREVIEW`), so dossier **read** access is enough; when
+done `WebLinks.tsx` opens it in the player, closing the player `dismiss`es the job. `latestFor` skips previews (no
+chip), its progress window has no «Свернуть». For links reachable only from the server's address (VPN otherwise).
+
 Permanent storage is the Google Drive of whoever captured the archive. Port `DriveStorage` (`ports.ts`):
 `HttpDriveStorage` (`adapters/http/drive.ts`: OAuth code flow with `drive.file` + `openid email`, `prompt=consent`;
 the app creates its own folder (`[google-drive] folder-name`) and a subfolder per dossier found by

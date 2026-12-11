@@ -101,13 +101,22 @@ export function ArchiveFormatsField({ cfg, drive, value, onChange, label, onDisc
 
 const partsLine = (j: ArchiveJobView) => j.parts.map((p) => `${t(ARCHIVE_FORMAT_LABELS[p.format])} — ${t(PART_STATUS[p.status])}`).join(' · ');
 
-/** Окно ожидания: задание ведёт сервер, «Свернуть» только прячет окно — архив продолжает сниматься. */
-export function ArchiveProgress({ job, onHide, onCancel, cancelling }: { job: ArchiveJobView | null; onHide: () => void; onCancel: () => void; cancelling: boolean }) {
+/**
+ * Окно ожидания: задание ведёт сервер, «Свернуть» только прячет окно — архив продолжает сниматься. Без onHide
+ * (открытие с сервера) свернуть нельзя — только дождаться или отменить.
+ */
+export function ArchiveProgress({ job, title, onHide, onCancel, cancelling }: {
+  job: ArchiveJobView | null;
+  title?: string;
+  onHide?: () => void;
+  onCancel: () => void;
+  cancelling: boolean;
+}) {
   const active = !!job && isArchiveActive(job.state);
   return (
     <ProgressDialog
       open={active}
-      title={t('Архив страницы')}
+      title={title ?? t('Архив страницы')}
       value={job ? archiveProgress(job) : null}
       status={job && active ? t(PHASE[job.state as keyof typeof PHASE]) : undefined}
       detail={job ? <><div className="truncate" title={job.url}>{job.url}</div><div>{partsLine(job)}</div></> : undefined}
@@ -334,7 +343,7 @@ export function ArchiveStartDialog({ url, cfg, drive, onClose, onStart, onDiscon
  * Просмотр WACZ «как в браузере»: плеер на своём поддомене ([site-archive] player-url) во фрейме. Архивный JS
  * исполняется там, на чужом origin, — к сессии сайта у него доступа нет; ссылка с токеном живёт ограниченное время.
  */
-export function ArchiveViewerDialog({ view, onClose }: { view: { url: string; title: string } | null; onClose: () => void }) {
+export function ArchiveViewerDialog({ view, onClose }: { view: { url: string; title: string; live?: boolean } | null; onClose: () => void }) {
   return (
     // stacked — поверх окна итога архива, из которого его открывают.
     <Dialog open={!!view} onOpenChange={(v) => !v && onClose()} title={view?.title ?? ''} width="max-w-[min(96vw,1600px)]" stacked>
@@ -350,7 +359,11 @@ export function ArchiveViewerDialog({ view, onClose }: { view: { url: string; ti
             allow=""
           />
           <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-mute">
-            <span>{t('Архивная страница открыта в изолированном плеере: её скрипты не видят сайт и не выходят в интернет.')}</span>
+            <span>
+              {view.live
+                ? t('Страница загружена с сервера и открыта в изолированном плеере. Это снимок: ссылки работают, только если попали в него. Файлы удалятся при закрытии окна.')
+                : t('Архивная страница открыта в изолированном плеере: её скрипты не видят сайт и не выходят в интернет.')}
+            </span>
             <a href={view.url} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 text-mint hover:underline">
               <ExternalLink size={11} /> {t('в новой вкладке')}
             </a>

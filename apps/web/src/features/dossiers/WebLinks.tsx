@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Archive, Camera, ExternalLink, Globe, Pencil, Plus, X } from 'lucide-react';
+import { Archive, Camera, ExternalLink, Globe, Pencil, Plus, ScanEye, X } from 'lucide-react';
 import { DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, fmtBytes, isArchiveActive, type DossierItem } from '@ft/shared';
 import { Button, Card, ConfirmDeleteBtn, Dialog, Empty, Field, FilePicker, Input, Spinner } from '../../components/ui.tsx';
 import { codeText, errorText } from '../../lib/errors.ts';
@@ -50,8 +50,9 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
   const dismiss = trpc.siteArchive.dismiss.useMutation({ onSettled: refresh });
   const saveToDrive = trpc.siteArchive.saveToDrive.useMutation({ onSettled: refresh, onError: (e) => toast(errorText(e), 'error') });
   const disconnect = trpc.siteArchive.disconnectDrive.useMutation({ onSettled: () => utils.siteArchive.drive.invalidate() });
-  // Просмотр WACZ в плеере: сервер выдаёт адрес плеера с короткоживущим токеном.
-  const [viewer, setViewer] = useState<{ url: string; title: string } | null>(null);
+  // Просмотр WACZ в плеере: сервер выдаёт адрес плеера с короткоживущим токеном. previewJob — «Открыть с сервера»:
+  // его файлы удаляются со службы, когда плеер закрывают.
+  const [viewer, setViewer] = useState<{ url: string; title: string; live?: boolean; previewJob?: string } | null>(null);
   const playerLink = trpc.siteArchive.playerLink.useMutation({ onError: (e) => toast(errorText(e), 'error') });
   const onView = archive?.player
     ? (target: ArchiveViewTarget, title: string) => playerLink.mutate(target, { onSuccess: (r) => setViewer({ url: r.url, title }) })
@@ -62,6 +63,32 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
     onSettled: () => utils.dossiers.get.invalidate({ id: dossierId }),
   });
   const watched = watching ? jobs.find((j) => j.id === watching) ?? null : null;
+
+  // «Открыть с сервера»: служба снимает только WACZ, готовый сразу открывается в плеере. Свернуть нельзя — ход
+  // виден только в окне ожидания; закрытие плеера удаляет захват.
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const preview = trpc.siteArchive.preview.useMutation({
+    onSuccess: (job) => {
+      setPreviewId(job.id);
+      void refresh();
+    },
+    onError: (e) => toast(errorText(e), 'error'),
+  });
+  const previewing = previewId ? jobs.find((j) => j.id === previewId) ?? null : null;
+  useEffect(() => {
+    if (!previewing || isArchiveActive(previewing.state)) return;
+    setPreviewId(null);
+    if (previewing.state === 'done') {
+      playerLink.mutate({ jobId: previewing.id }, {
+        onSuccess: (r) => setViewer({ url: r.url, title: previewing.url, live: true, previewJob: previewing.id }),
+        onError: () => dismiss.mutate({ id: previewing.id }),
+      });
+    } else {
+      if (previewing.state === 'failed') toast(previewing.error ? `${t('Страницу не удалось открыть с сервера')}: ${codeText(previewing.error)}` : t('Страницу не удалось открыть с сервера'), 'error');
+      dismiss.mutate({ id: previewing.id });
+    }
+    // playerLink и dismiss — мутации react-query, стабильны по смыслу
+  }, [previewing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Наблюдаемое задание закончилось — окно ожидания сменяется итогом.
   useEffect(() => {
@@ -101,6 +128,17 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
                 {l.title && <div className="truncate font-mono text-[10px] text-mute" title={l.url}>{l.url}</div>}
                 {l.source?.ref && <div className="truncate font-mono text-[10px] text-mute" title={l.source.ref}>{l.source.ref}</div>}
               </div>
+              {archive?.player && (
+                <button
+                  type="button"
+                  onClick={() => preview.mutate({ dossierId, itemId: l.id })}
+                  disabled={preview.isPending || !!previewId}
+                  title={t('Открыть с сервера: страницу загрузит браузер службы архивации, с адреса сервера, а не вашего')}
+                  className="cursor-pointer text-mute hover:text-mint disabled:cursor-wait disabled:opacity-50"
+                >
+                  <ScanEye size={12} />
+                </button>
+              )}
               <a href={l.url} target="_blank" rel="noreferrer noopener" title={t('Открыть в новой вкладке')} className="text-mute hover:text-mint">
                 <ExternalLink size={12} />
               </a>
@@ -206,6 +244,12 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
             onCancel={() => watched && cancel.mutate({ id: watched.id })}
             cancelling={cancel.isPending}
           />
+          <ArchiveProgress
+            job={previewing}
+            title={t('Открытие с сервера')}
+            onCancel={() => previewing && cancel.mutate({ id: previewing.id })}
+            cancelling={cancel.isPending}
+          />
           <ArchiveResultDialog
             job={resultId ? jobs.find((j) => j.id === resultId) ?? null : null}
             cfg={archive}
@@ -221,7 +265,13 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
           />
         </>
       )}
-      <ArchiveViewerDialog view={viewer} onClose={() => setViewer(null)} />
+      <ArchiveViewerDialog
+        view={viewer}
+        onClose={() => {
+          if (viewer?.previewJob) dismiss.mutate({ id: viewer.previewJob });
+          setViewer(null);
+        }}
+      />
     </Card>
   );
 }

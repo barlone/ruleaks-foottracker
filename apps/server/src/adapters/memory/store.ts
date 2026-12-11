@@ -48,6 +48,10 @@ export class MemoryUsers implements UserRepo {
   async isAdmin() {
     return false;
   }
+  /** Все пользователи — для таблиц администратора в памяти (adapters/memory/archiveStore.ts). */
+  all(): StoredUser[] {
+    return [...this.byId.values()];
+  }
   async findByUsername(username: string) {
     const n = username.replace(/^@/, '').toLowerCase();
     return [...this.byId.values()].find((u) => u.username?.toLowerCase() === n) ?? null;

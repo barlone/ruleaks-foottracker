@@ -342,6 +342,7 @@ const en: Record<string, string> = {
   'Часть «or» состоит только из исключений — она найдёт почти все сообщения': 'An “or” part consists only of exclusions — it will find almost all messages',
   // siteArchive.ts
   'Веб-архив (WACZ)': 'Web archive (WACZ)',
+  '{size} ГБ': '{size} GB',
 };
 
 export default en;

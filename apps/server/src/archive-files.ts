@@ -7,6 +7,7 @@ import { config } from './config.ts';
 import { archiveFile } from './archive/jobs.ts';
 import { ARCHIVE_MIME, archiveFileName, contentDisposition } from './archive/names.ts';
 import { ARCHIVE_FILES_PATH, DRIVE_CALLBACK_PATH, DRIVE_CONNECT_PATH, SAVED_FILES_PATH } from './archive/paths.ts';
+import { openStored } from './archive/store.ts';
 import { DriveError, type Deps } from './ports.ts';
 import { sessionOf } from './trpc.ts';
 
@@ -14,7 +15,8 @@ import { sessionOf } from './trpc.ts';
 //  • GET /site-archive/<задание>/<pdf|wacz>[?inline=1] — файлы готового задания, пока они в службе (keep-min); только
 //    тому, кто поставил задание;
 //  • GET /site-archive/saved/<досье>/<ссылка>/<архив>/<pdf|wacz>[?inline=1] — архив, сохранённый на Google Диск: любому,
-//    кто может читать досье, с Диска того, кто снял архив; sha256 сверяется на лету (подменённый файл обрывается);
+//    кто может читать досье, с Диска того, кто снял архив, или из хранилища сервера (archive/store.ts); sha256
+//    сверяется на лету (подменённый файл обрывается);
 //  • GET /site-archive/google/connect?back=<путь> → Google (OAuth) → GET /site-archive/google/callback → back.
 // PDF можно открыть во вкладке, WACZ — только скачать: в нём чужие страницы со скриптами.
 
@@ -112,8 +114,15 @@ export function registerArchiveFiles(app: FastifyInstance, deps: Deps) {
       const file = record?.files.find((f) => f.format === format);
       if (!record || !file) return reply.code(404).send();
 
-      let got;
-      try {
+      let got: { size: number; body: NodeJS.ReadableStream };
+      if (file.storeId) {
+        // Хранилище сервера: строка учёта и файл на диске сверяются с записью в досье.
+        const stored = await openStored(deps, { storeId: file.storeId, dossierId, itemId, size: file.size, sha256: file.sha256 });
+        if (!stored) return plain(reply, 404, 'Архив недоступен: файла нет в хранилище сервера');
+        got = { size: stored.size, body: stored.open() };
+      } else if (!file.driveFileId) {
+        return reply.code(404).send();
+      } else try {
         got = await drive.open(record.by, { dossierId, itemId, fileId: file.driveFileId });
       } catch (e) {
         if (e instanceof DriveError && DRIVE_TEXT[e.code]) return plain(reply, e.code === 'NOT_FOUND' ? 404 : 410, DRIVE_TEXT[e.code]!);

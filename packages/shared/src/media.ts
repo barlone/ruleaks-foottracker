@@ -62,6 +62,7 @@ export function dossierMediaBytes(items: readonly WithImages[]): number {
 
 /** «1,2 МБ», «340 КБ». */
 export function fmtBytes(n: number): string {
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1).replace('.', ',').replace(',0', '')} ГБ`;
   if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace('.', ',').replace(',0', '')} МБ`;
   if (n >= 1024) return `${Math.round(n / 1024)} КБ`;
   return `${n} Б`;

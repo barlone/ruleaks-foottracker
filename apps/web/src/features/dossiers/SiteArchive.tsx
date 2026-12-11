@@ -1,15 +1,15 @@
 import { useState, type ReactNode } from 'react';
-import { Archive, CloudUpload, Download, ExternalLink, Eye } from 'lucide-react';
+import { Archive, CloudUpload, Download, ExternalLink, Eye, HardDrive } from 'lucide-react';
 import {
   ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
-  type DriveStatusView, type LinkArchive,
+  type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type LinkArchive,
 } from '@ft/shared';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
 import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Field, Select, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
 import { codeText } from '../../lib/errors.ts';
 import { fmtBytes, fmtDate } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
-import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl } from './siteArchive.ts';
+import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl, targetAllowed } from './siteArchive.ts';
 
 // Архив страницы ссылки досье: выбор форматов (в окне добавления ссылки и из строки ссылки), окно ожидания
 // (задание идёт на сервере — окно можно свернуть), итог, сохранение на Google Диск и сохранённые архивы у ссылки.
@@ -34,7 +34,7 @@ const PHASE: Record<'queued' | 'capturing' | 'finishing' | 'uploading', string> 
   queued: 'Страница в очереди службы архивации…',
   capturing: 'Браузер службы открыл страницу и снимает её…',
   finishing: 'Проверка файлов…',
-  uploading: 'Сохранение на Google Диск…',
+  uploading: 'Сохранение архива…',
 };
 
 const FORMAT_HINT: Record<ArchiveFormat, string> = {
@@ -75,6 +75,68 @@ export function DriveLine({ drive, onDisconnect }: { drive: DriveStatusView | nu
   );
 }
 
+/** Куда сохранить архив: выбор (useTargetChoice) и состояние хранилища сервера (useArchiveStorage). */
+export interface TargetChoice {
+  value: ArchiveTarget;
+  onChange: (t: ArchiveTarget) => void;
+  store: ArchiveStoreView | null;
+}
+
+function TargetOption({ checked, disabled, onPick, title, children }: { checked: boolean; disabled?: boolean; onPick: () => void; title: string; children?: ReactNode }) {
+  return (
+    <label className={`flex items-start gap-2 text-sm ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+      <input type="radio" name="archive-target" checked={checked} disabled={disabled} onChange={onPick} className="mt-1 accent-[var(--color-mint)]" />
+      <span className="min-w-0">
+        <span className={disabled ? 'text-mute' : undefined}>{title}</span>
+        {children && <span className="block text-xs text-mute">{children}</span>}
+      </span>
+    </label>
+  );
+}
+
+/**
+ * Куда сохранить снятый архив: только скачать, хранилище сервера (в счёт квоты — её выдаёт администратор), Google
+ * Диск пользователя. Агент dsStalkerWorker как место хранения пока не реализован — показан выключенным.
+ */
+export function TargetField({ choice, drive, keepMin, onDisconnect }: { choice: TargetChoice; drive: DriveStatusView | null; keepMin: number; onDisconnect?: () => void }) {
+  const { store } = choice;
+  const serverOk = targetAllowed('server', drive, store);
+  return (
+    <Field label={t('Куда сохранить')}>
+      <div className="space-y-2">
+        <TargetOption checked={choice.value === 'download'} onPick={() => choice.onChange('download')} title={t('Только скачать')}>
+          {t('файлы ждут на сервере {min} мин., потом удаляются', { min: keepMin })}
+        </TargetOption>
+        <TargetOption checked={choice.value === 'server'} disabled={!serverOk} onPick={() => choice.onChange('server')} title={t('На сервере')}>
+          {store?.state === 'ok'
+            ? <>{t('занято {used} из {quota}', { used: fmtBytes(store.used), quota: fmtBytes(store.quota) })}{!serverOk && <> — {t('квота исчерпана')}</>}</>
+            : store?.state === 'off' ? t('хранилище на сервере не настроено') : t('должен разрешить администратор')}
+        </TargetOption>
+        <TargetOption checked={choice.value === 'drive'} disabled={!drive?.connected} onPick={() => choice.onChange('drive')} title={t('Google Диск')}>
+          {drive?.connected ? (
+            <span className="flex flex-wrap items-center gap-x-2">
+              <span>{t('{email}, папка «{folder}»', { email: drive.email ?? '', folder: drive.folderName })}</span>
+              {drive.demo && <Tag tone="warn">{t('имитация')}</Tag>}
+              {onDisconnect && <button type="button" onClick={onDisconnect} className="cursor-pointer underline hover:text-danger">{t('отключить')}</button>}
+            </span>
+          ) : (
+            <span className="flex flex-wrap items-center gap-x-2">
+              <span>{t('не подключён')}</span>
+              {drive && <a href={driveConnectUrl()} className="text-mint hover:underline">{t('Подключить Google Диск')}</a>}
+            </span>
+          )}
+        </TargetOption>
+        <TargetOption checked={false} disabled onPick={() => {}} title={t('Агент dsStalkerWorker')}>
+          <span className="flex flex-wrap items-center gap-x-2">
+            <span>{t('на вашем компьютере или сервере')}</span>
+            <Tag tone="dim">{t('не реализовано')}</Tag>
+          </span>
+        </TargetOption>
+      </div>
+    </Field>
+  );
+}
+
 /** Выбор канала выхода службы и его значение (useArchiveChannels + useChannelChoice). */
 export interface ChannelChoice {
   channels: ArchiveChannelView[];
@@ -104,10 +166,10 @@ export function ChannelField({ choice }: { choice: ChannelChoice }) {
 /** Подпись «канал: …» захвата или сохранённого архива. */
 const channelText = (c: { label: string } | null | undefined) => (c ? t('канал: {label}', { label: c.label }) : null);
 
-/** Форматы архива (пустой выбор — архив не снимается) и канал выхода. */
-export function ArchiveFormatsField({ cfg, drive, value, onChange, label, onDisconnect, channel }: {
+/** Форматы архива (пустой выбор — архив не снимается), место хранения и канал выхода. */
+export function ArchiveFormatsField({ cfg, drive, value, onChange, label, onDisconnect, channel, target }: {
   cfg: ArchiveCfg; drive: DriveStatusView | null; value: ArchiveFormat[]; onChange: (v: ArchiveFormat[]) => void; label?: string;
-  onDisconnect?: () => void; channel?: ChannelChoice;
+  onDisconnect?: () => void; channel?: ChannelChoice; target?: TargetChoice;
 }) {
   const toggle = (f: ArchiveFormat, on: boolean) => onChange(cfg.formats.filter((x) => (x === f ? on : value.includes(x))));
   return (
@@ -125,9 +187,10 @@ export function ArchiveFormatsField({ cfg, drive, value, onChange, label, onDisc
           </Check>
         ))}
       </div>
-      {value.length > 0 && <div className="mt-2"><DriveLine drive={drive} onDisconnect={onDisconnect} /></div>}
+      {value.length > 0 && !target && <div className="mt-2"><DriveLine drive={drive} onDisconnect={onDisconnect} /></div>}
       {cfg.demo && <div className="mt-2"><WarnNote>{t('Имитация: служба архивации не настроена, файлы будут вымышленными')}</WarnNote></div>}
     </Field>
+    {target && value.length > 0 && <TargetField choice={target} drive={drive} keepMin={cfg.keepMin} onDisconnect={onDisconnect} />}
     {channel && value.length > 0 && <ChannelField choice={channel} />}
     </>
   );
@@ -195,10 +258,10 @@ function Sha({ value }: { value: string }) {
   );
 }
 
-/** Итог: по каждому формату — файл или почему не получился; сохранение на Google Диск. */
-export function ArchiveResultDialog({ job, cfg, drive, onClose, onDismiss, onSave, saving, onView }: {
-  job: ArchiveJobView | null; cfg: ArchiveCfg; drive: DriveStatusView | null; onClose: () => void; onDismiss: (id: string) => void;
-  onSave: (id: string) => void; saving: boolean; onView?: (target: ArchiveViewTarget) => void;
+/** Итог: по каждому формату — файл или почему не получился; сохранение на сервере или на Google Диск. */
+export function ArchiveResultDialog({ job, cfg, drive, store, onClose, onDismiss, onSave, saving, onView }: {
+  job: ArchiveJobView | null; cfg: ArchiveCfg; drive: DriveStatusView | null; store: ArchiveStoreView | null; onClose: () => void; onDismiss: (id: string) => void;
+  onSave: (id: string, target: 'server' | 'drive') => void; saving: boolean; onView?: (target: ArchiveViewTarget) => void;
 }) {
   const saved = job?.drive.status === 'saved' ? job.drive.archiveId : null;
   const url = (p: ArchiveFormat, inline = false) => (saved ? savedFileUrl(job!.dossierId, job!.itemId, saved, p, inline) : archiveFileUrl(job!.id, p, inline));
@@ -247,17 +310,27 @@ export function ArchiveResultDialog({ job, cfg, drive, onClose, onDismiss, onSav
           {job.state === 'done' && (
             <div className="rounded-lg border border-line-soft px-3 py-2 text-xs">
               {job.drive.status === 'saved' && (
-                <div className="flex items-center gap-2 text-mint"><CloudUpload size={13} /> {t('Сохранено на Google Диск и записано в досье')}</div>
+                job.target === 'server'
+                  ? <div className="flex items-center gap-2 text-mint"><HardDrive size={13} /> {t('Сохранено на сервере и записано в досье')}</div>
+                  : <div className="flex items-center gap-2 text-mint"><CloudUpload size={13} /> {t('Сохранено на Google Диск и записано в досье')}</div>
               )}
-              {job.drive.status === 'uploading' && <div className="flex items-center gap-2 text-dim"><Spinner className="size-3" /> {t('Сохранение на Google Диск…')}</div>}
+              {job.drive.status === 'uploading' && <div className="flex items-center gap-2 text-dim"><Spinner className="size-3" /> {t('Сохранение архива…')}</div>}
               {(job.drive.status === 'none' || job.drive.status === 'failed') && (
                 <div className="space-y-2">
                   {job.drive.error && <div className="font-mono text-danger">{codeText(job.drive.error)}</div>}
-                  {drive?.connected ? (
-                    <Button size="sm" variant="ghost" onClick={() => onSave(job.id)} disabled={saving}>
-                      <CloudUpload size={13} /> {job.drive.status === 'failed' ? t('Повторить сохранение на Google Диск') : t('Сохранить на Google Диск')}
-                    </Button>
-                  ) : <DriveLine drive={drive} />}
+                  <div className="flex flex-wrap gap-2">
+                    {store?.state === 'ok' && (
+                      <Button size="sm" variant="ghost" onClick={() => onSave(job.id, 'server')} disabled={saving} title={t('занято {used} из {quota}', { used: fmtBytes(store.used), quota: fmtBytes(store.quota) })}>
+                        <HardDrive size={13} /> {t('Сохранить на сервере')}
+                      </Button>
+                    )}
+                    {drive?.connected && (
+                      <Button size="sm" variant="ghost" onClick={() => onSave(job.id, 'drive')} disabled={saving}>
+                        <CloudUpload size={13} /> {t('Сохранить на Google Диск')}
+                      </Button>
+                    )}
+                  </div>
+                  {!drive?.connected && <DriveLine drive={drive} />}
                   <div className="text-mute">{t('Пока архив не сохранён, файлы удаляются со службы через {min} мин.', { min: cfg.keepMin })}</div>
                 </div>
               )}
@@ -282,10 +355,10 @@ export function ArchiveChip({ job, onOpen }: { job: ArchiveJobView; onOpen: () =
   if (!active && job.drive.status === 'saved') return null;
   const ok = job.parts.filter((p) => p.status === 'ok');
   const text = active
-    ? job.drive.status === 'uploading' ? t('архив сохраняется на Диск…') : t('архив снимается…')
+    ? job.drive.status === 'uploading' ? t('архив сохраняется…') : t('архив снимается…')
     : job.state === 'done'
       ? job.drive.status === 'failed'
-        ? t('архив не сохранён на Диск')
+        ? t('архив не удалось сохранить')
         : t('архив: {formats} — не сохранён', { formats: ok.map((p) => formatShort(p.format)).join(' + ') })
       : job.state === 'cancelled' ? t('архивация отменена') : t('архив не получился');
   const tone = active ? 'mint' : job.state === 'done' ? 'warn' : 'dim';
@@ -296,7 +369,7 @@ export function ArchiveChip({ job, onOpen }: { job: ArchiveJobView; onOpen: () =
   );
 }
 
-/** Сохранённые на Google Диск архивы ссылки (LinkArchive): новые сверху, файлы — с Диска того, кто снял. */
+/** Сохранённые архивы ссылки (LinkArchive): новые сверху; файлы — с Диска того, кто снял, или из хранилища сервера. */
 export function SavedArchives({ dossierId, itemId, archives, editable, meId, onRemove, onView }: {
   dossierId: string; itemId: string; archives: LinkArchive[]; editable: boolean; meId: string | null; onRemove: (archiveId: string) => void;
   onView?: (target: ArchiveViewTarget) => void;
@@ -313,6 +386,7 @@ export function SavedArchives({ dossierId, itemId, archives, editable, meId, onR
             <span className="font-mono text-[11px] text-dim">{t('архив {date}', { date: fmtDate(a.at, true) })}</span>
             {a.byName && a.by !== meId && <span className="font-mono text-[10px] text-mute">{t('снял {name}', { name: a.byName })}</span>}
             {a.channel && <span className="font-mono text-[10px] text-mute" title={a.channel.name}>{channelText(a.channel)}</span>}
+            {a.storage === 'server' && <span className="inline-flex items-center gap-1 font-mono text-[10px] text-mute"><HardDrive size={10} /> {t('на сервере')}</span>}
             <span className="flex-1" />
             {a.files.map((f) => (
               <span key={f.format} className="inline-flex items-center gap-1.5">
@@ -329,7 +403,9 @@ export function SavedArchives({ dossierId, itemId, archives, editable, meId, onR
               <span className="opacity-0 group-hover/arch:opacity-100">
                 <ConfirmDeleteBtn
                   onConfirm={() => onRemove(a.id)}
-                  title={a.by === meId ? t('Удалить архив (файлы — в корзину вашего Google Диска)') : t('Убрать архив из досье (файлы останутся на Диске владельца)')}
+                  title={a.storage === 'server'
+                    ? t('Удалить архив (файлы удаляются с сервера)')
+                    : a.by === meId ? t('Удалить архив (файлы — в корзину вашего Google Диска)') : t('Убрать архив из досье (файлы останутся на Диске владельца)')}
                 />
               </span>
             )}
@@ -347,9 +423,9 @@ export function SavedArchives({ dossierId, itemId, archives, editable, meId, onR
 }
 
 /** Снять архив уже сохранённой ссылки (из строки раздела «Ссылки»). */
-export function ArchiveStartDialog({ url, cfg, drive, channel, onClose, onStart, onDisconnect }: {
-  url: string | null; cfg: ArchiveCfg; drive: DriveStatusView | null; channel: ChannelChoice; onClose: () => void;
-  onStart: (formats: ArchiveFormat[], channel: string | undefined) => Promise<void>; onDisconnect: () => void;
+export function ArchiveStartDialog({ url, cfg, drive, channel, target, onClose, onStart, onDisconnect }: {
+  url: string | null; cfg: ArchiveCfg; drive: DriveStatusView | null; channel: ChannelChoice; target: TargetChoice; onClose: () => void;
+  onStart: (formats: ArchiveFormat[], channel: string | undefined, target: ArchiveTarget) => Promise<void>; onDisconnect: () => void;
 }) {
   const [formats, setFormats] = useState<ArchiveFormat[]>([...ARCHIVE_FORMATS]);
   const [busy, setBusy] = useState(false);
@@ -361,11 +437,11 @@ export function ArchiveStartDialog({ url, cfg, drive, channel, onClose, onStart,
           onSubmit={(e) => {
             e.preventDefault();
             setBusy(true);
-            onStart(formats, channel.value).finally(() => setBusy(false));
+            onStart(formats, channel.value, target.value).finally(() => setBusy(false));
           }}
         >
           <div className="truncate font-mono text-xs text-mint" title={url}>{url}</div>
-          <ArchiveFormatsField cfg={cfg} drive={drive} value={formats} onChange={setFormats} label={t('Что снять')} onDisconnect={onDisconnect} channel={channel} />
+          <ArchiveFormatsField cfg={cfg} drive={drive} value={formats} onChange={setFormats} label={t('Что снять')} onDisconnect={onDisconnect} channel={channel} target={target} />
           <div className="flex justify-end">
             <Button type="submit" variant="primary" disabled={busy || !formats.length}><Archive size={13} /> {t('Снять архив')}</Button>
           </div>

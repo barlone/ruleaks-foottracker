@@ -42,6 +42,59 @@ export interface ArchiveDriveView {
   archiveId: string | null;
 }
 
+/**
+ * Куда сохранить снятый архив: download — никуда (файлы ждут скачивания keep-min), server — в хранилище сервера
+ * (в счёт квоты пользователя), drive — на Google Диск пользователя.
+ */
+export const ARCHIVE_TARGETS = ['download', 'server', 'drive'] as const;
+export type ArchiveTarget = (typeof ARCHIVE_TARGETS)[number];
+
+/**
+ * Хранилище сервера для пользователя: off — на сервере не настроено ([site-archive] store-dir); denied — квота 0
+ * (должен разрешить администратор); ok — можно сохранять. used / quota — байты.
+ */
+export interface ArchiveStoreView {
+  state: 'off' | 'denied' | 'ok';
+  used: number;
+  quota: number;
+}
+
+/** Общие настройки хранилища сервера (байты). totalLimit = 0 — без общего предела. */
+export interface ArchiveStoreSettings {
+  /** Квота пользователя без своей квоты; 0 — хранение на сервере запрещено, пока администратор не разрешит. */
+  defaultQuota: number;
+  totalLimit: number;
+  /** Сколько свободного места на томе должно оставаться после сохранения. */
+  minFree: number;
+}
+
+/** Самая большая квота и предел, которые принимает сервер: 1 ТиБ. */
+export const ARCHIVE_STORE_MAX_BYTES = 1024 ** 4;
+
+/** Строка таблицы «Хранилище архивов» раздела администратора. quota = null — квота по умолчанию. */
+export interface ArchiveStoreUserRow {
+  userId: string;
+  tgId: string;
+  displayName: string;
+  username: string | null;
+  quota: number | null;
+  used: number;
+  files: number;
+  /** Последнее сохранение (ISO). */
+  lastAt: string | null;
+}
+
+/** Вкладка «Хранилище архивов»: настройки, занятое место и пользователи. disk — том каталога; null — узнать не удалось. */
+export interface ArchiveStoreAdminView {
+  /** Каталог задан и доступен ([site-archive] store-dir). */
+  available: boolean;
+  settings: ArchiveStoreSettings;
+  used: number;
+  files: number;
+  disk: { free: number; total: number } | null;
+  users: ArchiveStoreUserRow[];
+}
+
 /** Подключение Google Диска пользователя. demo — имитация (Диск в памяти сервера). */
 export interface DriveStatusView {
   connected: boolean;
@@ -88,7 +141,10 @@ export interface ArchiveJobView {
   parts: ArchivePartView[];
   /** Код ошибки задания (ARCHIVE_TIMEOUT, ARCHIVE_UNAVAILABLE, …) — текст в apps/web/src/lib/errors.ts. */
   error: string | null;
+  /** Сохранение архива (на Диск или в хранилище сервера — target). */
   drive: ArchiveDriveView;
+  /** Куда архив сохранён или сохраняется; null — никуда (пока). */
+  target: 'server' | 'drive' | null;
 }
 
 export const isArchiveActive = (s: ArchiveJobState) => ARCHIVE_JOB_ACTIVE.includes(s);

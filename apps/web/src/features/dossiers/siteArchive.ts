@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView } from '@ft/shared';
+import { isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView } from '@ft/shared';
 import { trpc } from '../../lib/trpc.ts';
 
 // Архивы страниц ссылок досье (служба RuLeaks.ArchiveBox, routers/siteArchive.ts): настройки, задания, Google Диск.
@@ -21,6 +21,48 @@ export function useDriveStatus(enabled: boolean) {
  */
 export function useArchiveChannels(enabled: boolean): ArchiveChannelView[] {
   return trpc.siteArchive.channels.useQuery(undefined, { enabled, staleTime: 15_000, refetchOnWindowFocus: true }).data ?? [];
+}
+
+/**
+ * Хранилище архивов на сервере для пользователя (можно ли сохранять, сколько занято); null — службы нет. Перечитывается
+ * при возврате на вкладку: квоту мог выдать администратор.
+ */
+export function useArchiveStorage(enabled: boolean): ArchiveStoreView | null {
+  return trpc.siteArchive.storage.useQuery(undefined, { enabled, staleTime: 15_000, refetchOnWindowFocus: true }).data?.server ?? null;
+}
+
+const TARGET_KEY = 'ft.archiveTarget';
+
+/** Можно ли сейчас выбрать это место хранения. */
+export function targetAllowed(target: ArchiveTarget, drive: DriveStatusView | null, store: ArchiveStoreView | null): boolean {
+  if (target === 'server') return store?.state === 'ok' && store.used < store.quota;
+  if (target === 'drive') return !!drive?.connected;
+  return true;
+}
+
+/**
+ * Куда сохранить архив: последний выбор в этом браузере, если он ещё доступен, иначе Google Диск (когда подключён),
+ * иначе «только скачать».
+ */
+export function useTargetChoice(drive: DriveStatusView | null, store: ArchiveStoreView | null): [ArchiveTarget, (t: ArchiveTarget) => void] {
+  const [stored, setStored] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(TARGET_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const wanted = stored === 'server' || stored === 'drive' || stored === 'download' ? stored : null;
+  const value: ArchiveTarget = wanted && targetAllowed(wanted, drive, store) ? wanted : drive?.connected ? 'drive' : 'download';
+  const choose = (target: ArchiveTarget) => {
+    setStored(target);
+    try {
+      localStorage.setItem(TARGET_KEY, target);
+    } catch {
+      // без localStorage выбор живёт до перезагрузки страницы
+    }
+  };
+  return [value, choose];
 }
 
 const CHANNEL_KEY = 'ft.archiveChannel';
@@ -70,7 +112,7 @@ export function latestFor(jobs: ArchiveJobView[], itemId: string): ArchiveJobVie
 export const archiveFileUrl = (jobId: string, format: ArchiveFormat, inline = false) =>
   `/site-archive/${encodeURIComponent(jobId)}/${format}${inline ? '?inline=1' : ''}`;
 
-/** Архив, сохранённый на Google Диск (LinkArchive): сервер отдаёт его с Диска того, кто снял. */
+/** Сохранённый архив (LinkArchive): сервер отдаёт его с Диска того, кто снял, или из своего хранилища. */
 export const savedFileUrl = (dossierId: string, itemId: string, archiveId: string, format: ArchiveFormat, inline = false) =>
   `/site-archive/saved/${[dossierId, itemId, archiveId].map(encodeURIComponent).join('/')}/${format}${inline ? '?inline=1' : ''}`;
 

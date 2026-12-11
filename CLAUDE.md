@@ -88,7 +88,8 @@ and the pause between searches — an empty token means fake demo answers (see �
 keyless checks and the API keys of the keyed ones (see «Email search» below).
 `[config] site-archive` (default `false`) says whether the page-archiving service exists; off — no archive controls in
 dossiers. `[site-archive]` holds its API URL and key (empty key — fake demo files), timeouts, poll interval and how
-long finished files stay downloadable; `[google-drive]` — the OAuth client for saving archives to the users' own Google
+long finished files stay downloadable, plus `store-dir` — the directory of the server-side archive storage (empty — no
+storage on the server); `[google-drive]` — the OAuth client for saving archives to the users' own Google
 Drives (empty `client-id` — an in-memory fake Drive) and `token-secret` that encrypts their refresh tokens (see «Site
 archives» below).
 
@@ -722,6 +723,28 @@ point at another user's file. Routes under `/site-archive/` (already proxied): `
 `disconnectDrive` / `removeSaved` (trashes the files only when the Drive owner removes it). UI: `DriveLine` (connect /
 «Сохранится на Google Диск …» / disconnect) under the format checkboxes, `SavedArchives` under each web link.
 Archives are not in `.ftx` export or the PDF report.
+
+Where a capture is saved is the user's choice («Куда сохранить», `TargetField` in `SiteArchive.tsx`; `ARCHIVE_TARGETS`
+in `@ft/shared`; `start` takes `target`, absent = the old rule «Drive if connected»; remembered in localStorage
+`ft.archiveTarget`): `download` (nothing saved), `server`, `drive`, and a disabled «Агент dsStalkerWorker — не
+реализовано» row. `siteArchive.save({ id, target })` saves a finished job from the result dialog (it replaced
+`saveToDrive`). `archive/save.ts` `saveArchive(deps, target, …)` writes the record for both; `LinkArchive.storage`
+(`'drive'` when absent) says where the files are, a file has `driveFileId` or `storeId`.
+Server storage (`[site-archive] store-dir`; migration `20261211120000_archive-store`; port `ArchiveStoreRepo`,
+`adapters/postgres|memory/archiveStore.ts`; disk layer `archive/store.ts`): a file is
+`<store-dir>/<owner id>/<archive_store_files.id>.<pdf|wacz>` — the path is built only from ids. Space is charged to
+whoever captured the archive: `reserve` checks the owner's quota and the total limit under one advisory lock and
+inserts `reserved` rows (`StoreRefused`: `STORE_DENIED` / `STORE_QUOTA` / `STORE_FULL`; `statfs` free space vs
+`min_free` is checked before it), the file is copied to `.part` with size + sha256 verified, renamed, then `commit`;
+any failure removes files and rows, `reserved` rows older than an hour are swept at startup. Quotas:
+`archive_store_settings` (one row: default quota — 0 = denied until the admin allows, total limit, min free) and
+`archive_store_quotas` (own quota per user; no row = default). `siteArchive.storage` gives the user's view
+(`off` | `denied` | `ok`, used, quota). Files are served by the same `saved/…` route and the WACZ player
+(`openStored`: the row must belong to that link and match the record's size and sha256). Space is freed at once when
+the archive record is removed (by any editor — unlike Drive files), evicted (over 50 per link), or the link / dossier
+is deleted or overwritten by import (`dropDossierStore`); lowering a quota deletes nothing. Admin: «Настройки» →
+«Хранилище архивов» (`features/admin/ArchiveStore.tsx`, `admin.archiveStore.get | setSettings | setQuota`; the tab
+shows when `admin.config.archiveStore`). Backup of the directory is the server admin's job. ARCHITECTURE.md §6.1.
 
 WACZ viewer: ReplayWeb.page 2.5.6 (AGPL-3.0, unmodified `replay/ui.js` + `replay/sw.js` from the npm package; version
 and sha256 in `apps/waczplayer/NOTICE` — never edit them, configure only through attributes in `player.js`) on its own

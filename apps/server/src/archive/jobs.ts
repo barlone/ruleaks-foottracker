@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { AppConfig } from '@ft/config';
 import {
-  ARCHIVE_FORMATS, type ArchiveChannelRef, type ArchiveChannelView, type ArchiveDriveView, type ArchiveFormat, type ArchiveJobState, type ArchiveJobView,
+  ARCHIVE_FORMATS, type ArchiveChannelRef, type ArchiveTarget, type ArchiveChannelView, type ArchiveDriveView, type ArchiveFormat, type ArchiveJobState, type ArchiveJobView,
   type ArchivePartView, isArchiveActive,
 } from '@ft/shared';
 import { alert, errorLine } from '../alerting.ts';
 import { SiteArchiveError, type ArchiveFile, type Deps, type SiteArchiver } from '../ports.ts';
-import { saveArchiveToDrive, saveErrorCode } from './save.ts';
+import { saveArchive, saveErrorCode, type SaveTarget } from './save.ts';
 
 // Задания архивации страниц — в памяти сервера, как задания поиска личных страниц: архив нужен тому, кто его
 // заказал, пока он не скачал файлы. Задание ведёт сам сервер (опрос службы раз в poll-interval), а не опросы
@@ -53,6 +53,10 @@ interface Job {
   error: string | null;
   ref: string | null;
   ctrl: AbortController;
+  /** Что выбрал пользователь; null — не выбирал (прежнее поведение: на Диск, если он подключён). */
+  target: ArchiveTarget | null;
+  /** Куда архив сохранён или сохраняется (ArchiveJobView.target). */
+  savedTo: SaveTarget | null;
   drive: ArchiveDriveView;
 }
 
@@ -198,11 +202,12 @@ async function run(j: Job) {
         // Ни одного файла — хранить в службе нечего.
         return void dropCapture(j);
       }
-      // Диск подключён — архив сразу уходит туда и записывается в досье; иначе файлы ждут скачивания или
-      // ручного «Сохранить на Google Диск» (после подключения).
-      if (!j.preview && deps.drive && (await deps.drive.status(j.userId))) {
+      // Архив сразу уходит туда, куда выбрал пользователь, и записывается в досье; «только скачать» (или Диск не
+      // подключён) — файлы ждут скачивания или ручного сохранения из окна итога.
+      const to = j.preview ? null : await autoTarget(j);
+      if (to) {
         j.state = 'uploading';
-        await upload(j);
+        await upload(j, to);
         if (signal.aborted) return;
       }
       finish(j, 'done');
@@ -219,12 +224,20 @@ async function run(j: Job) {
   }
 }
 
-/** Загрузка готовых файлов на Диск и запись в досье; итог — в j.drive. После записи файлы в службе не нужны. */
-async function upload(j: Job) {
+/** Куда сохранить без вопросов: выбор пользователя; Диск (и «не выбирал») — только если он подключён. */
+async function autoTarget(j: Job): Promise<SaveTarget | null> {
+  if (j.target === 'download') return null;
+  if (j.target === 'server') return 'server';
+  return deps.drive && (await deps.drive.status(j.userId)) ? 'drive' : null;
+}
+
+/** Сохранение готовых файлов (Диск или хранилище сервера) и запись в досье; итог — в j.drive. После записи файлы в службе не нужны. */
+async function upload(j: Job, to: SaveTarget) {
+  j.savedTo = to;
   const files = [...j.parts.entries()].filter(([, p]) => p.status === 'ok' && p.file && p.sha256).map(([format, p]) => ({ format, file: p.file!, sha256: p.sha256! }));
   j.drive = { status: 'uploading', error: null, archiveId: null };
   try {
-    const archiveId = await saveArchiveToDrive(deps, {
+    const archiveId = await saveArchive(deps, to, {
       userId: j.userId, dossierId: j.dossierId, itemId: j.itemId, url: j.url, at: j.finishedAt ?? new Date().toISOString(), channel: j.channel, files,
     }, j.ctrl.signal);
     j.drive = { status: 'saved', error: null, archiveId };
@@ -232,15 +245,16 @@ async function upload(j: Job) {
     for (const p of j.parts.values()) p.file = null;
   } catch (e) {
     if (j.ctrl.signal.aborted) return;
-    const code = saveErrorCode(e);
-    console.warn(`site-archive: задание ${j.id}: сохранение на Диск — ${code}: ${errorLine(e)}`);
+    const code = saveErrorCode(e, to);
+    console.warn(`site-archive: задание ${j.id}: сохранение (${to}) — ${code}: ${errorLine(e)}`);
     if (code === 'DRIVE_FAILED') alert('drive:upload', `Google Диск: не удалось сохранить архив: ${errorLine(e)}`);
+    if (code === 'STORE_FAILED') alert('archive-store:save', `Хранилище архивов: не удалось сохранить архив: ${errorLine(e)}`);
     j.drive = { status: 'failed', error: code, archiveId: null };
   }
 }
 
-/** «Сохранить на Google Диск» для готового задания (Диск подключили после захвата или прошлое сохранение не удалось). */
-export function saveArchiveJob(userId: string, id: string): ArchiveJobView {
+/** Сохранить готовое задание из окна итога: на Диск или в хранилище сервера (сразу не сохранялось или не удалось). */
+export function saveArchiveJob(userId: string, id: string, to: SaveTarget): ArchiveJobView {
   const j = jobs.get(id);
   if (!j || j.userId !== userId) throw new ArchiveRefused('NOT_FOUND');
   // Просмотр мог заказать и читатель досье, а запись архива в досье — право редактора: сохраняется обычный захват.
@@ -248,7 +262,7 @@ export function saveArchiveJob(userId: string, id: string): ArchiveJobView {
   if (j.state !== 'done' || j.drive.status === 'saved' || j.drive.status === 'uploading') return view(j);
   if (!j.ref || ![...j.parts.values()].some((p) => p.status === 'ok' && p.file)) throw new ArchiveRefused('ARCHIVE_EXPIRED');
   j.drive = { status: 'uploading', error: null, archiveId: null };
-  void upload(j);
+  void upload(j, to);
   return view(j);
 }
 
@@ -260,6 +274,7 @@ const mine = (userId: string) => [...jobs.values()].filter((j) => j.userId === u
  */
 export function startArchive(userId: string, t: {
   dossierId: string; itemId: string; url: string; formats: ArchiveFormat[]; preview?: boolean; channel?: ArchiveChannelRef | null;
+  target?: ArchiveTarget;
 }): ArchiveJobView {
   if (!archiver) throw new ArchiveRefused('ARCHIVE_DISABLED');
   const preview = t.preview === true;
@@ -289,6 +304,8 @@ export function startArchive(userId: string, t: {
     error: null,
     ref: null,
     ctrl: new AbortController(),
+    target: t.target ?? null,
+    savedTo: null,
     drive: { status: 'none', error: null, archiveId: null },
   };
   jobs.set(job.id, job);
@@ -352,5 +369,6 @@ function view(j: Job): ArchiveJobView {
     }),
     error: j.error,
     drive: { ...j.drive },
+    target: j.drive.status === 'none' ? null : j.savedTo,
   };
 }

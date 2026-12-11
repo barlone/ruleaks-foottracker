@@ -1,6 +1,10 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX, isUuid, maskVkToken, newId, parseVkToken, VK_NOTE_MAX, type VkTokenView } from '@ft/shared';
+import {
+  ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX, ARCHIVE_STORE_MAX_BYTES, isUuid, maskVkToken, newId, parseVkToken, VK_NOTE_MAX,
+  type ArchiveStoreAdminView, type VkTokenView,
+} from '@ft/shared';
+import { storeDisk, storeEnabled } from '../archive/store.ts';
 import { flushActivity } from '../activity.ts';
 import { forgetDiag } from '../diag.ts';
 import { appConfig } from '../config.ts';
@@ -103,12 +107,48 @@ const vkTokensRouter = router({
   }),
 });
 
+const Bytes = z.number().int().min(0).max(ARCHIVE_STORE_MAX_BYTES);
+
+/** Вкладка «Хранилище архивов»: настройки, занятое место, квоты пользователей. */
+async function storeAdminView(deps: Deps): Promise<ArchiveStoreAdminView> {
+  const [settings, total, users, disk] = await Promise.all([deps.archiveStore.settings(), deps.archiveStore.total(), deps.archiveStore.users(), storeDisk()]);
+  return { available: storeEnabled(), settings, used: total.used, files: total.files, disk, users };
+}
+
+/**
+ * Хранилище архивов страниц на сервере ([site-archive] store-dir): «Настройки» → «Хранилище архивов». Квота по
+ * умолчанию 0 — хранение запрещено всем, кому администратор не выдал свою квоту.
+ */
+const archiveStoreRouter = router({
+  get: adminProcedure.query(({ ctx }) => storeAdminView(ctx.deps)),
+
+  setSettings: adminProcedure
+    .input(z.object({ defaultQuota: Bytes, totalLimit: Bytes, minFree: Bytes }))
+    .mutation(async ({ ctx, input }) => {
+      await ctx.deps.archiveStore.setSettings(input, ctx.user.id);
+      console.log(`хранилище архивов: настройки изменены администратором ${ctx.user.id} — квота по умолчанию ${input.defaultQuota}, предел ${input.totalLimit}, запас ${input.minFree}`);
+      return storeAdminView(ctx.deps);
+    }),
+
+  /** Своя квота отмеченным пользователям; bytes = null — вернуть квоту по умолчанию, 0 — запретить. */
+  setQuota: adminProcedure
+    .input(z.object({ userIds: z.array(z.string().max(64)).min(1).max(500), bytes: Bytes.nullable() }))
+    .mutation(async ({ ctx, input }) => {
+      const ids: string[] = [];
+      for (const id of new Set(input.userIds)) if (await ctx.deps.users.get(id)) ids.push(id);
+      const changed = ids.length ? await ctx.deps.archiveStore.setQuota(ids, input.bytes, ctx.user.id) : 0;
+      console.log(`хранилище архивов: квота ${input.bytes === null ? 'по умолчанию' : input.bytes} — пользователей ${ids.length}, администратор ${ctx.user.id}`);
+      return { changed, view: await storeAdminView(ctx.deps) };
+    }),
+});
+
 export const adminRouter = router({
   /** null — не администратор. activity — ведётся ли таблица активности (нужна [project-db]). */
   config: authedProcedure.query(async ({ ctx }) => {
     if (!(await isAdmin(ctx.deps, ctx.user.id))) return null;
     // messaging — есть ли очередь бота-компаньона (в соло-режимах бота нет).
-    return { activity: ctx.deps.activity !== null, messaging: ctx.deps.notifier !== null };
+    // archiveStore — есть ли служба архивации (вкладка «Хранилище архивов» в настройках).
+    return { activity: ctx.deps.activity !== null, messaging: ctx.deps.notifier !== null, archiveStore: ctx.deps.siteArchive !== null };
   }),
 
   /** Последняя активность пользователей (user_activity), недавние первыми. Только имена процедур, без входа запросов. */
@@ -168,4 +208,5 @@ export const adminRouter = router({
     }),
 
   vkTokens: vkTokensRouter,
+  archiveStore: archiveStoreRouter,
 });

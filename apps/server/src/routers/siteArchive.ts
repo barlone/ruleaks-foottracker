@@ -1,6 +1,6 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, type ArchiveChannelView, type DriveStatusView } from '@ft/shared';
+import { ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, type ArchiveChannelView, type ArchiveStoreView, type DriveStatusView } from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig } from '../config.ts';
 import { takeConnectError } from '../archive-files.ts';
@@ -8,6 +8,8 @@ import {
   ArchiveRefused, archiveChannels, archiveFile, archiveJob, cancelArchive, dismissArchive, dossierArchives, resolveChannel, saveArchiveJob, startArchive,
 } from '../archive/jobs.ts';
 import { playerToken, playerUrl } from '../archive/player.ts';
+import { driveIdsOf, storeIdsOf } from '../archive/save.ts';
+import { dropStored, storeView } from '../archive/store.ts';
 import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 
 // Архивы страниц ссылок досье ([config] site-archive): PDF и/или WACZ снимает служба RuLeaks.ArchiveBox,
@@ -77,16 +79,25 @@ export const siteArchiveRouter = router({
   }),
 
   start: activeProcedure
-    .input(z.object({ dossierId: Id, itemId: Id, formats: z.array(z.enum(ARCHIVE_FORMATS)).min(1).max(ARCHIVE_FORMATS.length), channel: Channel }))
+    .input(z.object({
+      dossierId: Id, itemId: Id, formats: z.array(z.enum(ARCHIVE_FORMATS)).min(1).max(ARCHIVE_FORMATS.length), channel: Channel,
+      /** Куда сохранить снятое; не указано — на Google Диск, если он подключён. */
+      target: z.enum(ARCHIVE_TARGETS).optional(),
+    }))
     .mutation(({ ctx, input }) => enabled(async () => {
       const d = await ctx.deps.dossiers.get(input.dossierId);
       if (!d || !can(ctx.user.id, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
       if (!can(ctx.user.id, 'edit', d)) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
       const item = d.items.find((i) => i.id === input.itemId);
       if (!item || item.type !== 'link' || !/^https?:\/\//i.test(item.url)) throw new TRPCError({ code: 'NOT_FOUND' });
+      // Отказ хранилища виден сразу, а не после захвата; поместится ли архив в квоту, станет ясно по его размеру.
+      if (input.target === 'server') {
+        const st = await storeView(ctx.deps, ctx.user.id);
+        if (st.state !== 'ok') throw new TRPCError({ code: 'FORBIDDEN', message: st.state === 'off' ? 'STORE_OFF' : 'STORE_DENIED' });
+      }
       try {
         const channel = await resolveChannel(input.channel);
-        return startArchive(ctx.user.id, { dossierId: d.id, itemId: item.id, url: item.url, formats: input.formats, channel });
+        return startArchive(ctx.user.id, { dossierId: d.id, itemId: item.id, url: item.url, formats: input.formats, channel, target: input.target });
       } catch (e) {
         return refused(e);
       }
@@ -140,10 +151,19 @@ export const siteArchiveRouter = router({
     return true;
   }),
 
-  /** Сохранить готовое задание на Диск (Диск подключили после захвата или прошлая попытка не удалась). */
-  saveToDrive: activeProcedure.input(z.object({ id: Id })).mutation(({ ctx, input }) => enabled(() => {
+  /**
+   * Хранилище архивов на сервере для пользователя: настроено ли, разрешено ли ему (квота) и сколько занято.
+   * Агент dsStalkerWorker как место хранения не реализован — в окне он показан выключенным.
+   */
+  storage: authedProcedure.query(async ({ ctx }): Promise<{ server: ArchiveStoreView } | null> => {
+    if (!sa.enabled || !ctx.deps.siteArchive) return null;
+    return { server: await storeView(ctx.deps, ctx.user.id) };
+  }),
+
+  /** Сохранить готовое задание из окна итога — на Диск или в хранилище сервера (сразу не сохранялось или не удалось). */
+  save: activeProcedure.input(z.object({ id: Id, target: z.enum(['drive', 'server']) })).mutation(({ ctx, input }) => enabled(() => {
     try {
-      return saveArchiveJob(ctx.user.id, input.id);
+      return saveArchiveJob(ctx.user.id, input.id, input.target);
     } catch (e) {
       if (e instanceof ArchiveRefused) throw new TRPCError({ code: e.message === 'NOT_FOUND' ? 'NOT_FOUND' : 'CONFLICT', message: e.message, cause: e });
       throw e;
@@ -152,7 +172,8 @@ export const siteArchiveRouter = router({
 
   /**
    * Убрать сохранённый архив из ссылки. Файлы на Диске удаляются (в корзину), только если убирает их владелец —
-   * чужой Диск редактор досье не трогает.
+   * чужой Диск редактор досье не трогает. Файлы в хранилище сервера удаляются всегда: без записи в досье они только
+   * занимали бы квоту того, кто снял архив.
    */
   removeSaved: activeProcedure
     .input(z.object({ dossierId: Id, itemId: Id, archiveId: Id }))
@@ -164,8 +185,11 @@ export const siteArchiveRouter = router({
       const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
       if (!item || item.type !== 'link' || !record) throw new TRPCError({ code: 'NOT_FOUND' });
       await ctx.deps.dossiers.updateItem(d.id, { ...item, archives: item.archives!.filter((a) => a.id !== record.id) });
-      const trashed = record.by === ctx.user.id && !!ctx.deps.drive;
-      if (trashed) await ctx.deps.drive!.trash(record.by, record.files.map((f) => f.driveFileId));
-      return { trashed };
+      const stored = storeIdsOf(record);
+      await dropStored(ctx.deps, stored);
+      const onDrive = driveIdsOf(record);
+      const trashed = onDrive.length > 0 && record.by === ctx.user.id && !!ctx.deps.drive;
+      if (trashed) await ctx.deps.drive!.trash(record.by, onDrive);
+      return { trashed, stored: stored.length > 0 };
     })),
 });

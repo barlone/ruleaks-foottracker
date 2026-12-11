@@ -1,7 +1,7 @@
 import clsx from 'clsx';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
-import { Bug, KeyRound, Send } from 'lucide-react';
+import { Bug, HardDrive, KeyRound, Send } from 'lucide-react';
 import { ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX } from '@ft/shared';
 import { Button, Dialog, Empty, Spinner, Tag, Textarea } from '../../components/ui.tsx';
 import { toast } from '../../lib/toast.ts';
@@ -11,6 +11,7 @@ import { ago, fmtDate } from '../../lib/format.ts';
 import { errorText } from '../../lib/errors.ts';
 import { t, tn } from '../../lib/i18n.ts';
 import { VkTokens } from './VkTokens.tsx';
+import { ArchiveStore } from './ArchiveStore.tsx';
 
 // Раздел администратора (users.admin). Открывается надписью версии внизу боковой панели. Два раздела рядом в
 // заголовке: «Система» (возможности; первая — таблица последней активности пользователей, user_activity) и
@@ -21,7 +22,11 @@ const SECTIONS = [
   { id: 'settings', label: 'Настройки', hint: 'Системные настройки — раздел администратора.' },
 ] as const;
 
-const SETTINGS_TABS = [{ id: 'vk-tokens', label: 'Нативные токены API VK', icon: KeyRound }] as const;
+const SETTINGS_TABS = [
+  { id: 'vk-tokens', label: 'Нативные токены API VK', icon: KeyRound },
+  // Только при включённой службе архивации ([config] site-archive).
+  { id: 'archive-store', label: 'Хранилище архивов', icon: HardDrive },
+] as const;
 
 /** Пользователь «сейчас на сайте»: его вкладка обращалась к серверу в последние минуты. */
 const ONLINE_MS = 5 * 60_000;
@@ -58,7 +63,7 @@ export function AdminPage() {
       {config.data && section === 'settings' && (
         <>
           <nav className="flex gap-1 border-b border-line">
-            {SETTINGS_TABS.map(({ id, label, icon: Icon }) => (
+            {SETTINGS_TABS.filter((x) => x.id !== 'archive-store' || config.data?.archiveStore).map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
@@ -73,6 +78,7 @@ export function AdminPage() {
             ))}
           </nav>
           {tab === 'vk-tokens' && <VkTokens />}
+          {tab === 'archive-store' && config.data.archiveStore && <ArchiveStore />}
         </>
       )}
     </div>

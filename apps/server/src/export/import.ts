@@ -8,6 +8,7 @@ import { sameLevelEdges } from '@ft/shared';
 import type { z } from 'zod';
 import { Conflict, type Deps, type DossierContent, type InvestigationContent } from '../ports.ts';
 import { ImportError, type ExportPackage } from './read.ts';
+import { dropDossierStore } from '../archive/store.ts';
 
 // Импорт файла экспорта в базу от имени пользователя. Объекты сопоставляются по сквозному uid среди живых объектов
 // импортирующего: нашёлся — содержимое перезаписывается целиком (видимость и доступы прежние), нет — создаётся
@@ -130,6 +131,8 @@ export async function applyPackage(deps: Deps, userId: string, pkg: ExportPackag
   for (const d of pkg.dossiers) {
     const { tags, ...content } = conv.dossier(d);
     await deps.dossiers.replaceContent(conv.dossierIds.get(d.key)!, { ...content, tagIds: await tagIds(tags) }, userId);
+    // Перезапись заменяет все элементы досье: записи об архивах ссылок пропадают, их файлы в хранилище сервера — тоже.
+    await dropDossierStore(deps, conv.dossierIds.get(d.key)!);
   }
 
   // Связи между персонами файла: у перезаписанных досье прежние заменяются файловыми.

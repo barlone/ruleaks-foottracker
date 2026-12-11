@@ -221,13 +221,16 @@ export const LinkShot = z.object({
 });
 
 /**
- * Архив страницы, сохранённый на Google Диск того, кто его снял (by): PDF и/или WACZ (siteArchive.ts). Записи ведёт
- * только сервер (routers/siteArchive.ts, archive/save.ts) — из правок досье в браузере они не принимаются, иначе
- * редактор подставил бы чужой файл Диска.
+ * Архив страницы, сохранённый на Google Диск того, кто его снял (by), или в хранилище сервера (storage = 'server'):
+ * PDF и/или WACZ (siteArchive.ts). Записи ведёт только сервер (routers/siteArchive.ts, archive/save.ts) — из правок
+ * досье в браузере они не принимаются, иначе редактор подставил бы чужой файл.
  */
 export const LinkArchiveFile = z.object({
   format: z.enum(['pdf', 'wacz']),
-  driveFileId: z.string().regex(/^[\w-]{1,128}$/),
+  /** Файл на Google Диске (storage = 'drive'). */
+  driveFileId: z.string().regex(/^[\w-]{1,128}$/).optional(),
+  /** Файл в хранилище сервера (storage = 'server'): archive_store_files.id. */
+  storeId: Id.optional(),
   name: z.string().max(256),
   size: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -237,8 +240,10 @@ export const LinkArchive = z.object({
   id: Id,
   /** Когда снят (ISO). */
   at: z.string().max(40),
-  /** Чей Диск: пользователь, снявший архив. */
+  /** Кто снял архив: его Диск или его квота в хранилище сервера. */
   by: Id,
+  /** Где лежат файлы; нет — на Google Диске (записи до появления хранилища сервера). */
+  storage: z.enum(['drive', 'server']).optional(),
   byName: z.string().max(256).optional(),
   files: z.array(LinkArchiveFile).min(1).max(2),
   /** Канал выхода службы, через который снята страница (ArchiveChannelRef); нет — с адреса сервера. */

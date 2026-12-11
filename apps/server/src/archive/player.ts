@@ -5,6 +5,7 @@ import { config } from '../config.ts';
 import type { LinkArchive } from '@ft/shared';
 import { DriveError, type ByteRange, type Deps } from '../ports.ts';
 import { archiveFile } from './jobs.ts';
+import { openStored } from './store.ts';
 
 // Плеер веб-архивов WACZ на своём поддомене ([site-archive] player-url, страница apps/waczplayer/public).
 // Сайт выдаёт ссылку на просмотр (siteArchive.playerLink): адрес плеера с токеном во фрагменте (#t=…). Плеер берёт
@@ -102,7 +103,12 @@ async function resolve(deps: Deps, p: Payload): Promise<{ size: number; open: (r
   }
   const record = hit.record;
   const file = record?.files.find((f) => f.format === 'wacz');
-  if (!record || !file || !deps.drive) return 'Архива нет';
+  if (!record || !file) return 'Архива нет';
+  if (file.storeId) {
+    const stored = await openStored(deps, { storeId: file.storeId, dossierId: p.d, itemId: p.i, size: file.size, sha256: file.sha256 });
+    return stored ? { size: stored.size, open: async (r) => stored.open(r) } : 'Файла архива нет в хранилище сервера';
+  }
+  if (!deps.drive || !file.driveFileId) return 'Архива нет';
   const drive = deps.drive;
   const ref = { dossierId: p.d, itemId: p.i, fileId: file.driveFileId };
   return {

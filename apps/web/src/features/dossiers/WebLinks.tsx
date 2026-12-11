@@ -9,9 +9,9 @@ import { toast } from '../../lib/toast.ts';
 import { trpc } from '../../lib/trpc.ts';
 import {
   ArchiveChip, ArchiveProgress, ArchiveResultDialog, ArchiveStartDialog, ArchiveViewerDialog, PreviewStartDialog, SavedArchives, type ArchiveCfg,
-  type ArchiveViewTarget, type ChannelChoice,
+  type ArchiveViewTarget, type ChannelChoice, type TargetChoice,
 } from './SiteArchive.tsx';
-import { latestFor, useArchiveChannels, useChannelChoice, useDossierArchives, useDriveStatus } from './siteArchive.ts';
+import { latestFor, useArchiveChannels, useArchiveStorage, useChannelChoice, useDossierArchives, useDriveStatus, useTargetChoice } from './siteArchive.ts';
 
 // Раздел «Ссылки» досье: ссылки на внешние сайты (статьи, реестры, упоминания) — в отличие от «Соцсетей», где
 // страницы самой персоны. Это тот же элемент link с kind = 'web'. К ссылке прикладываются снимки страницы
@@ -47,12 +47,15 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
   const channels = useArchiveChannels(!!archive);
   const [channelValue, chooseChannel] = useChannelChoice(channels);
   const channel: ChannelChoice = { channels, value: channelValue, onChange: chooseChannel };
+  const store = useArchiveStorage(!!archive);
+  const [targetValue, chooseTarget] = useTargetChoice(drive, store);
+  const target: TargetChoice = { value: targetValue, onChange: chooseTarget, store };
   const meId = trpc.auth.me.useQuery().data?.id ?? null;
   const refresh = () => utils.siteArchive.list.invalidate({ dossierId });
   const start = trpc.siteArchive.start.useMutation({ onSuccess: refresh });
   const cancel = trpc.siteArchive.cancel.useMutation({ onSettled: refresh });
   const dismiss = trpc.siteArchive.dismiss.useMutation({ onSettled: refresh });
-  const saveToDrive = trpc.siteArchive.saveToDrive.useMutation({ onSettled: refresh, onError: (e) => toast(errorText(e), 'error') });
+  const save = trpc.siteArchive.save.useMutation({ onSettled: refresh, onError: (e) => toast(errorText(e), 'error') });
   const disconnect = trpc.siteArchive.disconnectDrive.useMutation({ onSettled: () => utils.siteArchive.drive.invalidate() });
   // Просмотр WACZ в плеере: сервер выдаёт адрес плеера с короткоживущим токеном. previewJob — «Открыть с сервера»:
   // его файлы удаляются со службы, когда плеер закрывают.
@@ -62,9 +65,12 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
     ? (target: ArchiveViewTarget, title: string) => playerLink.mutate(target, { onSuccess: (r) => setViewer({ url: r.url, title }) })
     : undefined;
   const removeSaved = trpc.siteArchive.removeSaved.useMutation({
-    onSuccess: (r) => toast(r.trashed ? t('Архив удалён, файлы — в корзине Google Диска') : t('Архив убран из досье')),
+    onSuccess: (r) => toast(r.stored ? t('Архив удалён, место на сервере освобождено') : r.trashed ? t('Архив удалён, файлы — в корзине Google Диска') : t('Архив убран из досье')),
     onError: (e) => toast(errorText(e), 'error'),
-    onSettled: () => utils.dossiers.get.invalidate({ id: dossierId }),
+    onSettled: () => {
+      void utils.dossiers.get.invalidate({ id: dossierId });
+      void utils.siteArchive.storage.invalidate();
+    },
   });
   const watched = watching ? jobs.find((j) => j.id === watching) ?? null : null;
 
@@ -105,10 +111,12 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
     }
   }, [watched, onWatch]);
 
-  // Архив сохранён на Диск — в досье появилась запись (LinkArchive): перечитать досье.
+  // Архив сохранён — в досье появилась запись (LinkArchive): перечитать досье и занятое место на сервере.
   const savedKey = jobs.filter((j) => j.drive.status === 'saved').map((j) => j.id).join(',');
   useEffect(() => {
-    if (savedKey) void utils.dossiers.get.invalidate({ id: dossierId });
+    if (!savedKey) return;
+    void utils.dossiers.get.invalidate({ id: dossierId });
+    void utils.siteArchive.storage.invalidate();
   }, [savedKey, dossierId, utils]);
 
   // Подключение Диска (на странице Google) не удалось — сказать один раз после возврата.
@@ -233,11 +241,12 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
             cfg={archive}
             drive={drive}
             channel={channel}
+            target={target}
             onDisconnect={onDisconnect}
             onClose={() => setArchiveFor(null)}
-            onStart={async (formats, channelName) => {
+            onStart={async (formats, channelName, to) => {
               try {
-                const job = await start.mutateAsync({ dossierId, itemId: archiveFor!.id, formats, channel: channelName });
+                const job = await start.mutateAsync({ dossierId, itemId: archiveFor!.id, formats, channel: channelName, target: to });
                 setArchiveFor(null);
                 onWatch(job.id);
               } catch (e) {
@@ -271,9 +280,10 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
             job={resultId ? jobs.find((j) => j.id === resultId) ?? null : null}
             cfg={archive}
             drive={drive}
-            onSave={(id) => saveToDrive.mutate({ id })}
+            store={store}
+            onSave={(id, to) => save.mutate({ id, target: to })}
             onView={onView && ((target) => onView(target, jobs.find((j) => j.id === resultId)?.url ?? ''))}
-            saving={saveToDrive.isPending}
+            saving={save.isPending}
             onClose={() => setResultId(null)}
             onDismiss={(id) => {
               dismiss.mutate({ id });

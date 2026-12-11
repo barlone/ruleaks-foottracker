@@ -10,7 +10,7 @@ import {
 import {
   ATTR_PAIRS, ATTR_TYPES, DOSSIER_MEDIA_MAX_BYTES, pairAllowed, LEAK_FIELDS, MEDIA_FILE_MAX_BYTES, attrCopyValue, attrDisplayValue, attrTypeLabel, dossierMediaBytes, FIELD_TO_KIND,
   POST_KIND_LABELS, findDuplicate, newId, type DossierItem, type LeakField, type SearchSection,
-  MEDIA_ACCEPT, isPdfUrl, parseEmail, stripHighlight, type ArchiveFormat,
+  MEDIA_ACCEPT, isPdfUrl, parseEmail, stripHighlight, type ArchiveFormat, type ArchiveTarget,
 } from '@ft/shared';
 import { kindLabel } from '../search/job.ts';
 import { ValueActions } from '../search/ValueActions.tsx';
@@ -29,7 +29,7 @@ import { DriveHelpButton } from '../../components/DriveHelp.tsx';
 import { WebLinksCard } from './WebLinks.tsx';
 import { ArchiveFormatsField, type ArchiveCfg } from './SiteArchive.tsx';
 import type { DriveStatusView } from '@ft/shared';
-import { useArchiveChannels, useArchiveConfig, useChannelChoice, useDriveStatus } from './siteArchive.ts';
+import { useArchiveChannels, useArchiveConfig, useArchiveStorage, useChannelChoice, useDriveStatus, useTargetChoice } from './siteArchive.ts';
 import { PdfThumb } from '../../components/PdfPreview.tsx';
 import { clipboardImage, imageDataUrl, pastedImage } from '../../lib/shotImage.ts';
 import { trpc, type RouterInputs } from '../../lib/trpc.ts';
@@ -147,7 +147,7 @@ export function DossierPage() {
     const created = saved.items.find((i) => i.type === 'link' && i.url === item.url);
     if (!created) return;
     try {
-      const job = await startArchive.mutateAsync({ dossierId: id, itemId: created.id, formats: archive.formats, channel: archive.channel });
+      const job = await startArchive.mutateAsync({ dossierId: id, itemId: created.id, formats: archive.formats, channel: archive.channel, target: archive.target });
       void utils.siteArchive.list.invalidate({ dossierId: id });
       setWatchingArchive(job.id);
     } catch (e) {
@@ -1257,8 +1257,8 @@ function EditLinkForm({ link, existing, onSave }: { link: Of<'link'>; existing: 
   );
 }
 
-/** archive — архив новой ссылки: форматы и канал выхода службы. */
-type AddFn = (i: NewItem, archive?: { formats: ArchiveFormat[]; channel: string | undefined }) => Promise<void>;
+/** archive — архив новой ссылки: форматы, канал выхода службы и куда сохранить. */
+type AddFn = (i: NewItem, archive?: { formats: ArchiveFormat[]; channel: string | undefined; target: ArchiveTarget }) => Promise<void>;
 
 function AddItemDialog({ kind, existing, archive, drive, onClose, onAdd }: { kind: null | 'attribute' | 'link' | 'weblink' | 'media' | 'note' | 'post'; existing: DossierItem[]; archive: ArchiveCfg | null; drive: DriveStatusView | null; onClose: () => void; onAdd: AddFn }) {
   const titles = { attribute: t('Новый атрибут'), link: t('Ссылка на профиль'), weblink: t('Ссылка'), media: t('Медиафайл'), note: t('Заметка'), post: t('Пост или реакция') };
@@ -1274,6 +1274,8 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
   const [archiveFormats, setArchiveFormats] = useState<ArchiveFormat[]>([]);
   const archiveChannels = useArchiveChannels(kind === 'weblink' && !!archive);
   const [archiveChannel, chooseArchiveChannel] = useChannelChoice(archiveChannels);
+  const archiveStore = useArchiveStorage(kind === 'weblink' && !!archive);
+  const [archiveTarget, chooseArchiveTarget] = useTargetChoice(drive, archiveStore);
   const [key, setKey] = useState<string>('phones');
   const [label, setLabel] = useState('');
   const [value, setValue] = useState('');
@@ -1312,7 +1314,7 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
         await onAdd({ type: 'link', url, title: title || undefined, platform: guessPlatform(url), source: src });
       } else if (kind === 'weblink') {
         const url = /^https?:\/\//.test(value) ? value : `https://${value}`;
-        await onAdd({ type: 'link', kind: 'web', url, title: title || undefined, platform: 'web', source: src }, archive ? { formats: archiveFormats, channel: archiveChannel } : undefined);
+        await onAdd({ type: 'link', kind: 'web', url, title: title || undefined, platform: 'web', source: src }, archive ? { formats: archiveFormats, channel: archiveChannel, target: archiveTarget } : undefined);
       } else if (kind === 'media') {
         // Ссылка Диска хранится как миниатюра (картинка, кадр видео) и, для видео, адрес плеера.
         const url = driveId ? driveImageUrl(driveId) : value;
@@ -1416,6 +1418,7 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
         value={archiveFormats}
         onChange={setArchiveFormats}
         channel={{ channels: archiveChannels, value: archiveChannel, onChange: chooseArchiveChannel }}
+        target={{ value: archiveTarget, onChange: chooseArchiveTarget, store: archiveStore }}
       />
     );
   } else if (kind === 'media') {

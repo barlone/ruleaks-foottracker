@@ -33,6 +33,8 @@ import { PgWorkers } from './adapters/postgres/workers.ts';
 import { MemoryWorkers } from './adapters/memory/workers.ts';
 import { PgVkTokens } from './adapters/postgres/vkTokens.ts';
 import { MemoryVkTokens } from './adapters/memory/vkTokens.ts';
+import { PgArchiveStore } from './adapters/postgres/archiveStore.ts';
+import { MemoryArchiveStore } from './adapters/memory/archiveStore.ts';
 import { VkPool } from './vk/pool.ts';
 import { PgActivity } from './adapters/postgres/activity.ts';
 import { PgNotifier } from './adapters/postgres/notifications.ts';
@@ -80,15 +82,17 @@ const drive = (cfg: AppConfig, store: Store) =>
   !cfg.siteArchive.enabled ? null
     : cfg.drive.clientId ? new HttpDriveStorage(cfg.drive, store.driveAccounts) : new DemoDriveStorage(store.driveAccounts, cfg.drive.folderName, DRIVE_CALLBACK_PATH);
 
-type Store = Pick<Deps, 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'lists' | 'tasks' | 'workers' | 'activity' | 'vkTokens'>;
+type Store = Pick<Deps, 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'archiveStore' | 'lists' | 'tasks' | 'workers' | 'activity' | 'vkTokens'>;
 
 /** notifier — куда задания в памяти шлют уведомление об итоге (в базе оно пишется вместе с итогом). */
 function memoryStore(notifier: Deps['notifier']): Store {
   const tags = new MemoryTags();
+  const users = new MemoryUsers();
   return {
     tags,
     relations: new MemoryRelations(),
-    users: new MemoryUsers(),
+    users,
+    archiveStore: new MemoryArchiveStore(users),
     sessions: new MemorySessions(),
     searches: new MemorySearches(),
     dossiers: new MemoryDossiers(tags),
@@ -127,6 +131,7 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     tags: new PgTags(pool),
     relations: new PgRelations(pool),
     driveAccounts: new PgDriveAccounts(pool),
+    archiveStore: new PgArchiveStore(pool),
     lists: new PgLists(pool),
     tasks: new PgTasks(pool),
     workers: new PgWorkers(pool),

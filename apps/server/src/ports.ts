@@ -6,7 +6,7 @@ import type { VkCheck } from './vk/check.ts';
 import type { VkPool } from './vk/pool.ts';
 
 import type {
-  Access, ArchiveChannelView, ArchiveFormat, ArchivePartStatus, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
+  Access, ArchiveChannelView, ArchiveFormat, ArchivePartStatus, ArchiveStoreSettings, ArchiveStoreUserRow, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
   Investigation, InvestigationSummary, DossierRelation, RelationType, SearchJob, SearchSection, Share, Tag, User, UserSettings,
 } from '@ft/shared';
 
@@ -224,6 +224,62 @@ export interface DriveStorage {
   open(owner: string, ref: DriveFileRef, range?: ByteRange): Promise<{ size: number; body: NodeJS.ReadableStream }>;
   /** Удалить файлы в корзину Диска владельца; ошибки — только в журнал. */
   trash(owner: string, fileIds: string[]): Promise<void>;
+}
+
+// ---------- Хранилище архивов на сервере ([site-archive] store-dir) ----------
+
+/** Файл в хранилище сервера (archive_store_files). reserved — место занято, файл ещё пишется; stored — записан. */
+export interface StoredArchiveFile {
+  id: string;
+  ownerId: string;
+  dossierId: string;
+  itemId: string;
+  archiveId: string;
+  format: ArchiveFormat;
+  size: number;
+  sha256: string;
+  state: 'reserved' | 'stored';
+  createdAt: string;
+}
+
+/**
+ * Места нет. DENIED — квота пользователя 0 (должен разрешить администратор); QUOTA — не помещается в его квоту;
+ * FULL — исчерпан общий предел хранилища или на томе мало свободного места.
+ */
+export class StoreRefused extends Error {
+  constructor(public readonly code: 'DENIED' | 'QUOTA' | 'FULL') {
+    super(`STORE_${code}`);
+  }
+}
+
+/**
+ * Учёт хранилища архивов на сервере: строки файлов, квоты пользователей и общие настройки. Сами файлы — на диске
+ * (archive/store.ts). Занятое место пользователя — сумма размеров его строк, включая reserved.
+ */
+export interface ArchiveStoreRepo {
+  settings(): Promise<ArchiveStoreSettings>;
+  setSettings(s: ArchiveStoreSettings, actorId: string): Promise<ArchiveStoreSettings>;
+  /** Квота пользователя (своя или по умолчанию) и занятое им место. */
+  usage(userId: string): Promise<{ quota: number; used: number; files: number }>;
+  total(): Promise<{ used: number; files: number }>;
+  /** Своя квота пользователям (bytes = null — вернуть квоту по умолчанию); ответ — скольким записано. */
+  setQuota(userIds: string[], bytes: number | null, actorId: string): Promise<number>;
+  /** Все пользователи с квотой и занятым местом — таблица администратора. */
+  users(): Promise<ArchiveStoreUserRow[]>;
+  /**
+   * Занять место под файлы одного архива: проверка квоты владельца и общего предела и вставка строк reserved — под
+   * одной блокировкой, чтобы два сохранения разом не превысили квоту. Места нет — StoreRefused.
+   */
+  reserve(files: Array<Omit<StoredArchiveFile, 'state' | 'createdAt'>>): Promise<void>;
+  /** Файлы записаны: reserved → stored. */
+  commit(ids: string[]): Promise<void>;
+  get(id: string): Promise<StoredArchiveFile | null>;
+  /** Убрать строки (место освобождается); ответ — убранные строки. */
+  remove(ids: string[]): Promise<StoredArchiveFile[]>;
+  /** Файлы досье (всего или одной ссылки) — чтобы убрать их вместе с досье или ссылкой. */
+  byDossier(dossierId: string, itemId?: string): Promise<StoredArchiveFile[]>;
+  /** Незавершённые сохранения (reserved) старше before — остались после сбоя. */
+  stale(before: Date): Promise<StoredArchiveFile[]>;
 }
 
 // ---------- Хранилище сайта ----------
@@ -632,6 +688,8 @@ export interface Deps {
   /** Google Диск для архивов: есть вместе с siteArchive; без [google-drive] client-id — имитация. */
   drive: DriveStorage | null;
   driveAccounts: DriveAccountRepo;
+  /** Учёт хранилища архивов на сервере; сами файлы — archive/store.ts ([site-archive] store-dir). */
+  archiveStore: ArchiveStoreRepo;
   users: UserRepo;
   sessions: SessionRepo;
   searches: SearchRepo;

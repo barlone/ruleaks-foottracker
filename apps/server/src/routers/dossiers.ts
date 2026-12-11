@@ -5,6 +5,7 @@ import {
   SnapshotItem, DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, findDuplicate, itemIdentity, itemImages, markDuplicates, mediaBytes, newId,
   pairAllowed, type Dossier,
 } from '@ft/shared';
+import { dropDossierStore } from '../archive/store.ts';
 import { can, roleOf, type Action } from '../authz.ts';
 import { exportDossier } from '../export/build.ts';
 import { dossierPdf } from '../pdf/report.ts';
@@ -210,7 +211,10 @@ export const dossiersRouter = router({
     for (const i of d.items) {
       if (i.type === 'attribute' && i.parentId === input.itemId) await ctx.deps.dossiers.updateItem(input.id, { ...i, parentId: undefined });
     }
-    return withRole(ctx, await ctx.deps.dossiers.removeItem(input.id, input.itemId));
+    const after = await ctx.deps.dossiers.removeItem(input.id, input.itemId);
+    // Архивы удалённой ссылки, лежавшие в хранилище сервера, больше никому не видны — место возвращается.
+    if (d.items.some((i) => i.id === input.itemId && i.type === 'link' && i.archives?.length)) await dropDossierStore(ctx.deps, input.id, input.itemId);
+    return withRole(ctx, after);
   }),
 
   reorderItems: activeProcedure.input(z.object({ id: z.string(), orderedIds: z.array(z.string()) })).mutation(async ({ ctx, input }) => {
@@ -260,6 +264,8 @@ export const dossiersRouter = router({
   remove: activeProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {
     await load(ctx, input.id, 'manage');
     await ctx.deps.dossiers.remove(input.id);
+    // Вместе с досье уходят его архивы из хранилища сервера (место возвращается тем, кто их снимал).
+    await dropDossierStore(ctx.deps, input.id);
     return true;
   }),
 });

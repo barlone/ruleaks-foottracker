@@ -11,6 +11,7 @@ import { registerVkPhotoFiles } from './vk-photo-files.ts';
 import { registerSameOriginGuard } from './same-origin.ts';
 import { registerArchiveFiles } from './archive-files.ts';
 import { initArchiveJobs } from './archive/jobs.ts';
+import { initArchiveStore } from './archive/store.ts';
 import { registerWaczRoute } from './archive/player.ts';
 import { startPlayerServer } from './player-server.ts';
 import { listSearchSteps } from './search/listSearch.ts';
@@ -85,6 +86,7 @@ await registerGeoFiles(app, deps);
 registerScanFiles(app, deps);
 registerVkPhotoFiles(app, deps);
 initArchiveJobs(deps, appConfig.siteArchive);
+if (deps.siteArchive) await initArchiveStore(deps, appConfig.siteArchive.storeDir, (m) => app.log.info(m));
 registerArchiveFiles(app, deps);
 // Плеер WACZ: на проде nginx поддомена проксирует сюда /wacz/; в разработке — свой сервер плеера (ниже).
 if (deps.siteArchive && appConfig.siteArchive.playerUrl) registerWaczRoute(app, deps);

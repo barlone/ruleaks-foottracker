@@ -12,5 +12,17 @@ set -o allexport
 source ./gittoken
 set +o allexport
 
-git pull  https://barlone:${GITTOKEN}@github.com/barlone/ruleaks-foottracker.git
+# As root, pull as the owner of this checkout (the service user on the server): root's
+# umask 077 made every rewritten file root-only, and the build, run by the service user,
+# then "could not find" those files.
+as_owner=()
+owner="$(stat -c %U .)"
+if [ "$(id -u)" = 0 ] && [ "$owner" != root ] && [ "$owner" != UNKNOWN ]; then
+  home="$(getent passwd "$owner" | cut -d: -f6)"
+  # HOME — otherwise git reads root's ~/.gitconfig and stops on "Permission denied".
+  as_owner=(runuser -u "$owner" -- env HOME="${home:-/nonexistent}")
+  echo "git pull as $owner"
+fi
+
+"${as_owner[@]}" git pull  https://barlone:${GITTOKEN}@github.com/barlone/ruleaks-foottracker.git
        

@@ -241,17 +241,20 @@ const en: Record<string, string> = {
   'Занято больше квоты: новое не сохраняется, сохранённое остаётся': 'More used than the quota: nothing new is saved, what is saved stays',
   'Квота изменена: {n}': 'Quota changed: {n}',
   'Настройки хранилища сохранены': 'Storage settings saved',
-  'Квота по умолчанию, МБ': 'Default quota, MB',
   'Для пользователей без своей квоты. 0 — хранение на сервере запрещено, пока вы не разрешите.': 'For users without a quota of their own. 0 — keeping archives on the server is denied until you allow it.',
   'Общий предел, ГБ': 'Total limit, GB',
   'Запас на томе, ГБ': 'Volume reserve, GB',
   'Квота хранилища': 'Storage quota',
-  'Квота, МБ': 'Quota, MB',
   '0 — запретить. Квота меньше уже занятого ничего не удаляет: пользователь не сможет сохранять новое.': '0 — deny. A quota below what is already used deletes nothing: the user just cannot save anything new.',
   'Хранилище файлов': 'File storage',
   'Файлы, которые пользователи хранят на самом сервере: архивы страниц и медиафайлы досье больше 1 МБ. Место списывается на того, кто сохранил файл; квоту выдаёт администратор. Без квоты пункт «На сервере» у пользователя виден, но выключен, а большие медиафайлы не принимаются.': 'Files that users keep on the server itself: page archives and dossier media files larger than 1 MB. Space is charged to whoever saved the file; the administrator grants the quota. Without a quota the “On the server” option is visible to the user but disabled, and large media files are not accepted.',
   'Сколько все файлы вместе могут занять. 0 — без предела.': 'How much all files together may take. 0 — no limit.',
   'Файл не сохраняется, если после него на томе останется меньше.': 'A file is not saved if less than this would be left on the volume.',
+  'На диске свободно {free}; под квоты — {budget} (запас {reserve}), роздано {promised}, осталось {left}': '{free} free on the disk; {budget} for quotas ({reserve} kept in reserve), {promised} granted, {left} left',
+  'Квота по умолчанию': 'Default quota',
+  'Столько раздать нельзя: квоты всех пользователей вместе должны помещаться в свободное место на диске за вычетом {reserve}': 'This much cannot be granted: all users’ quotas together must fit into the free disk space minus {reserve}',
+  'Квота каждому': 'Quota for each',
+  'Квоты обещают больше места, чем свободно на диске за вычетом запаса 20 ГБ — уменьшите квоту': 'The quotas promise more space than is free on the disk minus the 20 GB reserve — lower the quota',
 };
 
 export default en;

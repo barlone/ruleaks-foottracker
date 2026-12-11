@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Ban, HardDrive, RotateCcw, Save } from 'lucide-react';
-import type { ArchiveStoreAdminView, ArchiveStoreSettings } from '@ft/shared';
-import { Button, Dialog, Empty, Field, Input, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
+import { STORE_QUOTA_RESERVE_BYTES, storePromisedBytes, storeQuotaFits, type ArchiveStoreAdminView, type ArchiveStoreSettings } from '@ft/shared';
+import { Button, Dialog, Empty, Field, Input, Segmented, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
 import { tableCls } from '../../lib/listView.ts';
 import { trpc } from '../../lib/trpc.ts';
 import { ago, fmtBytes, fmtDate } from '../../lib/format.ts';
@@ -12,7 +12,8 @@ import { t, tn } from '../../lib/i18n.ts';
 // «Настройки» → «Хранилище файлов»: архивы страниц и большие медиафайлы досье, сохранённые на самом сервере ([userstorage] store-dir).
 // Общие настройки (квота по умолчанию, общий предел, запас свободного места) и квоты пользователей. Квота по
 // умолчанию 0 — хранение запрещено всем, кому не выдана своя квота. Уменьшение квоты ниже занятого ничего не
-// удаляет: пользователь лишь не может сохранять новое.
+// удаляет: пользователь лишь не может сохранять новое. Квоты нельзя раздать больше, чем свободно на томе минус
+// запас (STORE_QUOTA_RESERVE_BYTES): считается ещё не занятая часть квот — занятое уже вычтено из свободного места.
 
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
@@ -25,6 +26,42 @@ function toBytes(text: string, unit: number): number | null {
 
 /** Байты → число для поля ввода, без лишних нулей. */
 const fromBytes = (bytes: number, unit: number) => String(Math.round((bytes / unit) * 100) / 100);
+
+type Unit = 'mb' | 'gb';
+const UNIT: Record<Unit, number> = { mb: MB, gb: GB };
+
+/** Единица, в которой значение показывается без дробей: целые гигабайты — ГБ, иначе МБ. */
+const unitOf = (bytes: number): Unit => (bytes >= GB && bytes % GB === 0 ? 'gb' : 'mb');
+
+/** Поле квоты с переключателем МБ / ГБ: при переключении число пересчитывается, размер остаётся тем же. */
+function QuotaInput({ text, unit, onChange, autoFocus }: { text: string; unit: Unit; onChange: (text: string, unit: Unit) => void; autoFocus?: boolean }) {
+  return (
+    <span className="flex items-center gap-2">
+      <Input autoFocus={autoFocus} inputMode="decimal" value={text} onChange={(e) => onChange(e.target.value, unit)} className="min-w-0 flex-1" />
+      <Segmented<Unit>
+        value={unit}
+        onChange={(next) => {
+          const bytes = toBytes(text, UNIT[unit]);
+          onChange(bytes === null || next === unit ? text : String(bytes / UNIT[next]), next);
+        }}
+        options={[{ value: 'mb', label: t('МБ') }, { value: 'gb', label: t('ГБ') }]}
+      />
+    </span>
+  );
+}
+
+/** Место на томе под квоты: свободно, сколько ещё можно раздать, сколько раздано. */
+function QuotaRoom({ free, promised, after }: { free: number; promised: number; after?: number | null }) {
+  const budget = Math.max(0, free - STORE_QUOTA_RESERVE_BYTES);
+  const now = after ?? promised;
+  return (
+    <span className={now > budget && now > promised ? 'block font-mono text-xs text-danger' : 'block font-mono text-xs text-mute'}>
+      {t('На диске свободно {free}; под квоты — {budget} (запас {reserve}), роздано {promised}, осталось {left}', {
+        free: fmtBytes(free), budget: fmtBytes(budget), reserve: fmtBytes(STORE_QUOTA_RESERVE_BYTES), promised: fmtBytes(now), left: fmtBytes(Math.max(0, budget - now)),
+      })}
+    </span>
+  );
+}
 
 export function ArchiveStore() {
   const utils = trpc.useUtils();
@@ -81,7 +118,7 @@ export function ArchiveStore() {
       </div>
 
       {/* key — форма берёт значения с сервера заново после сохранения */}
-      <SettingsForm key={JSON.stringify(data.settings)} settings={data.settings} onSaved={put} />
+      <SettingsForm key={JSON.stringify(data.settings)} data={data} onSaved={put} />
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -160,6 +197,8 @@ export function ArchiveStore() {
       {asking && (
         <QuotaDialog
           count={ids.length}
+          data={data}
+          picked={picked}
           busy={setQuota.isPending}
           onClose={() => setAsking(false)}
           onSet={(bytes) => setQuota.mutate({ userIds: ids, bytes }, { onSuccess: () => setAsking(false) })}
@@ -169,8 +208,10 @@ export function ArchiveStore() {
   );
 }
 
-function SettingsForm({ settings, onSaved }: { settings: ArchiveStoreSettings; onSaved: (v: ArchiveStoreAdminView) => void }) {
-  const [quota, setQuota] = useState(fromBytes(settings.defaultQuota, MB));
+function SettingsForm({ data, onSaved }: { data: ArchiveStoreAdminView; onSaved: (v: ArchiveStoreAdminView) => void }) {
+  const settings = data.settings;
+  const [unit, setUnit] = useState<Unit>(unitOf(settings.defaultQuota));
+  const [quota, setQuota] = useState(() => fromBytes(settings.defaultQuota, UNIT[unitOf(settings.defaultQuota)]));
   const [limit, setLimit] = useState(fromBytes(settings.totalLimit, GB));
   const [free, setFree] = useState(fromBytes(settings.minFree, GB));
   const save = trpc.admin.archiveStore.setSettings.useMutation({
@@ -180,19 +221,27 @@ function SettingsForm({ settings, onSaved }: { settings: ArchiveStoreSettings; o
     },
     onError: (e) => toast(errorText(e), 'error'),
   });
-  const next = { defaultQuota: toBytes(quota, MB), totalLimit: toBytes(limit, GB), minFree: toBytes(free, GB) };
+  const next = { defaultQuota: toBytes(quota, UNIT[unit]), totalLimit: toBytes(limit, GB), minFree: toBytes(free, GB) };
   const valid = next.defaultQuota !== null && next.totalLimit !== null && next.minFree !== null;
   const changed = next.defaultQuota !== settings.defaultQuota || next.totalLimit !== settings.totalLimit || next.minFree !== settings.minFree;
+  // Квота по умолчанию — общая для всех, у кого нет своей: вместе с остальными квотами она не должна обещать
+  // больше свободного места на томе минус запас.
+  const diskFree = data.disk?.free ?? null;
+  const promised = storePromisedBytes(data.users, settings.defaultQuota);
+  const after = next.defaultQuota === null ? null : storePromisedBytes(data.users, next.defaultQuota);
+  const fits = after === null || storeQuotaFits(after, promised, diskFree);
   return (
     <form
-      className="grid max-w-4xl items-start gap-4 md:grid-cols-[1fr_1fr_1fr_auto]"
+      className="grid max-w-5xl items-start gap-4 md:grid-cols-[1.4fr_1fr_1fr_auto]"
       onSubmit={(e) => {
         e.preventDefault();
-        if (valid) save.mutate(next as ArchiveStoreSettings);
+        if (valid && fits) save.mutate(next as ArchiveStoreSettings);
       }}
     >
-      <Field label={t('Квота по умолчанию, МБ')} hint={t('Для пользователей без своей квоты. 0 — хранение на сервере запрещено, пока вы не разрешите.')}>
-        <Input inputMode="decimal" value={quota} onChange={(e) => setQuota(e.target.value)} />
+      <Field label={t('Квота по умолчанию')} hint={t('Для пользователей без своей квоты. 0 — хранение на сервере запрещено, пока вы не разрешите.')}>
+        <QuotaInput text={quota} unit={unit} onChange={(text, u) => { setQuota(text); setUnit(u); }} />
+        {diskFree !== null && <QuotaRoom free={diskFree} promised={promised} after={after} />}
+        {!fits && <WarnNote>{t('Столько раздать нельзя: квоты всех пользователей вместе должны помещаться в свободное место на диске за вычетом {reserve}', { reserve: fmtBytes(STORE_QUOTA_RESERVE_BYTES) })}</WarnNote>}
       </Field>
       <Field label={t('Общий предел, ГБ')} hint={t('Сколько все файлы вместе могут занять. 0 — без предела.')}>
         <Input inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} />
@@ -200,33 +249,43 @@ function SettingsForm({ settings, onSaved }: { settings: ArchiveStoreSettings; o
       <Field label={t('Запас на томе, ГБ')} hint={t('Файл не сохраняется, если после него на томе останется меньше.')}>
         <Input inputMode="decimal" value={free} onChange={(e) => setFree(e.target.value)} />
       </Field>
-      <Button type="submit" variant="primary" className="md:mt-6" disabled={!valid || !changed || save.isPending}>
+      <Button type="submit" variant="primary" className="md:mt-6" disabled={!valid || !fits || !changed || save.isPending}>
         {save.isPending ? <Spinner /> : <Save size={14} />} {t('Сохранить')}
       </Button>
     </form>
   );
 }
 
-/** Своя квота отмеченным пользователям, в мегабайтах. */
-function QuotaDialog({ count, busy, onClose, onSet }: { count: number; busy: boolean; onClose: () => void; onSet: (bytes: number) => void }) {
+/** Своя квота отмеченным пользователям. */
+function QuotaDialog({ count, data, picked, busy, onClose, onSet }: {
+  count: number; data: ArchiveStoreAdminView; picked: ReadonlySet<string>; busy: boolean; onClose: () => void; onSet: (bytes: number) => void;
+}) {
   const [text, setText] = useState('500');
-  const bytes = toBytes(text, MB);
+  const [unit, setUnit] = useState<Unit>('mb');
+  const bytes = toBytes(text, UNIT[unit]);
+  const free = data.disk?.free ?? null;
+  const def = data.settings.defaultQuota;
+  const promised = storePromisedBytes(data.users, def);
+  const after = bytes === null ? null : storePromisedBytes(data.users.map((u) => (picked.has(u.userId) ? { ...u, quota: bytes } : u)), def);
+  const fits = after === null || storeQuotaFits(after, promised, free);
   return (
     <Dialog open onOpenChange={(v) => !v && !busy && onClose()} title={t('Квота хранилища')}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (bytes !== null) onSet(bytes);
+          if (bytes !== null && fits) onSet(bytes);
         }}
       >
         <div className="text-sm text-dim">{count} {tn(count, 'пользователь|пользователя|пользователей')}</div>
-        <Field label={t('Квота, МБ')} hint={t('0 — запретить. Квота меньше уже занятого ничего не удаляет: пользователь не сможет сохранять новое.')}>
-          <Input autoFocus inputMode="decimal" value={text} onChange={(e) => setText(e.target.value)} />
+        <Field label={t('Квота каждому')} hint={t('0 — запретить. Квота меньше уже занятого ничего не удаляет: пользователь не сможет сохранять новое.')}>
+          <QuotaInput autoFocus text={text} unit={unit} onChange={(v, u) => { setText(v); setUnit(u); }} />
+          {free !== null && <QuotaRoom free={free} promised={promised} after={after} />}
+          {!fits && <WarnNote>{t('Столько раздать нельзя: квоты всех пользователей вместе должны помещаться в свободное место на диске за вычетом {reserve}', { reserve: fmtBytes(STORE_QUOTA_RESERVE_BYTES) })}</WarnNote>}
         </Field>
         <div className="flex justify-end gap-2">
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onClose}>{t('Отмена')}</Button>
-          <Button type="submit" size="sm" variant="primary" disabled={bytes === null || busy}>{busy ? <Spinner /> : <HardDrive size={14} />} {t('Задать квоту')}</Button>
+          <Button type="submit" size="sm" variant="primary" disabled={bytes === null || !fits || busy}>{busy ? <Spinner /> : <HardDrive size={14} />} {t('Задать квоту')}</Button>
         </div>
       </form>
     </Dialog>

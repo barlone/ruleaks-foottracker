@@ -1,8 +1,8 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
-  ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX, ARCHIVE_STORE_MAX_BYTES, isUuid, maskVkToken, newId, parseVkToken, VK_NOTE_MAX,
-  type ArchiveStoreAdminView, type VkTokenView,
+  ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX, ARCHIVE_STORE_MAX_BYTES, isUuid, maskVkToken, newId, parseVkToken, storePromisedBytes,
+  storeQuotaFits, VK_NOTE_MAX, type ArchiveStoreAdminView, type ArchiveStoreUserRow, type VkTokenView,
 } from '@ft/shared';
 import { storeDisk, storeEnabled } from '../archive/store.ts';
 import { flushActivity } from '../activity.ts';
@@ -119,12 +119,22 @@ async function storeAdminView(deps: Deps): Promise<ArchiveStoreAdminView> {
  * Хранилище архивов страниц на сервере ([userstorage] store-dir): «Настройки» → «Хранилище архивов». Квота по
  * умолчанию 0 — хранение запрещено всем, кому администратор не выдал свою квоту.
  */
+/** Квоты не обещают больше свободного места на томе минус запас (storeQuotaFits) — иначе BAD_REQUEST STORE_OVERCOMMIT. */
+async function checkQuotaFits(deps: Deps, next: (users: ArchiveStoreUserRow[], defaultQuota: number) => number) {
+  const [settings, users, disk] = await Promise.all([deps.archiveStore.settings(), deps.archiveStore.users(), storeDisk()]);
+  const before = storePromisedBytes(users, settings.defaultQuota);
+  if (!storeQuotaFits(next(users, settings.defaultQuota), before, disk?.free ?? null)) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'STORE_OVERCOMMIT' });
+  }
+}
+
 const archiveStoreRouter = router({
   get: adminProcedure.query(({ ctx }) => storeAdminView(ctx.deps)),
 
   setSettings: adminProcedure
     .input(z.object({ defaultQuota: Bytes, totalLimit: Bytes, minFree: Bytes }))
     .mutation(async ({ ctx, input }) => {
+      await checkQuotaFits(ctx.deps, (users) => storePromisedBytes(users, input.defaultQuota));
       await ctx.deps.archiveStore.setSettings(input, ctx.user.id);
       console.log(`хранилище архивов: настройки изменены администратором ${ctx.user.id} — квота по умолчанию ${input.defaultQuota}, предел ${input.totalLimit}, запас ${input.minFree}`);
       return storeAdminView(ctx.deps);
@@ -136,6 +146,8 @@ const archiveStoreRouter = router({
     .mutation(async ({ ctx, input }) => {
       const ids: string[] = [];
       for (const id of new Set(input.userIds)) if (await ctx.deps.users.get(id)) ids.push(id);
+      const picked = new Set(ids);
+      await checkQuotaFits(ctx.deps, (users, def) => storePromisedBytes(users.map((u) => (picked.has(u.userId) ? { ...u, quota: input.bytes } : u)), def));
       const changed = ids.length ? await ctx.deps.archiveStore.setQuota(ids, input.bytes, ctx.user.id) : 0;
       console.log(`хранилище архивов: квота ${input.bytes === null ? 'по умолчанию' : input.bytes} — пользователей ${ids.length}, администратор ${ctx.user.id}`);
       return { changed, view: await storeAdminView(ctx.deps) };

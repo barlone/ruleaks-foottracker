@@ -763,7 +763,10 @@ any failure removes files and rows, `reserved` rows older than an hour are swept
 (`off` | `denied` | `ok`, used, quota). Files are served by the same `saved/…` route and the WACZ player
 (`openStored`: the row must belong to that link and match the record's size and sha256). Space is freed at once when
 the archive record is removed (by any editor — unlike Drive files), evicted (over 50 per link), or the link / dossier
-is deleted or overwritten by import (`dropDossierStore`); lowering a quota deletes nothing. Admin: «Настройки» →
+is deleted or overwritten by import (`dropDossierStore`); lowering a quota deletes nothing. Quotas may not promise
+more than the volume has: the unused parts of all quotas (`storePromisedBytes`) must fit into free space minus 20 GiB
+(`STORE_QUOTA_RESERVE_BYTES`, `storeQuotaFits` in `@ft/shared` — the page and `setSettings` / `setQuota` both check,
+`BAD_REQUEST STORE_OVERCOMMIT`; lowering is always allowed, no check when the free space is unknown). Admin: «Настройки» →
 «Хранилище файлов» (`features/admin/ArchiveStore.tsx`, `admin.archiveStore.get | setSettings | setQuota`; the tab
 shows when `admin.config.archiveStore`). Backup of the directory is the server admin's job. ARCHITECTURE.md §6.1.
 

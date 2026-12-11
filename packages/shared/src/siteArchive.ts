@@ -95,6 +95,26 @@ export interface ArchiveStoreAdminView {
   users: ArchiveStoreUserRow[];
 }
 
+/** Сколько свободного места на томе хранилища квоты не должны обещать: 20 ГиБ остаются серверу. */
+export const STORE_QUOTA_RESERVE_BYTES = 20 * 1024 ** 3;
+
+/**
+ * Сколько места квоты ещё обещают пользователям: сумма незанятых частей квот (у кого своей квоты нет — квота по
+ * умолчанию). Уже занятое не считается: оно вычтено из свободного места на томе.
+ */
+export function storePromisedBytes(users: readonly Pick<ArchiveStoreUserRow, 'quota' | 'used'>[], defaultQuota: number): number {
+  return users.reduce((sum, u) => sum + Math.max(0, (u.quota ?? defaultQuota) - u.used), 0);
+}
+
+/**
+ * Можно ли выдать такие квоты: обещанное не больше свободного места на томе минус STORE_QUOTA_RESERVE_BYTES.
+ * Уменьшать обещанное можно всегда (before — сколько обещано сейчас), иначе при заполненном томе квоту было бы
+ * не снизить. free = null — место на томе неизвестно, проверки нет.
+ */
+export function storeQuotaFits(after: number, before: number, free: number | null): boolean {
+  return free === null || after <= before || after <= Math.max(0, free - STORE_QUOTA_RESERVE_BYTES);
+}
+
 /** Подключение Google Диска пользователя. demo — имитация (Диск в памяти сервера). */
 export interface DriveStatusView {
   connected: boolean;

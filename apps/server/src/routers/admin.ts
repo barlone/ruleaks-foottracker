@@ -116,7 +116,7 @@ async function storeAdminView(deps: Deps): Promise<ArchiveStoreAdminView> {
 }
 
 /**
- * Хранилище архивов страниц на сервере ([site-archive] store-dir): «Настройки» → «Хранилище архивов». Квота по
+ * Хранилище архивов страниц на сервере ([userstorage] store-dir): «Настройки» → «Хранилище архивов». Квота по
  * умолчанию 0 — хранение запрещено всем, кому администратор не выдал свою квоту.
  */
 const archiveStoreRouter = router({

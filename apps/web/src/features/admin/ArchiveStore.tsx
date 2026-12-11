@@ -9,7 +9,7 @@ import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
 import { t, tn } from '../../lib/i18n.ts';
 
-// «Настройки» → «Хранилище архивов»: архивы страниц, сохранённые на самом сервере ([site-archive] store-dir).
+// «Настройки» → «Хранилище архивов»: архивы страниц, сохранённые на самом сервере ([userstorage] store-dir).
 // Общие настройки (квота по умолчанию, общий предел, запас свободного места) и квоты пользователей. Квота по
 // умолчанию 0 — хранение запрещено всем, кому не выдана своя квота. Уменьшение квоты ниже занятого ничего не
 // удаляет: пользователь лишь не может сохранять новое.
@@ -62,7 +62,7 @@ export function ArchiveStore() {
       <p className="max-w-3xl text-sm text-dim">
         {t('Архивы страниц, которые пользователи сохраняют на самом сервере. Место списывается на того, кто снял архив; квоту выдаёт администратор. Без квоты пункт «На сервере» у пользователя виден, но выключен.')}
       </p>
-      {!data.available && <WarnNote>{t('Каталог хранилища не задан ([site-archive] store-dir в config.ini) — сохранять на сервере нельзя, квоты можно настроить заранее.')}</WarnNote>}
+      {!data.available && <WarnNote>{t('Каталог хранилища не задан ([userstorage] store-dir в config.ini) — сохранять на сервере нельзя, квоты можно настроить заранее.')}</WarnNote>}
 
       <div className="rounded-2xl border border-line bg-panel px-4 py-3">
         <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm">

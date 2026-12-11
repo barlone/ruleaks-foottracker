@@ -256,10 +256,13 @@ const SECTIONS = {
     'player-port': int(0, 0, 65535),
     /** Сколько живёт ссылка на просмотр архива (токен в адресе плеера). */
     'player-link-min': int(120, 5, 1440),
-    /**
-     * Каталог хранилища архивов на сервере (абсолютный путь; лучше отдельный том). Пусто — хранения на сервере нет.
-     * Квоты пользователей ведёт администратор в разделе «Настройки» → «Хранилище архивов».
-     */
+  }),
+  /**
+   * Хранилище файлов пользователей на самом сервере: архивы страниц, а в будущем — медиафайлы досье больше лимита
+   * встраивания и другие файлы пользователя. Место считается по квотам («Настройки» → «Хранилище архивов»).
+   */
+  userstorage: z.object({
+    /** Каталог хранилища (абсолютный путь; лучше отдельный том). Пусто — хранения на сервере нет. */
     'store-dir': str(),
   }),
   'google-drive': z.object({
@@ -306,6 +309,7 @@ const Schema = z.object({
   'google-search': SECTIONS['google-search'].prefault({}),
   'email-search': SECTIONS['email-search'].prefault({}),
   'site-archive': SECTIONS['site-archive'].prefault({}),
+  userstorage: SECTIONS.userstorage.prefault({}),
   'google-drive': SECTIONS['google-drive'].prefault({}),
   alerting: SECTIONS.alerting.prefault({}),
 });
@@ -411,9 +415,12 @@ export interface AppConfig {
     enabled: boolean; apiUrl: string; apiKey: string; timeoutMs: number; jobTimeoutMs: number; pollIntervalMs: number; keepMs: number;
     /** Плеер WACZ: origin ('' — нет), порт dev-плеера (0 — нет) и срок ссылки на просмотр. */
     playerUrl: string; playerPort: number; playerLinkMs: number;
-    /** Каталог хранилища архивов на сервере; пусто — хранения на сервере нет. */
-    storeDir: string;
   };
+  /**
+   * Хранилище файлов пользователей на сервере ([userstorage]): архивы страниц, позже — медиафайлы досье и другое.
+   * storeDir пуст — хранения на сервере нет.
+   */
+  userStorage: { storeDir: string };
   /**
    * Google Диск пользователей для архивов страниц (работает вместе с siteArchive). clientId пуст — имитация в памяти.
    * Секреты в браузер не уходят.
@@ -626,8 +633,8 @@ export function loadConfig(): AppConfig {
       playerUrl: c['site-archive']['player-url'].replace(/\/+$/, ''),
       playerPort: c['site-archive']['player-port'],
       playerLinkMs: c['site-archive']['player-link-min'] * 60_000,
-      storeDir: c['site-archive']['store-dir'].trim(),
     },
+    userStorage: { storeDir: c.userstorage['store-dir'].trim() },
     drive: {
       clientId: c['google-drive']['client-id'],
       clientSecret: c['google-drive']['client-secret'],
@@ -707,7 +714,7 @@ function validate(cfg: AppConfig) {
   if (cfg.siteArchive.enabled && cfg.siteArchive.apiKey && !isUrl(cfg.siteArchive.apiUrl)) missing.push('[site-archive] api-url (http://127.0.0.1:5797)');
   // Плеер — только origin: путь, query или фрагмент сломали бы адреса /wacz/ и проверку frame-src.
   if (cfg.siteArchive.playerUrl && !/^https?:\/\/[^/?#\s]+$/i.test(cfg.siteArchive.playerUrl)) missing.push('[site-archive] player-url (https://waczplayer.<домен>, без пути)');
-  if (cfg.siteArchive.storeDir && !isAbsolute(cfg.siteArchive.storeDir)) missing.push('[site-archive] store-dir (абсолютный путь к каталогу)');
+  if (cfg.userStorage.storeDir && !isAbsolute(cfg.userStorage.storeDir)) missing.push('[userstorage] store-dir (абсолютный путь к каталогу)');
   if (cfg.siteArchive.playerPort && !cfg.siteArchive.playerUrl) missing.push('[site-archive] player-url (http://localhost:<player-port>)');
   if (cfg.siteArchive.enabled && cfg.drive.clientId) {
     if (!cfg.drive.clientSecret) missing.push('[google-drive] client-secret');
@@ -791,7 +798,8 @@ export function describeConfig(cfg: AppConfig): string[] {
     `страницы:  ${cfg.pages.enabled ? `поиск личных страниц (таймаут ${cfg.pages.timeoutMs / 1000} с, параллельно ${cfg.pages.concurrency})` : 'выключен'}`,
     `Google:    ${!cfg.google.enabled ? 'выключен' : `${cfg.google.masterToken ? 'поиск по Google' : 'Gaia ID, Drive — имитация (нет мастер-токена); Wi-Fi и Asset Links — настоящие'} (таймаут ${cfg.google.timeoutMs / 1000} с, пауза ${cfg.google.minIntervalMs / 1000} с, адрес Wi-Fi: ${cfg.google.reverseGeocodeUrl || 'не определяется'})`}`,
     `Email:     ${cfg.email.enabled ? describeEmail(cfg) : 'выключен'}`,
-    `архивы:    ${!cfg.siteArchive.enabled ? 'выключены' : cfg.siteArchive.apiKey ? `${cfg.siteArchive.apiUrl} (ожидание до ${cfg.siteArchive.jobTimeoutMs / 1000} с, файлы ${cfg.siteArchive.keepMs / 60_000} мин)` : 'имитация (нет api-key)'}${cfg.siteArchive.enabled ? `; Google Диск: ${cfg.drive.clientId ? `OAuth, папка «${cfg.drive.folderName}»` : 'имитация в памяти'}; плеер WACZ: ${cfg.siteArchive.playerUrl ? `${cfg.siteArchive.playerUrl}${cfg.siteArchive.playerPort ? ` (свой, порт ${cfg.siteArchive.playerPort})` : ''}` : 'нет'}; хранилище на сервере: ${cfg.siteArchive.storeDir || 'нет'}` : ''}`,
+    `архивы:    ${!cfg.siteArchive.enabled ? 'выключены' : cfg.siteArchive.apiKey ? `${cfg.siteArchive.apiUrl} (ожидание до ${cfg.siteArchive.jobTimeoutMs / 1000} с, файлы ${cfg.siteArchive.keepMs / 60_000} мин)` : 'имитация (нет api-key)'}${cfg.siteArchive.enabled ? `; Google Диск: ${cfg.drive.clientId ? `OAuth, папка «${cfg.drive.folderName}»` : 'имитация в памяти'}; плеер WACZ: ${cfg.siteArchive.playerUrl ? `${cfg.siteArchive.playerUrl}${cfg.siteArchive.playerPort ? ` (свой, порт ${cfg.siteArchive.playerPort})` : ''}` : 'нет'}` : ''}`,
+    `хранилище: ${cfg.userStorage.storeDir || 'нет ([userstorage] store-dir не задан)'}`,
     `алертинг:  ${cfg.alerting.enabled ? `${cfg.alerting.apiUrl} → ${[cfg.alerting.userAlias && `пользователь ${cfg.alerting.userAlias}`, cfg.alerting.groupAlias && `группа ${cfg.alerting.groupAlias}`].filter(Boolean).join(', ')}` : 'выключен (нет секции [alerting])'}`,
   ];
 }

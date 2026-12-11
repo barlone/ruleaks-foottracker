@@ -86,7 +86,7 @@ await registerGeoFiles(app, deps);
 registerScanFiles(app, deps);
 registerVkPhotoFiles(app, deps);
 initArchiveJobs(deps, appConfig.siteArchive);
-if (deps.siteArchive) await initArchiveStore(deps, appConfig.siteArchive.storeDir, (m) => app.log.info(m));
+await initArchiveStore(deps, appConfig.userStorage.storeDir, (m) => app.log.info(m));
 registerArchiveFiles(app, deps);
 // Плеер WACZ: на проде nginx поддомена проксирует сюда /wacz/; в разработке — свой сервер плеера (ниже).
 if (deps.siteArchive && appConfig.siteArchive.playerUrl) registerWaczRoute(app, deps);

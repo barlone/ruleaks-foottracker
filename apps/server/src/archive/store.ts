@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { ARCHIVE_FORMAT_EXT, newId, type ArchiveFormat, type ArchiveStoreView } from '@ft/shared';
 import { StoreRefused, type ByteRange, type Deps, type StoredArchiveFile } from '../ports.ts';
 
-// Хранилище архивов страниц на диске сервера ([site-archive] store-dir): файл — <каталог>/<владелец>/<id>.<pdf|wacz>.
+// Хранилище архивов страниц на диске сервера ([userstorage] store-dir): файл — <каталог>/<владелец>/<id>.<pdf|wacz>.
 // Учёт (чьи файлы, сколько занято, квоты) — deps.archiveStore; здесь только диск. Имя файла строится из id строки
 // учёта и id владельца, из запроса в путь ничего не попадает.
 // Порядок сохранения: занять место (reserve — проверка квоты) → записать во временное имя, сверяя размер и sha256 →
@@ -39,7 +39,7 @@ export async function initArchiveStore(deps: Deps, storeDir: string, log: (msg: 
     await mkdir(storeDir, { recursive: true });
     await access(storeDir, constants.R_OK | constants.W_OK);
   } catch (e) {
-    throw new Error(`[site-archive] store-dir: каталог ${storeDir} недоступен для записи: ${(e as Error).message}`);
+    throw new Error(`[userstorage] store-dir: каталог ${storeDir} недоступен для записи: ${(e as Error).message}`);
   }
   dir = storeDir;
   const stale = await deps.archiveStore.stale(new Date(Date.now() - 3600_000));

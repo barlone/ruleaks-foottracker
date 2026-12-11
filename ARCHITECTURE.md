@@ -962,7 +962,7 @@ RuLeaks.ArchiveBox (форк ArchiveBox в том же LXC, `D:\PyProjs\RuLeaksA
 - **Куда сохранить** — выбор пользователя при постановке (`target`): «только скачать», хранилище сервера, Google
   Диск; агент dsStalkerWorker как место хранения показан выключенным («не реализовано»). Запись в досье
   (`LinkArchive`) одна для обоих мест: `storage` (`drive` | `server`), у файла — `driveFileId` или `storeId`.
-- **Хранилище сервера** (`[site-archive] store-dir`, `archive/store.ts`, учёт — `ArchiveStoreRepo`):
+- **Хранилище сервера** (`[userstorage] store-dir`, `archive/store.ts`, учёт — `ArchiveStoreRepo`):
   - файл — `<каталог>/<владелец>/<id строки учёта>.<pdf|wacz>`; путь строится только из идентификаторов;
   - таблицы: `archive_store_files` (владелец, досье, ссылка, запись архива, формат, размер, sha256, состояние
     `reserved` → `stored`), `archive_store_quotas` (своя квота пользователя), `archive_store_settings` (одна строка:

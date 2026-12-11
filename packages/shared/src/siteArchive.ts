@@ -50,7 +50,7 @@ export const ARCHIVE_TARGETS = ['download', 'server', 'drive'] as const;
 export type ArchiveTarget = (typeof ARCHIVE_TARGETS)[number];
 
 /**
- * Хранилище сервера для пользователя: off — на сервере не настроено ([site-archive] store-dir); denied — квота 0
+ * Хранилище сервера для пользователя: off — на сервере не настроено ([userstorage] store-dir); denied — квота 0
  * (должен разрешить администратор); ok — можно сохранять. used / quota — байты.
  */
 export interface ArchiveStoreView {
@@ -86,7 +86,7 @@ export interface ArchiveStoreUserRow {
 
 /** Вкладка «Хранилище архивов»: настройки, занятое место и пользователи. disk — том каталога; null — узнать не удалось. */
 export interface ArchiveStoreAdminView {
-  /** Каталог задан и доступен ([site-archive] store-dir). */
+  /** Каталог задан и доступен ([userstorage] store-dir). */
   available: boolean;
   settings: ArchiveStoreSettings;
   used: number;

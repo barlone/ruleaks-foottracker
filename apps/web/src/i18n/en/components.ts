@@ -222,7 +222,7 @@ const en: Record<string, string> = {
   'диагностика': 'diagnostics',
   'Хранилище архивов': 'Archive storage',
   'Архивы страниц, которые пользователи сохраняют на самом сервере. Место списывается на того, кто снял архив; квоту выдаёт администратор. Без квоты пункт «На сервере» у пользователя виден, но выключен.': 'Page archives that users keep on the server itself. Space is charged to whoever captured the archive; the administrator grants the quota. Without a quota the “On the server” option is visible to the user but disabled.',
-  'Каталог хранилища не задан ([site-archive] store-dir в config.ini) — сохранять на сервере нельзя, квоты можно настроить заранее.': 'The storage directory is not set ([site-archive] store-dir in config.ini) — nothing can be saved on the server, but quotas can be set up in advance.',
+  'Каталог хранилища не задан ([userstorage] store-dir в config.ini) — сохранять на сервере нельзя, квоты можно настроить заранее.': 'The storage directory is not set ([userstorage] store-dir in config.ini) — nothing can be saved on the server, but quotas can be set up in advance.',
   'Занято': 'Used',
   'из {limit}': 'of {limit}',
   'файл|файла|файлов': 'file|files',

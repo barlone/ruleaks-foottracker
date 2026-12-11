@@ -226,7 +226,7 @@ export interface DriveStorage {
   trash(owner: string, fileIds: string[]): Promise<void>;
 }
 
-// ---------- Хранилище архивов на сервере ([site-archive] store-dir) ----------
+// ---------- Хранилище архивов на сервере ([userstorage] store-dir) ----------
 
 /** Файл в хранилище сервера (archive_store_files). reserved — место занято, файл ещё пишется; stored — записан. */
 export interface StoredArchiveFile {
@@ -688,7 +688,7 @@ export interface Deps {
   /** Google Диск для архивов: есть вместе с siteArchive; без [google-drive] client-id — имитация. */
   drive: DriveStorage | null;
   driveAccounts: DriveAccountRepo;
-  /** Учёт хранилища архивов на сервере; сами файлы — archive/store.ts ([site-archive] store-dir). */
+  /** Учёт хранилища архивов на сервере; сами файлы — archive/store.ts ([userstorage] store-dir). */
   archiveStore: ArchiveStoreRepo;
   users: UserRepo;
   sessions: SessionRepo;

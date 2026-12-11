@@ -88,8 +88,9 @@ and the pause between searches — an empty token means fake demo answers (see �
 keyless checks and the API keys of the keyed ones (see «Email search» below).
 `[config] site-archive` (default `false`) says whether the page-archiving service exists; off — no archive controls in
 dossiers. `[site-archive]` holds its API URL and key (empty key — fake demo files), timeouts, poll interval and how
-long finished files stay downloadable, plus `store-dir` — the directory of the server-side archive storage (empty — no
-storage on the server); `[google-drive]` — the OAuth client for saving archives to the users' own Google
+long finished files stay downloadable; `[userstorage] store-dir` — the directory of the users' file storage on the
+server itself (empty — none): page archives now, later dossier media over the embed limit and other user files;
+`[google-drive]` — the OAuth client for saving archives to the users' own Google
 Drives (empty `client-id` — an in-memory fake Drive) and `token-secret` that encrypts their refresh tokens (see «Site
 archives» below).
 
@@ -730,7 +731,7 @@ in `@ft/shared`; `start` takes `target`, absent = the old rule «Drive if connec
 реализовано» row. `siteArchive.save({ id, target })` saves a finished job from the result dialog (it replaced
 `saveToDrive`). `archive/save.ts` `saveArchive(deps, target, …)` writes the record for both; `LinkArchive.storage`
 (`'drive'` when absent) says where the files are, a file has `driveFileId` or `storeId`.
-Server storage (`[site-archive] store-dir`; migration `20261211120000_archive-store`; port `ArchiveStoreRepo`,
+Server storage (`[userstorage] store-dir`; migration `20261211120000_archive-store`; port `ArchiveStoreRepo`,
 `adapters/postgres|memory/archiveStore.ts`; disk layer `archive/store.ts`): a file is
 `<store-dir>/<owner id>/<archive_store_files.id>.<pdf|wacz>` — the path is built only from ids. Space is charged to
 whoever captured the archive: `reserve` checks the owner's quota and the total limit under one advisory lock and

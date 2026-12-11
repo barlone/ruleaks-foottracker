@@ -1263,7 +1263,7 @@ type AddFn = (i: NewItem, archive?: { formats: ArchiveFormat[]; channel: string 
 function AddItemDialog({ kind, existing, archive, drive, onClose, onAdd }: { kind: null | 'attribute' | 'link' | 'weblink' | 'media' | 'note' | 'post'; existing: DossierItem[]; archive: ArchiveCfg | null; drive: DriveStatusView | null; onClose: () => void; onAdd: AddFn }) {
   const titles = { attribute: t('Новый атрибут'), link: t('Ссылка на профиль'), weblink: t('Ссылка'), media: t('Медиафайл'), note: t('Заметка'), post: t('Пост или реакция') };
   return (
-    <Dialog open={!!kind} onOpenChange={(v) => !v && onClose()} title={kind ? titles[kind] : ''} wide={kind === 'note'}>
+    <Dialog open={!!kind} onOpenChange={(v) => !v && onClose()} title={kind ? titles[kind] : ''} wide={kind === 'note'} width={kind === 'weblink' && archive ? 'max-w-5xl' : undefined}>
       {kind && <AddItemForm key={kind} kind={kind} existing={existing} archive={archive} drive={drive} onAdd={onAdd} />}
     </Dialog>
   );
@@ -1377,6 +1377,8 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
   }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
 
   let body: ReactNode;
+  // Правая колонка окна (у внешней ссылки — настройки архива страницы); без неё форма в одну колонку.
+  let side: ReactNode = null;
   if (kind === 'attribute') {
     body = (
       <>
@@ -1405,16 +1407,16 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
           <Input autoFocus value={value} onChange={(e) => setValue(e.target.value)} placeholder="https://…" />
         </Field>
         <Field label={t('Название')}><Input value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
-        {archive && (
-          <ArchiveFormatsField
-            cfg={archive}
-            drive={drive}
-            value={archiveFormats}
-            onChange={setArchiveFormats}
-            channel={{ channels: archiveChannels, value: archiveChannel, onChange: chooseArchiveChannel }}
-          />
-        )}
       </>
+    );
+    side = archive && (
+      <ArchiveFormatsField
+        cfg={archive}
+        drive={drive}
+        value={archiveFormats}
+        onChange={setArchiveFormats}
+        channel={{ channels: archiveChannels, value: archiveChannel, onChange: chooseArchiveChannel }}
+      />
     );
   } else if (kind === 'media') {
     body = (
@@ -1483,14 +1485,8 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
     body = <MarkdownEditor value={value} onChange={setValue} autoFocus className="min-h-48" />;
   }
 
-  return (
-    <form
-      className="space-y-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
+  const main = (
+    <>
       {body}
       <SourceFields value={source} onChange={setSource} />
       {duplicate && (
@@ -1500,6 +1496,23 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
           })}
         </WarnNote>
       )}
+    </>
+  );
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      {side ? (
+        <div className="grid gap-6 md:grid-cols-2">
+          <div className="space-y-4">{main}</div>
+          <div className="space-y-4 md:border-l md:border-line-soft md:pl-6">{side}</div>
+        </div>
+      ) : main}
       {error && <div className="font-mono text-xs text-danger">{error}</div>}
       <div className="flex justify-end">
         <Button type="submit" variant="primary" disabled={!value.trim() || !!duplicate || adding}>

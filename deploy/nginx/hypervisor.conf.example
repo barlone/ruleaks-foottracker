@@ -1,0 +1,105 @@
+# nginx гипервизора (Proxmox): публичный адрес, TLS, Cloudflare перед ним. Два блока — основной сайт и отказ
+# неизвестным именам. Поддомен плеера — блок 1 в waczplayer.conf.example.
+# Цепочка: Cloudflare → этот nginx (<внешний IP>:443) → nginx в LXC (<IP LXC>:8080, foottracker.conf.example) →
+# приложение 127.0.0.1:3001.
+# Образец, а не копия боевого конфига: заменить <внешний IP> и <IP LXC>, сверить пути к сертификату.
+
+
+# ===================================================================================================================
+# 1. Основной сайт.
+# ===================================================================================================================
+
+server {
+        listen                      <внешний IP>:443 ssl;
+        server_name                 dsstalker.online;
+        http2                       on;
+        server_tokens               off;
+        keepalive_timeout           60;
+
+        # nginx в LXC сам ограничивает тело запроса 16 МБ (импорт, воркеры); больше здесь пропускать незачем.
+        client_max_body_size        16m;
+
+        # --- Адрес клиента -----------------------------------------------------------------------------------------
+        # CF-Connecting-IP — только от адресов Cloudflare (https://www.cloudflare.com/ips/ — сверять при изменениях).
+        # Ниже он перезаписывается проверенным значением: запрос на <внешний IP> в обход Cloudflare свой IP не подделает.
+        # nginx в LXC доверяет этому заголовку только от адреса гипервизора (set_real_ip_from в foottracker.conf.example).
+        set_real_ip_from 173.245.48.0/20;
+        set_real_ip_from 103.21.244.0/22;
+        set_real_ip_from 103.22.200.0/22;
+        set_real_ip_from 103.31.4.0/22;
+        set_real_ip_from 141.101.64.0/18;
+        set_real_ip_from 108.162.192.0/18;
+        set_real_ip_from 190.93.240.0/20;
+        set_real_ip_from 188.114.96.0/20;
+        set_real_ip_from 197.234.240.0/22;
+        set_real_ip_from 198.41.128.0/17;
+        set_real_ip_from 162.158.0.0/15;
+        set_real_ip_from 104.16.0.0/13;
+        set_real_ip_from 104.24.0.0/14;
+        set_real_ip_from 172.64.0.0/13;
+        set_real_ip_from 131.0.72.0/22;
+        set_real_ip_from 2400:cb00::/32;
+        set_real_ip_from 2606:4700::/32;
+        set_real_ip_from 2803:f800::/32;
+        set_real_ip_from 2405:b500::/32;
+        set_real_ip_from 2405:8100::/32;
+        set_real_ip_from 2a06:98c0::/29;
+        set_real_ip_from 2c0f:f248::/32;
+        real_ip_header CF-Connecting-IP;
+
+        # --- Проксирование в LXC -----------------------------------------------------------------------------------
+        proxy_http_version          1.1;
+        proxy_set_header            Host $host;                 # $host, не $http_host: без порта, в нижнем регистре
+        proxy_set_header            CF-Connecting-IP $remote_addr;
+        proxy_set_header            X-Real-IP $remote_addr;
+        proxy_set_header            X-Forwarded-For $remote_addr;
+        proxy_set_header            X-Forwarded-Proto $scheme;
+        proxy_redirect              off;
+        # Ответы потоком, без временных файлов: PDF/WACZ из досье не оседают на диске гипервизора.
+        proxy_buffering             off;
+
+        # Ввод query-процедур tRPC — в строке запроса (что искали, id досье): в журнал гипервизора не писать,
+        # как и в LXC (README, «Журнал доступа»).
+        location /trpc/ {
+            proxy_pass              http://<IP LXC>:8080;
+            access_log              off;
+        }
+
+        # Архивы страниц (PDF, WACZ — десятки МБ) и подключение Google Диска.
+        location /site-archive/ {
+            proxy_pass              http://<IP LXC>:8080;
+            proxy_read_timeout      300s;
+        }
+
+        # Внешние воркеры: claim — длинный опрос до 25 с.
+        location /worker/ {
+            proxy_pass              http://<IP LXC>:8080;
+            proxy_read_timeout      90s;
+        }
+
+        # Всё прочее: SPA, /geo/, /scans/, /assets/.
+        location / {
+            proxy_pass              http://<IP LXC>:8080;
+        }
+
+        access_log                  /var/log/nginx/dsstalker.access.log;
+        error_log                   /var/log/nginx/dsstalker.error.log;
+
+        ssl_certificate             /etc/letsencrypt/live/dsstalker.online/fullchain.pem;
+        ssl_certificate_key         /etc/letsencrypt/live/dsstalker.online/privkey.pem;
+        ssl_dhparam                 /etc/letsencrypt/ssl-dhparams.pem;
+}
+
+
+# ===================================================================================================================
+# 2. Отказ неизвестным именам — отдельным файлом (например sites-enabled/00-reject-unknown), один на адрес:порт для
+#    всех сайтов гипервизора. Без него имя без своего server-блока попадает в первый блок на этом адресе — то есть в
+#    чей-то сайт (приложение открылось бы на чужом хосте). Здесь такие соединения рвутся на TLS. nginx ≥ 1.19.4.
+#    Имена из сертификата без своего блока тоже перестанут отвечать — если какое-то нужно, дать ему свой server.
+# ===================================================================================================================
+
+server {
+    listen                      <внешний IP>:443 ssl default_server;
+    server_name                 _;
+    ssl_reject_handshake        on;
+}

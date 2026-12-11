@@ -114,7 +114,8 @@ WACZ player on `waczplayer.<domain>` runs archived JS. So proxies must pass `Hos
 nginx/Cloudflare, so without it `req.ip` is the proxy and the per-IP password rate limit is shared by everyone. Values:
 `false`, a comma list of proxy addresses/subnets (`127.0.0.1`, `10.0.0.0/8`, `loopback`) or `true` (trust everyone —
 the leftmost XFF value is client-written, so it only warns). No hop count: Fastify 5.12 treats a number as «trust
-nobody», so digits are a config error. Behind Cloudflare → nginx use `127.0.0.1` plus nginx `real_ip` from Cloudflare.
+nobody», so digits are a config error. Production chain: Cloudflare → hypervisor nginx (TLS, `real_ip` from Cloudflare, re-sends a verified
+`CF-Connecting-IP`) → LXC nginx (`real_ip` from the hypervisor only) → app: use `127.0.0.1` (`deploy/nginx/`).
 
 Production security headers (CSP, X-Frame-Options, nosniff, Referrer-Policy…) are set by nginx, not Fastify — nginx serves
 the page: `deploy/nginx/` (snippet + example `server { }` + README). The CSP is `script-src 'self'`, so the web has no

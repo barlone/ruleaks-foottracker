@@ -11,12 +11,17 @@
 # поэтому хук same-origin.ts его пропускает (Sec-Fetch-Site: same-origin). Cookie сюда не доходят — доступ только токен.
 # Ещё нужно:
 #   — в config.ini: [site-archive] player-url = https://waczplayer.dsstalker.online, player-port = 0;
-#   — в CSP основного сайта (foottracker-security.conf) — frame-src https://waczplayer.dsstalker.online (плеер во фрейме).
+#   — в CSP основного сайта (foottracker-security.conf) — frame-src https://waczplayer.dsstalker.online (плеер во фрейме);
+#   — на гипервизоре — блок отказа неизвестным именам (hypervisor.conf.example, блок 2), если его ещё нет;
+#   — порт 8081 — в LOCAL_DENY_PORTS фильтра RuLeaks.ArchiveBox (deploy/nftables/archivebox-egress.nft там), иначе
+#     Chrome службы архивации достаёт до плеера изнутри LXC.
 
 
 # ===================================================================================================================
-# 1. Внешний nginx (терминирует TLS, публичный адрес) → nginx в LXC, отдельный порт 8081.
-#    Сертификат: certbot certonly --nginx -d waczplayer.dsstalker.online
+# 1. nginx гипервизора (терминирует TLS, публичный адрес) → nginx в LXC, отдельный порт 8081.
+#    Сертификат: общий с сайтом, если в его subjectAltName есть waczplayer.dsstalker.online
+#    (openssl x509 -in …/fullchain.pem -noout -ext subjectAltName), иначе свой:
+#    certbot certonly --nginx -d waczplayer.dsstalker.online
 # ===================================================================================================================
 
 server {
@@ -56,13 +61,8 @@ server {
     ssl_dhparam                 /etc/letsencrypt/ssl-dhparams.pem;
 }
 
-# Имя, для которого нет своего блока, иначе попало бы в первый server на этом адресе — то есть в основной сайт
-# (приложение открылось бы на чужом хосте). Здесь такие соединения рвутся на TLS. nginx ≥ 1.19.4.
-server {
-    listen                      <внешний IP>:443 ssl default_server;
-    server_name                 _;
-    ssl_reject_handshake        on;
-}
+# Отказ именам без своего блока (default_server с ssl_reject_handshake) — один на адрес:порт для всех сайтов
+# гипервизора, поэтому вынесен в hypervisor.conf.example (блок 2), а не сюда.
 
 
 # ===================================================================================================================
@@ -116,6 +116,6 @@ server {
 
     # Всё прочее — только существующие файлы плеера: без фолбэка на index.html и без маршрутов приложения.
     location / {
-        try_files $uri =404;
+        try_files $uri $uri/ =404;   # $uri/ — index.html для «/»: ссылка на просмотр — https://waczplayer…/#t=…
     }
 }

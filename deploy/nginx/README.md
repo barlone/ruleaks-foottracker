@@ -6,8 +6,15 @@
 | Файл | Что это |
 |---|---|
 | `foottracker-security.conf` | Сниппет `add_header`: X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy, COOP, HSTS, CSP |
-| `foottracker.conf.example` | Образец `server { }`: где подключать сниппет, real_ip от Cloudflare, кэш сборки |
-| `waczplayer.conf.example` | Поддомен плеера веб-архивов WACZ: внешний nginx (TLS, отказ неизвестным именам) и nginx в LXC (свои заголовки, только файлы плеера и `/wacz/`) |
+| `hypervisor.conf.example` | nginx гипервизора: основной сайт (TLS, проверка `CF-Connecting-IP`, без журнала `/trpc/`, без буфера на диске) и отказ неизвестным именам (`default_server`) |
+| `foottracker.conf.example` | nginx в LXC: где подключать сниппет, real_ip от гипервизора, маршруты приложения, кэш сборки |
+| `waczplayer.conf.example` | Поддомен плеера веб-архивов WACZ: блок гипервизора (TLS) и nginx в LXC (свои заголовки, только файлы плеера и `/wacz/`) |
+
+Цепочка: **Cloudflare → nginx гипервизора** (`<внешний IP>:443`, TLS) **→ nginx в LXC** (`:8080` сайт, `:8081` плеер)
+**→ приложение** `127.0.0.1:3001`. Адрес клиента проверяет гипервизор (`real_ip` от адресов Cloudflare) и передаёт
+дальше в `CF-Connecting-IP`; LXC доверяет этому заголовку только от адреса гипервизора. Проверка: открыть сайт и
+в LXC `tail -3 /var/log/nginx/access.log | awk '{print $1}'` — свой внешний IP, а не адрес гипервизора или Cloudflare.
+Иначе приложение видит у всех один IP, и лимит попыток пароля общий на всех.
 
 ## Установка
 
@@ -44,7 +51,8 @@ curl -sI "https://<сайт>/" | grep -i content-security-policy
 Ввод query-процедур tRPC лежит в строке запроса (`/trpc/search.job?input=…`): поисковые запросы, id досье. Поэтому в
 `location /trpc/` примера стоит `access_log off;`. Если журнал нужен — завести в `http { }` формат без параметров
 (`log_format ft_noargs '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent';`) и указать его:
-`access_log /var/log/nginx/foottracker.trpc.log ft_noargs;`. То же касается журналов Cloudflare, если они включены.
+`access_log /var/log/nginx/foottracker.trpc.log ft_noargs;`. То же — в nginx гипервизора (`hypervisor.conf.example`)
+и в журналах Cloudflare, если они включены.
 
 На сборке (локально, `apps/web/dist` с этими заголовками) уже проверено: список досье, досье с медиа, граф,
 страницы поиска — без нарушений. Карта грузила растровые тайлы `tile.openstreetmap.org` (`[geo-search] tiles = raster`,
@@ -64,9 +72,9 @@ curl -sI "https://<сайт>/" | grep -i content-security-policy
 Плеер WACZ исполняет JS архивных страниц, поэтому живёт на своём поддомене (`waczplayer.dsstalker.online`), а не на
 origin сайта. `waczplayer.conf.example` — два блока:
 
-1. **Внешний nginx** — свой сертификат (`certbot certonly --nginx -d waczplayer.dsstalker.online`), прокси на
-   отдельный порт LXC (8081), cookie вырезаются в обе стороны, WACZ потоком. Плюс `default_server` с
-   `ssl_reject_handshake`: без него имя без своего блока попало бы в основной сайт.
+1. **nginx гипервизора** — сертификат общий с сайтом, если в его `subjectAltName` есть поддомен, иначе свой
+   (`certbot certonly --nginx -d waczplayer.dsstalker.online`); прокси на отдельный порт LXC (8081), cookie
+   вырезаются в обе стороны, WACZ потоком. Отказ неизвестным именам — блок 2 `hypervisor.conf.example`.
 2. **nginx в LXC** — отдельный `server` на 8081: только файлы плеера и `/wacz/` → приложение; маршрутов
    приложения (`/trpc`, `/scans`, `/geo`, `/site-archive`) там нет. Сниппет `foottracker-security.conf` сюда **не**
    подключать: в нём `X-Frame-Options DENY`, а плеер встраивается во фрейм сайта. Своя CSP держит сеть закрытой
@@ -77,18 +85,22 @@ origin сайта. `waczplayer.conf.example` — два блока:
 `player-port = 0`; в `frame-src` сниппета — `https://waczplayer.dsstalker.online` (место отмечено в комментарии к CSP).
 Исключать `/wacz/` из хука `same-origin.ts` не нужно: страница плеера и файл архива на одном origin.
 
+В `location /` — `try_files $uri $uri/ =404`: ссылка на просмотр открывает `/` (`https://waczplayer…/#t=…`), и без
+`$uri/` nginx не отдаст `index.html`. Порт 8081 — в `LOCAL_DENY_PORTS` фильтра RuLeaks.ArchiveBox, иначе Chrome
+службы архивации достаёт до плеера изнутри LXC.
+
 Проверка после `nginx -t && reload`:
 ```bash
 curl -sI https://waczplayer.dsstalker.online/ | grep -iE 'content-security|x-frame'   # своя CSP, без X-Frame-Options
 curl -sI https://waczplayer.dsstalker.online/trpc/auth.mode | head -1                 # 404: маршрутов приложения нет
 curl -sI https://waczplayer.dsstalker.online/replay/sw.js | grep -i service-worker     # Service-Worker-Allowed: /
 curl -s  https://waczplayer.dsstalker.online/wacz/x.y/archive.wacz                     # «Ссылка на просмотр устарела…» (403)
-curl -skI https://<внешний IP>/ -H 'Host: unknown.example' ; echo $?                  # TLS отвергнут
+curl -sk --resolve unknown.example:443:<внешний IP> https://unknown.example/ ; echo $?   # 35: TLS отвергнут
 ```
 
 ## Связанное
 
-- `[server] trust-proxy = 127.0.0.1` в `config.ini` — вместе с блоком real_ip из образца (адрес клиента для лимита
-  попыток пароля). Числа там быть не может: сервер не запустится.
+- `[server] trust-proxy = 127.0.0.1` в `config.ini` — вместе с real_ip в LXC (от гипервизора) и на гипервизоре (от
+  Cloudflare): адрес клиента для лимита попыток пароля. Числа там быть не может: сервер не запустится.
 - Если HSTS уже включён в Cloudflare (SSL/TLS → Edge Certificates), строку `Strict-Transport-Security` в сниппете
   можно убрать — заголовок придёт дважды, браузеру это не мешает.

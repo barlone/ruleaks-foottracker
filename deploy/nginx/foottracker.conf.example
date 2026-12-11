@@ -1,16 +1,24 @@
-# Пример server { } для прода: Cloudflare → nginx (этот хост, :8080) → приложение 127.0.0.1:3001.
+# Пример server { } для прода: Cloudflare → nginx гипервизора (TLS, hypervisor.conf.example) → nginx в LXC (этот файл,
+# :8080) → приложение 127.0.0.1:3001.
 # Это образец, а не копия боевого конфига: сверьте пути и имена со своим файлом и перенесите отмеченные «# аудит» строки.
 # Заголовки безопасности — в foottracker-security.conf рядом (скопировать в /etc/nginx/snippets/).
 
 server {
     listen 8080;
     server_name _;
+    server_tokens off;
 
     root /srv/foottracker/app/apps/web/dist;
 
-    # --- Адрес клиента от Cloudflare (аудит, пункт 5; к [server] trust-proxy = 127.0.0.1) -----------------------
-    # nginx верит CF-Connecting-IP только от адресов Cloudflare и подставляет его в $remote_addr; приложению уходит
-    # X-Forwarded-For из одного этого адреса. Диапазоны меняются — сверять с https://www.cloudflare.com/ips/.
+    # --- Адрес клиента (аудит, пункт 5; к [server] trust-proxy = 127.0.0.1) ----------------------------------------
+    # nginx верит CF-Connecting-IP только от доверенных адресов и подставляет его в $remote_addr; приложению уходит
+    # X-Forwarded-For из одного этого адреса. Без этого dsStalker видит у всех один IP (прокси), и лимит попыток
+    # пароля общий на всех — проверка: в access.log LXC должны быть адреса клиентов, а не гипервизора.
+    # Схема с гипервизором: в LXC подключается только nginx гипервизора, он сам сверяет CF-Connecting-IP со списком
+    # Cloudflare и передаёт проверенное значение (hypervisor.conf.example) — здесь достаточно его адреса в сети LXC.
+    set_real_ip_from <IP гипервизора в сети LXC>;   # например адрес vmbr-моста, на котором сеть LXC
+    # Без гипервизора (Cloudflare → этот nginx напрямую) — список Cloudflare ниже. Диапазоны меняются — сверять с
+    # https://www.cloudflare.com/ips/.
     set_real_ip_from 173.245.48.0/20;
     set_real_ip_from 103.21.244.0/22;
     set_real_ip_from 103.22.200.0/22;

@@ -126,7 +126,10 @@ export class HttpSiteArchiver implements SiteArchiver {
   }
 }
 
-/** Итог формата по результатам его плагина (у archivewebpage их два хука — start и stop). */
+/**
+ * Итог формата по результатам его плагина. У archivewebpage два хука: start заканчивается сразу (noresults), stop
+ * появляется в конце — до запечатывания снимка «нет файла» значит «ещё снимается», а не «не получился».
+ */
 async function part(f: ArchiveFormat, results: AbResult[], dir: string, sealed: boolean) {
   const failed = results.find((r) => r.status === 'failed');
   const allFinal = results.length > 0 && results.every((r) => FINAL.has(r.status));
@@ -138,7 +141,7 @@ async function part(f: ArchiveFormat, results: AbResult[], dir: string, sealed: 
   else if (failed) {
     status = 'failed';
     error = failed.output_str?.trim().slice(0, 300) || null;
-  } else if (allFinal || sealed) {
+  } else if (sealed) {
     status = results.length && results.every((r) => r.status === 'skipped') ? 'skipped' : 'failed';
     if (status === 'failed') error = results.length ? 'no output file' : 'plugin did not run';
   } else status = results.some((r) => r.status !== 'queued') ? 'running' : 'pending';

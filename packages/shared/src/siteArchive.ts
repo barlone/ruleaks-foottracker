@@ -50,6 +50,23 @@ export interface DriveStatusView {
   folderName: string;
 }
 
+/**
+ * Канал выхода службы (RuLeaks.ArchiveBox, его docs/ARCHITECTURE.md §6 «Каналы выхода»): через какой выходной узел
+ * браузер службы открывает страницу — сайт видит адрес узла, а не сервера. name — имя в службе, label — для людей.
+ */
+export interface ArchiveChannelRef {
+  name: string;
+  label: string;
+}
+
+/** Канал в списке выбора: default — канал службы по умолчанию; up — прокси узла отвечает (иначе захват не получится). */
+export interface ArchiveChannelView extends ArchiveChannelRef {
+  default: boolean;
+  up: boolean;
+}
+
+export const ARCHIVE_CHANNEL_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
 export interface ArchiveJobView {
   id: string;
   dossierId: string;
@@ -61,6 +78,8 @@ export interface ArchiveJobView {
    * плеера. Для ссылок, которые открываются только с адреса сервера.
    */
   preview: boolean;
+  /** Канал выхода захвата; null — у службы нет каналов (страница открыта с адреса сервера). */
+  channel: ArchiveChannelRef | null;
   state: ArchiveJobState;
   startedAt: string;
   finishedAt: string | null;

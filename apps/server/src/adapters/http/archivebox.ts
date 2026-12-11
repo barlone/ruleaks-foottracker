@@ -2,12 +2,13 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { AppConfig } from '@ft/config';
-import type { ArchiveFormat, ArchivePartStatus } from '@ft/shared';
+import { ARCHIVE_CHANNEL_NAME, type ArchiveChannelView, type ArchiveFormat, type ArchivePartStatus } from '@ft/shared';
 import { SiteArchiveError, type ArchiveFile, type ArchivePoll, type SiteArchiver } from '../../ports.ts';
 
 // Клиент службы RuLeaks.ArchiveBox (форк ArchiveBox, D:\PyProjs\RuLeaksArchiveBox; контракт — его
 // docs/ARCHITECTURE.md §4.1). Служба в том же LXC и слушает только 127.0.0.1:
-//  • POST cli/add — поставить захват, ответ result.crawl_id (по нему всё остальное);
+//  • GET ruleaks/channels — каналы выхода (выходные узлы, через которые браузер службы открывает страницу);
+//  • POST cli/add — поставить захват (channel — имя канала), ответ result.crawl_id (по нему всё остальное);
 //  • GET core/snapshots?crawl_id=…&with_archiveresults=true — снимок, его status (sealed = готово) и результаты
 //    плагинов с output_files; output_dir — абсолютный путь папки снимка на диске;
 //  • DELETE crawls/crawl/{crawl_id} — удалить захват целиком (снимок, файлы, логи), 404 — уже удалён.
@@ -70,10 +71,26 @@ export class HttpSiteArchiver implements SiteArchiver {
     }
   }
 
-  async start(url: string, formats: ArchiveFormat[], signal: AbortSignal): Promise<string> {
+  async channels(signal: AbortSignal): Promise<ArchiveChannelView[]> {
+    const res = await this.call('GET', 'ruleaks/channels', null, signal);
+    // Служба без каналов выхода (до их появления в форке) — каналов нет.
+    if (res.status === 404) {
+      await res.body?.cancel();
+      return [];
+    }
+    const list = await this.json<unknown>(res, 'ruleaks/channels');
+    if (!Array.isArray(list)) throw new SiteArchiveError('PARSE', 'ruleaks/channels: не список');
+    return list.flatMap((c: Partial<ArchiveChannelView>) =>
+      typeof c?.name === 'string' && ARCHIVE_CHANNEL_NAME.test(c.name)
+        ? [{ name: c.name, label: typeof c.label === 'string' && c.label ? c.label.slice(0, 128) : c.name, default: c.default === true, up: c.up === true }]
+        : []);
+  }
+
+  async start(url: string, formats: ArchiveFormat[], signal: AbortSignal, channel: string | null): Promise<string> {
     const plugins = [...BASE_PLUGINS, ...formats.map((f) => PLUGIN[f])].join(',');
     const res = await this.call('POST', 'cli/add', {
       urls: [url], plugins, depth: 0, parser: 'url_list', only_new: false, persona: 'Default', snapshot_max_size: 0, crawl_timeout: 0,
+      ...(channel ? { channel } : {}),
     }, signal);
     const b = await this.json<{ success?: boolean; errors?: string[]; result?: { crawl_id?: unknown } }>(res, 'cli/add');
     const crawlId = b.result?.crawl_id;

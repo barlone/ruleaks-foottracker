@@ -8,9 +8,10 @@ import { fitShot, shotDate, todayIso } from '../../lib/shotImage.ts';
 import { toast } from '../../lib/toast.ts';
 import { trpc } from '../../lib/trpc.ts';
 import {
-  ArchiveChip, ArchiveProgress, ArchiveResultDialog, ArchiveStartDialog, ArchiveViewerDialog, SavedArchives, type ArchiveCfg, type ArchiveViewTarget,
+  ArchiveChip, ArchiveProgress, ArchiveResultDialog, ArchiveStartDialog, ArchiveViewerDialog, PreviewStartDialog, SavedArchives, type ArchiveCfg,
+  type ArchiveViewTarget, type ChannelChoice,
 } from './SiteArchive.tsx';
-import { latestFor, useDossierArchives, useDriveStatus } from './siteArchive.ts';
+import { latestFor, useArchiveChannels, useChannelChoice, useDossierArchives, useDriveStatus } from './siteArchive.ts';
 
 // Раздел «Ссылки» досье: ссылки на внешние сайты (статьи, реестры, упоминания) — в отличие от «Соцсетей», где
 // страницы самой персоны. Это тот же элемент link с kind = 'web'. К ссылке прикладываются снимки страницы
@@ -43,6 +44,9 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
   const utils = trpc.useUtils();
   const jobs = useDossierArchives(dossierId, !!archive);
   const drive = useDriveStatus(!!archive);
+  const channels = useArchiveChannels(!!archive);
+  const [channelValue, chooseChannel] = useChannelChoice(channels);
+  const channel: ChannelChoice = { channels, value: channelValue, onChange: chooseChannel };
   const meId = trpc.auth.me.useQuery().data?.id ?? null;
   const refresh = () => utils.siteArchive.list.invalidate({ dossierId });
   const start = trpc.siteArchive.start.useMutation({ onSuccess: refresh });
@@ -66,9 +70,12 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
 
   // «Открыть с сервера»: служба снимает только WACZ, готовый сразу открывается в плеере. Свернуть нельзя — ход
   // виден только в окне ожидания; закрытие плеера удаляет захват.
+  // При нескольких каналах выхода сначала выбирается канал (previewFor — окно выбора).
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [previewFor, setPreviewFor] = useState<LinkItem | null>(null);
   const preview = trpc.siteArchive.preview.useMutation({
     onSuccess: (job) => {
+      setPreviewFor(null);
       setPreviewId(job.id);
       void refresh();
     },
@@ -131,9 +138,11 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
               {archive?.player && (
                 <button
                   type="button"
-                  onClick={() => preview.mutate({ dossierId, itemId: l.id })}
+                  onClick={() => (channels.length > 1 ? setPreviewFor(l) : preview.mutate({ dossierId, itemId: l.id }))}
                   disabled={preview.isPending || !!previewId}
-                  title={t('Открыть с сервера: страницу загрузит браузер службы архивации, с адреса сервера, а не вашего')}
+                  title={channels.length
+                    ? t('Открыть с сервера: страницу загрузит браузер службы архивации через канал выхода, не с вашего адреса')
+                    : t('Открыть с сервера: страницу загрузит браузер службы архивации, с адреса сервера, а не вашего')}
                   className="cursor-pointer text-mute hover:text-mint disabled:cursor-wait disabled:opacity-50"
                 >
                   <ScanEye size={12} />
@@ -223,11 +232,12 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
             url={archiveFor?.url ?? null}
             cfg={archive}
             drive={drive}
+            channel={channel}
             onDisconnect={onDisconnect}
             onClose={() => setArchiveFor(null)}
-            onStart={async (formats) => {
+            onStart={async (formats, channelName) => {
               try {
-                const job = await start.mutateAsync({ dossierId, itemId: archiveFor!.id, formats });
+                const job = await start.mutateAsync({ dossierId, itemId: archiveFor!.id, formats, channel: channelName });
                 setArchiveFor(null);
                 onWatch(job.id);
               } catch (e) {
@@ -243,6 +253,13 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
             }}
             onCancel={() => watched && cancel.mutate({ id: watched.id })}
             cancelling={cancel.isPending}
+          />
+          <PreviewStartDialog
+            url={previewFor?.url ?? null}
+            channel={channel}
+            busy={preview.isPending}
+            onClose={() => setPreviewFor(null)}
+            onStart={(channelName) => previewFor && preview.mutate({ dossierId, itemId: previewFor.id, channel: channelName })}
           />
           <ArchiveProgress
             job={previewing}

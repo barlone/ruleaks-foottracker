@@ -1,4 +1,5 @@
-import { isArchiveActive, type ArchiveFormat, type ArchiveJobView } from '@ft/shared';
+import { useState } from 'react';
+import { isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView } from '@ft/shared';
 import { trpc } from '../../lib/trpc.ts';
 
 // Архивы страниц ссылок досье (служба RuLeaks.ArchiveBox, routers/siteArchive.ts): настройки, задания, Google Диск.
@@ -12,6 +13,37 @@ export function useArchiveConfig() {
 /** Google Диск пользователя: перечитывается при возврате на вкладку (подключали в соседней). */
 export function useDriveStatus(enabled: boolean) {
   return trpc.siteArchive.drive.useQuery(undefined, { enabled, refetchOnWindowFocus: true, staleTime: 30_000 }).data ?? null;
+}
+
+/**
+ * Каналы выхода службы (через какой выходной узел служба откроет страницу); [] — каналов нет. Перечитываются при
+ * возврате на вкладку и не чаще раза в 15 с: «узел не отвечает» меняется.
+ */
+export function useArchiveChannels(enabled: boolean): ArchiveChannelView[] {
+  return trpc.siteArchive.channels.useQuery(undefined, { enabled, staleTime: 15_000, refetchOnWindowFocus: true }).data ?? [];
+}
+
+const CHANNEL_KEY = 'ft.archiveChannel';
+
+/** Выбранный канал: последний выбор в этом браузере, если он ещё есть, иначе канал службы по умолчанию. */
+export function useChannelChoice(channels: ArchiveChannelView[]): [string | undefined, (name: string) => void] {
+  const [stored, setStored] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(CHANNEL_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const value = channels.find((c) => c.name === stored)?.name ?? channels.find((c) => c.default)?.name ?? channels[0]?.name;
+  const choose = (name: string) => {
+    setStored(name);
+    try {
+      localStorage.setItem(CHANNEL_KEY, name);
+    } catch {
+      // без localStorage выбор живёт до перезагрузки страницы
+    }
+  };
+  return [value, choose];
 }
 
 const busy = (j: ArchiveJobView) => isArchiveActive(j.state) || j.drive.status === 'uploading';

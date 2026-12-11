@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { Archive, CloudUpload, Download, ExternalLink, Eye } from 'lucide-react';
 import {
-  ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, isArchiveActive, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
+  ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
   type DriveStatusView, type LinkArchive,
 } from '@ft/shared';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
-import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Field, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
+import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Field, Select, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
 import { codeText } from '../../lib/errors.ts';
 import { fmtBytes, fmtDate } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
@@ -75,16 +75,48 @@ export function DriveLine({ drive, onDisconnect }: { drive: DriveStatusView | nu
   );
 }
 
-/** Форматы архива: пустой выбор — архив не снимается. */
-export function ArchiveFormatsField({ cfg, drive, value, onChange, label, onDisconnect }: {
+/** Выбор канала выхода службы и его значение (useArchiveChannels + useChannelChoice). */
+export interface ChannelChoice {
+  channels: ArchiveChannelView[];
+  value: string | undefined;
+  onChange: (name: string) => void;
+}
+
+/**
+ * Канал выхода: через какой выходной узел служба откроет страницу — сайт увидит адрес узла. Выбирать есть из чего
+ * только при двух каналах и больше; недоступный узел помечен, захват через него не получится.
+ */
+export function ChannelField({ choice }: { choice: ChannelChoice }) {
+  if (choice.channels.length < 2) return null;
+  const current = choice.channels.find((c) => c.name === choice.value);
+  return (
+    <Field label={t('Канал')} hint={t('Через какой выходной узел служба откроет страницу — сайт увидит адрес узла.')}>
+      <Select value={choice.value} onChange={(e) => choice.onChange(e.target.value)} className="w-full">
+        {choice.channels.map((c) => (
+          <option key={c.name} value={c.name}>{c.up ? c.label : `${c.label} — ${t('не отвечает')}`}</option>
+        ))}
+      </Select>
+      {current && !current.up && <div className="mt-2"><WarnNote>{t('Выходной узел канала не отвечает — страница, скорее всего, не откроется')}</WarnNote></div>}
+    </Field>
+  );
+}
+
+/** Подпись «канал: …» захвата или сохранённого архива. */
+const channelText = (c: { label: string } | null | undefined) => (c ? t('канал: {label}', { label: c.label }) : null);
+
+/** Форматы архива (пустой выбор — архив не снимается) и канал выхода. */
+export function ArchiveFormatsField({ cfg, drive, value, onChange, label, onDisconnect, channel }: {
   cfg: ArchiveCfg; drive: DriveStatusView | null; value: ArchiveFormat[]; onChange: (v: ArchiveFormat[]) => void; label?: string;
-  onDisconnect?: () => void;
+  onDisconnect?: () => void; channel?: ChannelChoice;
 }) {
   const toggle = (f: ArchiveFormat, on: boolean) => onChange(cfg.formats.filter((x) => (x === f ? on : value.includes(x))));
   return (
+    <>
     <Field
       label={label ?? t('Архив страницы')}
-      hint={t('Страницу откроет браузер службы архивации — с адреса сервера, не вашего.')}
+      hint={channel?.channels.length
+        ? t('Страницу откроет браузер службы архивации — через канал выхода, не с вашего адреса.')
+        : t('Страницу откроет браузер службы архивации — с адреса сервера, не вашего.')}
     >
       <div className="space-y-1.5">
         {cfg.formats.map((f) => (
@@ -96,6 +128,8 @@ export function ArchiveFormatsField({ cfg, drive, value, onChange, label, onDisc
       {value.length > 0 && <div className="mt-2"><DriveLine drive={drive} onDisconnect={onDisconnect} /></div>}
       {cfg.demo && <div className="mt-2"><WarnNote>{t('Имитация: служба архивации не настроена, файлы будут вымышленными')}</WarnNote></div>}
     </Field>
+    {channel && value.length > 0 && <ChannelField choice={channel} />}
+    </>
   );
 }
 
@@ -119,7 +153,7 @@ export function ArchiveProgress({ job, title, onHide, onCancel, cancelling }: {
       title={title ?? t('Архив страницы')}
       value={job ? archiveProgress(job) : null}
       status={job && active ? t(PHASE[job.state as keyof typeof PHASE]) : undefined}
-      detail={job ? <><div className="truncate" title={job.url}>{job.url}</div><div>{partsLine(job)}</div></> : undefined}
+      detail={job ? <><div className="truncate" title={job.url}>{job.url}</div>{job.channel && <div>{channelText(job.channel)}</div>}<div>{partsLine(job)}</div></> : undefined}
       startedAt={job ? Date.parse(job.startedAt) : null}
       onHide={onHide}
       onCancel={onCancel}
@@ -178,6 +212,7 @@ export function ArchiveResultDialog({ job, cfg, drive, onClose, onDismiss, onSav
               {job.state === 'done'
                 ? t('снят {date}', { date: fmtDate(job.finishedAt ?? job.startedAt, true) })
                 : t('завершено {date}', { date: fmtDate(job.finishedAt ?? job.startedAt, true) })}
+              {job.channel && <> · {channelText(job.channel)}</>}
               {job.expiresAt && job.state === 'done' && !saved && <> · {t('файлы доступны до {time}', { time: fmtDate(job.expiresAt, true) })}</>}
             </div>
           </div>
@@ -277,6 +312,7 @@ export function SavedArchives({ dossierId, itemId, archives, editable, meId, onR
             <Archive size={12} className="text-mint" />
             <span className="font-mono text-[11px] text-dim">{t('архив {date}', { date: fmtDate(a.at, true) })}</span>
             {a.byName && a.by !== meId && <span className="font-mono text-[10px] text-mute">{t('снял {name}', { name: a.byName })}</span>}
+            {a.channel && <span className="font-mono text-[10px] text-mute" title={a.channel.name}>{channelText(a.channel)}</span>}
             <span className="flex-1" />
             {a.files.map((f) => (
               <span key={f.format} className="inline-flex items-center gap-1.5">
@@ -311,9 +347,9 @@ export function SavedArchives({ dossierId, itemId, archives, editable, meId, onR
 }
 
 /** Снять архив уже сохранённой ссылки (из строки раздела «Ссылки»). */
-export function ArchiveStartDialog({ url, cfg, drive, onClose, onStart, onDisconnect }: {
-  url: string | null; cfg: ArchiveCfg; drive: DriveStatusView | null; onClose: () => void; onStart: (formats: ArchiveFormat[]) => Promise<void>;
-  onDisconnect: () => void;
+export function ArchiveStartDialog({ url, cfg, drive, channel, onClose, onStart, onDisconnect }: {
+  url: string | null; cfg: ArchiveCfg; drive: DriveStatusView | null; channel: ChannelChoice; onClose: () => void;
+  onStart: (formats: ArchiveFormat[], channel: string | undefined) => Promise<void>; onDisconnect: () => void;
 }) {
   const [formats, setFormats] = useState<ArchiveFormat[]>([...ARCHIVE_FORMATS]);
   const [busy, setBusy] = useState(false);
@@ -325,13 +361,38 @@ export function ArchiveStartDialog({ url, cfg, drive, onClose, onStart, onDiscon
           onSubmit={(e) => {
             e.preventDefault();
             setBusy(true);
-            onStart(formats).finally(() => setBusy(false));
+            onStart(formats, channel.value).finally(() => setBusy(false));
           }}
         >
           <div className="truncate font-mono text-xs text-mint" title={url}>{url}</div>
-          <ArchiveFormatsField cfg={cfg} drive={drive} value={formats} onChange={setFormats} label={t('Что снять')} onDisconnect={onDisconnect} />
+          <ArchiveFormatsField cfg={cfg} drive={drive} value={formats} onChange={setFormats} label={t('Что снять')} onDisconnect={onDisconnect} channel={channel} />
           <div className="flex justify-end">
             <Button type="submit" variant="primary" disabled={busy || !formats.length}><Archive size={13} /> {t('Снять архив')}</Button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
+/** «Открыть с сервера» при нескольких каналах выхода: сначала выбор канала. */
+export function PreviewStartDialog({ url, channel, onClose, onStart, busy }: {
+  url: string | null; channel: ChannelChoice; onClose: () => void; onStart: (channel: string | undefined) => void; busy: boolean;
+}) {
+  return (
+    <Dialog open={!!url} onOpenChange={(v) => !v && onClose()} title={t('Открыть с сервера')}>
+      {url && (
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onStart(channel.value);
+          }}
+        >
+          <div className="truncate font-mono text-xs text-mint" title={url}>{url}</div>
+          <ChannelField choice={channel} />
+          <div className="flex justify-end">
+            <Button type="submit" variant="primary" disabled={busy}><Eye size={13} /> {t('Открыть')}</Button>
           </div>
         </form>
       )}

@@ -6,7 +6,7 @@ import type { VkCheck } from './vk/check.ts';
 import type { VkPool } from './vk/pool.ts';
 
 import type {
-  Access, ArchiveFormat, ArchivePartStatus, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
+  Access, ArchiveChannelView, ArchiveFormat, ArchivePartStatus, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
   Investigation, InvestigationSummary, DossierRelation, RelationType, SearchJob, SearchSection, Share, Tag, User, UserSettings,
 } from '@ft/shared';
 
@@ -155,7 +155,10 @@ export class SiteArchiveError extends Error {
 export interface SiteArchiver {
   /** Имитация: файлы вымышленные, служба не вызывается. */
   readonly demo: boolean;
-  start(url: string, formats: ArchiveFormat[], signal: AbortSignal): Promise<string>;
+  /** channel — имя канала выхода службы; null — канал службы по умолчанию (или каналов нет). */
+  start(url: string, formats: ArchiveFormat[], signal: AbortSignal, channel: string | null): Promise<string>;
+  /** Каналы выхода службы; [] — каналов нет (страницы открываются с адреса сервера). */
+  channels(signal: AbortSignal): Promise<ArchiveChannelView[]>;
   poll(ref: string, signal: AbortSignal): Promise<ArchivePoll>;
   /** Удалить захват со всеми файлами; уже удалённый — не ошибка. */
   remove(ref: string): Promise<void>;

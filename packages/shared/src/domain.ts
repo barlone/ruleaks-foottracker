@@ -241,6 +241,8 @@ export const LinkArchive = z.object({
   by: Id,
   byName: z.string().max(256).optional(),
   files: z.array(LinkArchiveFile).min(1).max(2),
+  /** Канал выхода службы, через который снята страница (ArchiveChannelRef); нет — с адреса сервера. */
+  channel: z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/), label: z.string().max(128) }).optional(),
 });
 
 export const LinkItem = z.object({

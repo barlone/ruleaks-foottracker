@@ -1,4 +1,4 @@
-import { newId, type ArchiveFormat, type LinkArchive } from '@ft/shared';
+import { newId, type ArchiveChannelRef, type ArchiveFormat, type LinkArchive } from '@ft/shared';
 import { can } from '../authz.ts';
 import { DriveError, type ArchiveFile, type Deps } from '../ports.ts';
 import { ARCHIVE_MIME, archiveFileName } from './names.ts';
@@ -15,6 +15,8 @@ export interface SaveInput {
   itemId: string;
   url: string;
   at: string;
+  /** Канал выхода службы, через который снята страница. */
+  channel: ArchiveChannelRef | null;
   files: Array<{ format: ArchiveFormat; file: ArchiveFile; sha256: string }>;
 }
 
@@ -53,6 +55,7 @@ export async function saveArchiveToDrive(deps: Deps, s: SaveInput, signal: Abort
     by: s.userId,
     byName: user?.displayName,
     files: uploads.map((u, i) => ({ format: u.format, driveFileId: ids[i]!, name: u.name, size: u.size, sha256: u.sha256 })),
+    ...(s.channel ? { channel: { name: s.channel.name, label: s.channel.label } } : {}),
   };
   // Досье перечитывается: пока шла загрузка, его могли править.
   const fresh = await deps.dossiers.get(s.dossierId);

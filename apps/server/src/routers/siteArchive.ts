@@ -1,10 +1,12 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { ARCHIVE_FORMATS, type DriveStatusView } from '@ft/shared';
+import { ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, type ArchiveChannelView, type DriveStatusView } from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig } from '../config.ts';
 import { takeConnectError } from '../archive-files.ts';
-import { ArchiveRefused, archiveFile, archiveJob, cancelArchive, dismissArchive, dossierArchives, saveArchiveJob, startArchive } from '../archive/jobs.ts';
+import {
+  ArchiveRefused, archiveChannels, archiveFile, archiveJob, cancelArchive, dismissArchive, dossierArchives, resolveChannel, saveArchiveJob, startArchive,
+} from '../archive/jobs.ts';
 import { playerToken, playerUrl } from '../archive/player.ts';
 import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 
@@ -15,6 +17,16 @@ import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 
 const sa = appConfig.siteArchive;
 const Id = z.string().min(1).max(64);
+/** Канал выхода службы (channels); не указан — канал службы по умолчанию. */
+const Channel = z.string().regex(ARCHIVE_CHANNEL_NAME).optional();
+
+/** Отказ заданий (занято, неизвестный канал) — ошибкой tRPC с кодом в message. */
+const refused = (e: unknown): never => {
+  if (e instanceof ArchiveRefused) {
+    throw new TRPCError({ code: e.message === 'ARCHIVE_CHANNEL' ? 'BAD_REQUEST' : 'TOO_MANY_REQUESTS', message: e.message, cause: e });
+  }
+  throw e;
+};
 
 const enabled = <T>(fn: () => T): T => {
   if (!sa.enabled) throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_DISABLED' });
@@ -52,8 +64,20 @@ export const siteArchiveRouter = router({
       return { url: playerUrl(sa.playerUrl, token, item.url) };
     })),
 
+  /**
+   * Каналы выхода службы — через какой выходной узел браузер службы откроет страницу (сайт видит адрес узла). []
+   * — каналов нет (или служба не ответила): выбора нет, страница открывается с адреса сервера.
+   */
+  channels: authedProcedure.query(async ({ ctx }): Promise<ArchiveChannelView[]> => {
+    if (!sa.enabled || !ctx.deps.siteArchive) return [];
+    return archiveChannels().catch((e: unknown) => {
+      console.warn(`site-archive: каналы выхода: ${(e as Error).message}`);
+      return [];
+    });
+  }),
+
   start: activeProcedure
-    .input(z.object({ dossierId: Id, itemId: Id, formats: z.array(z.enum(ARCHIVE_FORMATS)).min(1).max(ARCHIVE_FORMATS.length) }))
+    .input(z.object({ dossierId: Id, itemId: Id, formats: z.array(z.enum(ARCHIVE_FORMATS)).min(1).max(ARCHIVE_FORMATS.length), channel: Channel }))
     .mutation(({ ctx, input }) => enabled(async () => {
       const d = await ctx.deps.dossiers.get(input.dossierId);
       if (!d || !can(ctx.user.id, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
@@ -61,20 +85,20 @@ export const siteArchiveRouter = router({
       const item = d.items.find((i) => i.id === input.itemId);
       if (!item || item.type !== 'link' || !/^https?:\/\//i.test(item.url)) throw new TRPCError({ code: 'NOT_FOUND' });
       try {
-        return startArchive(ctx.user.id, { dossierId: d.id, itemId: item.id, url: item.url, formats: input.formats });
+        const channel = await resolveChannel(input.channel);
+        return startArchive(ctx.user.id, { dossierId: d.id, itemId: item.id, url: item.url, formats: input.formats, channel });
       } catch (e) {
-        if (e instanceof ArchiveRefused) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: e.message, cause: e });
-        throw e;
+        return refused(e);
       }
     })),
 
   /**
-   * «Открыть с сервера»: страницу снимает служба (с адреса сервера — для сайтов, которые не открываются у
-   * пользователя без VPN), WACZ сразу открывается в плеере. Досье не меняется, поэтому хватает права чтения;
+   * «Открыть с сервера»: страницу снимает служба (с адреса выходного узла канала или сервера — для сайтов, которые
+   * не открываются у пользователя без VPN), WACZ сразу открывается в плеере. Досье не меняется, поэтому хватает права чтения;
    * адрес — из элемента досье, как у start. Без плеера смотреть нечем — ARCHIVE_NO_PLAYER.
    */
   preview: activeProcedure
-    .input(z.object({ dossierId: Id, itemId: Id }))
+    .input(z.object({ dossierId: Id, itemId: Id, channel: Channel }))
     .mutation(({ ctx, input }) => enabled(async () => {
       if (!sa.playerUrl) throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_NO_PLAYER' });
       const d = await ctx.deps.dossiers.get(input.dossierId);
@@ -82,10 +106,10 @@ export const siteArchiveRouter = router({
       const item = d.items.find((i) => i.id === input.itemId);
       if (!item || item.type !== 'link' || !/^https?:\/\//i.test(item.url)) throw new TRPCError({ code: 'NOT_FOUND' });
       try {
-        return startArchive(ctx.user.id, { dossierId: d.id, itemId: item.id, url: item.url, formats: ['wacz'], preview: true });
+        const channel = await resolveChannel(input.channel);
+        return startArchive(ctx.user.id, { dossierId: d.id, itemId: item.id, url: item.url, formats: ['wacz'], preview: true, channel });
       } catch (e) {
-        if (e instanceof ArchiveRefused) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: e.message, cause: e });
-        throw e;
+        return refused(e);
       }
     })),
 

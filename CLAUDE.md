@@ -697,6 +697,14 @@ else the last finished one, so a cancelled retake does not hide a ready archive)
 done `WebLinks.tsx` opens it in the player, closing the player `dismiss`es the job. `latestFor` skips previews (no
 chip), its progress window has no «Свернуть». For links reachable only from the server's address (VPN otherwise).
 
+Egress channels (exit nodes of the service — the site sees the node's address; fork's ARCHITECTURE.md §6
+«Каналы выхода»): `siteArchive.channels` (service `GET ruleaks/channels`, 15 s cache in `archive/jobs.ts`, 404 from an
+older service → `[]`); `start`/`preview` take an optional `channel`, checked by `resolveChannel` (unknown →
+`ARCHIVE_CHANNEL`, none → the service default) and sent in `cli/add`. With 2+ channels the UI shows a «Канал» select
+(`ChannelField`; `PreviewStartDialog` before «Открыть с сервера»), remembered in `localStorage` `ft.archiveChannel`; a
+node that is down is marked. The channel `{name, label}` is kept in `ArchiveJobView.channel` and `LinkArchive.channel`.
+`DemoSiteArchiver` has three fake channels (one down — its captures fail).
+
 Permanent storage is the Google Drive of whoever captured the archive. Port `DriveStorage` (`ports.ts`):
 `HttpDriveStorage` (`adapters/http/drive.ts`: OAuth code flow with `drive.file` + `openid email`, `prompt=consent`;
 the app creates its own folder (`[google-drive] folder-name`) and a subfolder per dossier found by

@@ -2,20 +2,28 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { TextReader, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
-import type { ArchiveFormat } from '@ft/shared';
+import type { ArchiveChannelView, ArchiveFormat } from '@ft/shared';
 import type { ArchiveFile, ArchivePoll, SiteArchiver } from '../../ports.ts';
 import { renderPdf } from '../../pdf/render.ts';
 
 // Имитация службы архивации ([config] site-archive = true без [site-archive] api-key): служба не нужна, страница
 // никуда не открывается. Захват «идёт» ~15 секунд по этапам, файлы вымышленные: PDF с адресом страницы и WACZ с
-// пустой записью. Адрес со словом fail — PDF «не получается» (проверка показа ошибки формата).
+// пустой записью. Адрес со словом fail — PDF «не получается» (проверка показа ошибки формата). Каналы выхода тоже
+// вымышленные: через «недоступный» захват не получается — как у службы, когда прокси узла не отвечает.
 
 const QUEUED_MS = 3000;
 const DONE_MS: Record<ArchiveFormat, number> = { pdf: 8000, wacz: 13_000 };
 const SEAL_MS = 15_000;
 
+const CHANNELS: ArchiveChannelView[] = [
+  { name: 'demo-exit', label: 'Демо: выходной узел', default: true, up: true },
+  { name: 'demo-direct', label: 'Демо: адрес сервера', default: false, up: true },
+  { name: 'demo-down', label: 'Демо: недоступный узел', default: false, up: false },
+];
+
 interface Capture {
   url: string;
+  channel: string;
   formats: ArchiveFormat[];
   at: number;
   files: Partial<Record<ArchiveFormat, Promise<Buffer>>>;
@@ -25,9 +33,13 @@ export class DemoSiteArchiver implements SiteArchiver {
   readonly demo = true;
   private captures = new Map<string, Capture>();
 
-  async start(url: string, formats: ArchiveFormat[]): Promise<string> {
+  async channels(): Promise<ArchiveChannelView[]> {
+    return CHANNELS.map((c) => ({ ...c }));
+  }
+
+  async start(url: string, formats: ArchiveFormat[], _signal: AbortSignal, channel: string | null): Promise<string> {
     const ref = randomUUID();
-    this.captures.set(ref, { url, formats, at: Date.now(), files: {} });
+    this.captures.set(ref, { url, channel: channel ?? CHANNELS.find((c) => c.default)!.name, formats, at: Date.now(), files: {} });
     return ref;
   }
 
@@ -38,7 +50,9 @@ export class DemoSiteArchiver implements SiteArchiver {
     if (t < QUEUED_MS) return { stage: 'queued', parts: {} };
     const parts: ArchivePoll['parts'] = {};
     for (const f of c.formats) {
-      if (t < DONE_MS[f]) {
+      if (!CHANNELS.find((x) => x.name === c.channel)?.up) {
+        parts[f] = { status: t < DONE_MS[f] ? 'running' : 'failed', error: t < DONE_MS[f] ? null : 'demo: net::ERR_PROXY_CONNECTION_FAILED', file: null };
+      } else if (t < DONE_MS[f]) {
         parts[f] = { status: 'running', error: null, file: null };
       } else if (f === 'pdf' && /fail/i.test(c.url)) {
         parts[f] = { status: 'failed', error: 'demo: page.pdf() timed out', file: null };

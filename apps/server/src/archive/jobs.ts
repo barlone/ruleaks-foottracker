@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { AppConfig } from '@ft/config';
 import {
-  ARCHIVE_FORMATS, type ArchiveDriveView, type ArchiveFormat, type ArchiveJobState, type ArchiveJobView, type ArchivePartView, isArchiveActive,
+  ARCHIVE_FORMATS, type ArchiveChannelRef, type ArchiveChannelView, type ArchiveDriveView, type ArchiveFormat, type ArchiveJobState, type ArchiveJobView,
+  type ArchivePartView, isArchiveActive,
 } from '@ft/shared';
 import { alert, errorLine } from '../alerting.ts';
 import { SiteArchiveError, type ArchiveFile, type Deps, type SiteArchiver } from '../ports.ts';
@@ -42,6 +43,8 @@ interface Job {
   formats: ArchiveFormat[];
   /** «Открыть с сервера» (ArchiveJobView.preview): только просмотр, на Диск не уходит. */
   preview: boolean;
+  /** Канал выхода службы (ArchiveJobView.channel). */
+  channel: ArchiveChannelRef | null;
   state: ArchiveJobState;
   startedAt: string;
   finishedAt: string | null;
@@ -91,6 +94,40 @@ async function dropCapture(j: Job) {
   }
 }
 
+// Каналы выхода службы: список с признаком «узел отвечает» живёт CHANNELS_TTL_MS — окно выбора открывают часто, а
+// служба на каждый запрос проверяет соединение со всеми узлами.
+const CHANNELS_TTL_MS = 15_000;
+let channelsCache: { at: number; list: ArchiveChannelView[] } | null = null;
+
+/** Каналы выхода службы; [] — каналов нет. Ошибка службы — исключение (SiteArchiveError). */
+export async function archiveChannels(): Promise<ArchiveChannelView[]> {
+  if (!archiver) return [];
+  if (channelsCache && Date.now() - channelsCache.at < CHANNELS_TTL_MS) return channelsCache.list;
+  const list = await archiver.channels(AbortSignal.timeout(cfg.timeoutMs));
+  channelsCache = { at: Date.now(), list };
+  return list;
+}
+
+/**
+ * Канал захвата по имени из запроса; без имени — канал службы по умолчанию. Неизвестное имя — ARCHIVE_CHANNEL.
+ * Список не получен (служба недоступна) — имя уходит как есть: служба сама его проверит или захват не начнётся.
+ */
+export async function resolveChannel(name: string | undefined): Promise<ArchiveChannelRef | null> {
+  let list: ArchiveChannelView[];
+  try {
+    list = await archiveChannels();
+  } catch {
+    return name ? { name, label: name } : null;
+  }
+  if (!list.length) {
+    if (name) throw new ArchiveRefused('ARCHIVE_CHANNEL');
+    return null;
+  }
+  const c = name ? list.find((x) => x.name === name) : list.find((x) => x.default);
+  if (!c) throw new ArchiveRefused('ARCHIVE_CHANNEL');
+  return { name: c.name, label: c.label };
+}
+
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((done) => {
     const t = setTimeout(done, ms);
@@ -124,7 +161,7 @@ async function run(j: Job) {
   const { signal } = j.ctrl;
   const deadline = Date.now() + cfg.jobTimeoutMs;
   try {
-    j.ref = await a.start(j.url, j.formats, signal);
+    j.ref = await a.start(j.url, j.formats, signal, j.channel?.name ?? null);
     if (signal.aborted) return void dropCapture(j);
     let fails = 0;
     for (;;) {
@@ -187,7 +224,9 @@ async function upload(j: Job) {
   const files = [...j.parts.entries()].filter(([, p]) => p.status === 'ok' && p.file && p.sha256).map(([format, p]) => ({ format, file: p.file!, sha256: p.sha256! }));
   j.drive = { status: 'uploading', error: null, archiveId: null };
   try {
-    const archiveId = await saveArchiveToDrive(deps, { userId: j.userId, dossierId: j.dossierId, itemId: j.itemId, url: j.url, at: j.finishedAt ?? new Date().toISOString(), files }, j.ctrl.signal);
+    const archiveId = await saveArchiveToDrive(deps, {
+      userId: j.userId, dossierId: j.dossierId, itemId: j.itemId, url: j.url, at: j.finishedAt ?? new Date().toISOString(), channel: j.channel, files,
+    }, j.ctrl.signal);
     j.drive = { status: 'saved', error: null, archiveId };
     await dropCapture(j);
     for (const p of j.parts.values()) p.file = null;
@@ -217,9 +256,11 @@ const mine = (userId: string) => [...jobs.values()].filter((j) => j.userId === u
 
 /**
  * Ставит захват ссылки; уже идущий захват той же ссылки тем же пользователем (того же вида — архив или просмотр)
- * возвращается как есть. preview — «Открыть с сервера»: только WACZ, без Диска.
+ * возвращается как есть. preview — «Открыть с сервера»: только WACZ, без Диска. channel — из resolveChannel.
  */
-export function startArchive(userId: string, t: { dossierId: string; itemId: string; url: string; formats: ArchiveFormat[]; preview?: boolean }): ArchiveJobView {
+export function startArchive(userId: string, t: {
+  dossierId: string; itemId: string; url: string; formats: ArchiveFormat[]; preview?: boolean; channel?: ArchiveChannelRef | null;
+}): ArchiveJobView {
   if (!archiver) throw new ArchiveRefused('ARCHIVE_DISABLED');
   const preview = t.preview === true;
   const same = mine(userId).find((j) => j.itemId === t.itemId && j.preview === preview && isArchiveActive(j.state));
@@ -239,6 +280,7 @@ export function startArchive(userId: string, t: { dossierId: string; itemId: str
     url: t.url,
     formats,
     preview,
+    channel: t.channel ?? null,
     state: 'queued',
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -299,6 +341,7 @@ function view(j: Job): ArchiveJobView {
     url: j.url,
     formats: j.formats,
     preview: j.preview,
+    channel: j.channel ? { ...j.channel } : null,
     state: j.state,
     startedAt: j.startedAt,
     finishedAt: j.finishedAt,

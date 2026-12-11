@@ -21,6 +21,11 @@ if [ "$(id -u)" = 0 ] && [ "$owner" != root ] && [ "$owner" != UNKNOWN ]; then
   home="$(getent passwd "$owner" | cut -d: -f6)"
   # HOME — otherwise git reads root's ~/.gitconfig and stops on "Permission denied".
   as_owner=(runuser -u "$owner" -- env HOME="${home:-/nonexistent}")
+  # Earlier pulls as root left root-owned files and directories behind (in .git/objects first of
+  # all): the owner cannot write there — "insufficient permission for adding an object". Hand them
+  # back. Not touched: node_modules and the local files with credentials, whose owner is set on purpose.
+  find . \( -path ./node_modules -o -path ./config.ini -o -path ./gittoken -o -path ./.mcp.json \) -prune \
+    -o ! -user "$owner" -exec chown -h "$owner" {} +
   echo "git pull as $owner"
 fi
 

@@ -1,6 +1,6 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, type ArchiveChannelView, type ArchiveStoreView, type DriveStatusView } from '@ft/shared';
+import { ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, type ArchiveChannelView, type DriveStatusView } from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig } from '../config.ts';
 import { takeConnectError } from '../archive-files.ts';
@@ -149,15 +149,6 @@ export const siteArchiveRouter = router({
   disconnectDrive: authedProcedure.mutation(async ({ ctx }) => {
     await ctx.deps.drive?.disconnect(ctx.user.id);
     return true;
-  }),
-
-  /**
-   * Хранилище архивов на сервере для пользователя: настроено ли, разрешено ли ему (квота) и сколько занято.
-   * Агент dsStalkerWorker как место хранения не реализован — в окне он показан выключенным.
-   */
-  storage: authedProcedure.query(async ({ ctx }): Promise<{ server: ArchiveStoreView } | null> => {
-    if (!sa.enabled || !ctx.deps.siteArchive) return null;
-    return { server: await storeView(ctx.deps, ctx.user.id) };
   }),
 
   /** Сохранить готовое задание из окна итога — на Диск или в хранилище сервера (сразу не сохранялось или не удалось). */

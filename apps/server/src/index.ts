@@ -7,6 +7,7 @@ import { createDeps } from './deps.ts';
 import { registerGeoFiles } from './geo-files.ts';
 import { appRouter, type AppRouter } from './router.ts';
 import { registerScanFiles } from './scan-files.ts';
+import { registerUserFiles } from './user-files.ts';
 import { registerVkPhotoFiles } from './vk-photo-files.ts';
 import { registerSameOriginGuard } from './same-origin.ts';
 import { registerArchiveFiles } from './archive-files.ts';
@@ -84,6 +85,7 @@ app.addHook('onError', async (req, _reply, error) => {
 
 await registerGeoFiles(app, deps);
 registerScanFiles(app, deps);
+registerUserFiles(app, deps);
 registerVkPhotoFiles(app, deps);
 initArchiveJobs(deps, appConfig.siteArchive);
 await initArchiveStore(deps, appConfig.userStorage.storeDir, (m) => app.log.info(m));

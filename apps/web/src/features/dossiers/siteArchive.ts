@@ -28,7 +28,7 @@ export function useArchiveChannels(enabled: boolean): ArchiveChannelView[] {
  * при возврате на вкладку: квоту мог выдать администратор.
  */
 export function useArchiveStorage(enabled: boolean): ArchiveStoreView | null {
-  return trpc.siteArchive.storage.useQuery(undefined, { enabled, staleTime: 15_000, refetchOnWindowFocus: true }).data?.server ?? null;
+  return trpc.userStorage.status.useQuery(undefined, { enabled, staleTime: 15_000, refetchOnWindowFocus: true }).data ?? null;
 }
 
 const TARGET_KEY = 'ft.archiveTarget';

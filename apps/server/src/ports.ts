@@ -226,16 +226,25 @@ export interface DriveStorage {
   trash(owner: string, fileIds: string[]): Promise<void>;
 }
 
-// ---------- Хранилище архивов на сервере ([userstorage] store-dir) ----------
+// ---------- Хранилище файлов на сервере ([userstorage] store-dir): архивы страниц и медиа досье ----------
 
-/** Файл в хранилище сервера (archive_store_files). reserved — место занято, файл ещё пишется; stored — записан. */
+/**
+ * Файл в хранилище сервера (archive_store_files): файл архива страницы (kind = archive) или медиафайл досье (media).
+ * reserved — место занято, файл ещё пишется; stored — записан.
+ */
 export interface StoredArchiveFile {
   id: string;
   ownerId: string;
+  kind: 'archive' | 'media';
   dossierId: string;
-  itemId: string;
-  archiveId: string;
-  format: ArchiveFormat;
+  /** Элемент досье; у медиафайла null, пока файл загружен, а элемент ещё не создан. */
+  itemId: string | null;
+  /** Запись LinkArchive; у медиафайла null. */
+  archiveId: string | null;
+  /** Расширение файла на диске: pdf | wacz у архива, jpg | png | gif | webp | pdf у медиа. */
+  format: string;
+  /** Тип содержимого медиафайла; у архива null. */
+  mime: string | null;
   size: number;
   sha256: string;
   state: 'reserved' | 'stored';
@@ -276,7 +285,11 @@ export interface ArchiveStoreRepo {
   get(id: string): Promise<StoredArchiveFile | null>;
   /** Убрать строки (место освобождается); ответ — убранные строки. */
   remove(ids: string[]): Promise<StoredArchiveFile[]>;
-  /** Файлы досье (всего или одной ссылки) — чтобы убрать их вместе с досье или ссылкой. */
+  /** Медиафайл привязан к элементу досье (элемент создан или сохранён с адресом этого файла). */
+  attach(id: string, itemId: string): Promise<void>;
+  /** Медиафайлы, так и не привязанные к элементу досье (окно закрыли после загрузки), созданные раньше before. */
+  unattached(before: Date): Promise<StoredArchiveFile[]>;
+  /** Файлы досье (всего или одного элемента) — чтобы убрать их вместе с досье или элементом. */
   byDossier(dossierId: string, itemId?: string): Promise<StoredArchiveFile[]>;
   /** Незавершённые сохранения (reserved) старше before — остались после сбоя. */
   stale(before: Date): Promise<StoredArchiveFile[]>;

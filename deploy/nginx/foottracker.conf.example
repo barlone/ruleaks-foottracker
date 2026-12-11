@@ -44,7 +44,7 @@ server {
     real_ip_header CF-Connecting-IP;
 
     # --- Заголовки безопасности (аудит, пункты 7 и 8) -----------------------------------------------------------
-    # Уровень server — для всех location без своих add_header (ниже это /trpc/, /geo/, /scans/, /site-archive/, /worker/).
+    # Уровень server — для всех location без своих add_header (ниже это /trpc/, /geo/, /scans/, /site-archive/, /user-files/, /worker/).
     include /etc/nginx/snippets/foottracker-security.conf;
 
     # Общие настройки проксирования к приложению.
@@ -75,6 +75,14 @@ server {
     location /site-archive/ {
         proxy_pass http://127.0.0.1:3001;
         proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+
+    # Медиафайлы досье в хранилище сервера ([userstorage] store-dir): загрузка (до 25 МБ телом запроса) и чтение.
+    location /user-files/ {
+        proxy_pass http://127.0.0.1:3001;
+        client_max_body_size 26m;                     # SERVER_MEDIA_MAX_BYTES (25 МБ) с запасом
+        proxy_request_buffering off;                  # файл идёт в приложение потоком, без копии на диске nginx
         proxy_read_timeout 300s;
     }
 

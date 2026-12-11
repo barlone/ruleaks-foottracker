@@ -10,7 +10,7 @@ import {
 import {
   ATTR_PAIRS, ATTR_TYPES, DOSSIER_MEDIA_MAX_BYTES, pairAllowed, LEAK_FIELDS, MEDIA_FILE_MAX_BYTES, attrCopyValue, attrDisplayValue, attrTypeLabel, dossierMediaBytes, FIELD_TO_KIND,
   POST_KIND_LABELS, findDuplicate, newId, type DossierItem, type LeakField, type SearchSection,
-  MEDIA_ACCEPT, isPdfUrl, parseEmail, stripHighlight, type ArchiveFormat, type ArchiveTarget,
+  MEDIA_ACCEPT, SERVER_MEDIA_MAX_BYTES, isLocalPdf, isPdfUrl, parseEmail, stripHighlight, type ArchiveFormat, type ArchiveTarget,
 } from '@ft/shared';
 import { kindLabel } from '../search/job.ts';
 import { ValueActions } from '../search/ValueActions.tsx';
@@ -31,6 +31,7 @@ import { ArchiveFormatsField, type ArchiveCfg } from './SiteArchive.tsx';
 import type { DriveStatusView } from '@ft/shared';
 import { useArchiveChannels, useArchiveConfig, useArchiveStorage, useChannelChoice, useDriveStatus, useTargetChoice } from './siteArchive.ts';
 import { PdfThumb } from '../../components/PdfPreview.tsx';
+import { bigMediaText, useBigMedia } from './bigMedia.ts';
 import { clipboardImage, imageDataUrl, pastedImage } from '../../lib/shotImage.ts';
 import { trpc, type RouterInputs } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
@@ -406,13 +407,14 @@ export function DossierPage() {
       </div>
 
       <EditMediaDialog
+        dossierId={id}
         media={editingMedia}
         onClose={() => setEditingMedia(null)}
         onSave={async (item) => {
           const before = d.items.find((i) => i.id === item.id);
           const saved = await updateItem.mutateAsync({ id, item });
           // Заменили картинку, которая была обложкой: обложка привязана к прежнему файлу — переносим её на новый.
-          if (before?.type === 'media' && before.url !== item.url && !isPdfUrl(item.url) && d.coverMediaUrl === before.url) {
+          if (before?.type === 'media' && before.url !== item.url && !isLocalPdf(item) && d.coverMediaUrl === before.url) {
             await update.mutateAsync({ id, version: saved.version, patch: { coverMediaUrl: item.url } });
           }
           setEditingMedia(null);
@@ -430,7 +432,7 @@ export function DossierPage() {
         onClose={() => setEditingLink(null)}
         onSave={(item) => updateItem.mutateAsync({ id, item }).then(() => setEditingLink(null))}
       />
-      <AddItemDialog kind={adding} existing={d.items} archive={archiveCfg} drive={archiveDrive} onClose={() => setAdding(null)} onAdd={add} />
+      <AddItemDialog dossierId={id} kind={adding} existing={d.items} archive={archiveCfg} drive={archiveDrive} onClose={() => setAdding(null)} onAdd={add} />
 
       <ExportDialog kind="dossier" format={exporting ?? 'file'} id={id} open={!!exporting} onOpenChange={(v) => !v && setExporting(null)} />
 
@@ -952,15 +954,17 @@ function PasteImageButton({ onImage, onDenied }: { onImage: (blob: Blob | null) 
 }
 
 /** Правка медиа: подпись, альбом, источник и само изображение — новым файлом или ссылкой (в том числе Гугл-диска). */
-function EditMediaDialog({ media, onClose, onSave }: { media: Of<'media'> | null; onClose: () => void; onSave: (item: Of<'media'>) => Promise<void> }) {
+function EditMediaDialog({ dossierId, media, onClose, onSave }: { dossierId: string; media: Of<'media'> | null; onClose: () => void; onSave: (item: Of<'media'>) => Promise<void> }) {
   return (
     <Dialog open={!!media} onOpenChange={(v) => !v && onClose()} title={t('Медиафайл')}>
-      {media && <EditMediaForm key={media.id} media={media} onSave={onSave} />}
+      {media && <EditMediaForm key={media.id} dossierId={dossierId} media={media} onSave={onSave} />}
     </Dialog>
   );
 }
 
-function EditMediaForm({ media, onSave }: { media: Of<'media'>; onSave: (item: Of<'media'>) => Promise<void> }) {
+function EditMediaForm({ dossierId, media, onSave }: { dossierId: string; media: Of<'media'>; onSave: (item: Of<'media'>) => Promise<void> }) {
+  // Новый файл больше лимита встраивания — в хранилище сервера (загружается при сохранении).
+  const big = useBigMedia(dossierId);
   const [caption, setCaption] = useState(media.caption ?? '');
   const [album, setAlbum] = useState(media.album ?? '');
   // У старых элементов источника может не быть — тогда черновик пустой, а время фиксации поставится при сохранении.
@@ -975,14 +979,26 @@ function EditMediaForm({ media, onSave }: { media: Of<'media'>; onSave: (item: O
   const next = value.trim();
   const driveId = next && !next.startsWith('data:') ? googleDriveId(next) : null;
   const preview = !next ? media.url : driveId ? driveImageUrl(driveId) : next;
+  // Что показать плиткой документа: новый PDF (выбранный файл или встроенный) либо прежний, если замены нет.
+  const previewPdf = big.file ? big.isPdf : next ? isPdfUrl(next) : isLocalPdf(media);
 
   function onFile(f: File | undefined) {
     if (!f) return;
     if (f.size > MEDIA_FILE_MAX_BYTES) {
-      setError(t('Файл {size} — больше {max}. Большие файлы держите на своём Гугл-диске и вставьте ссылку', { size: fmtBytes(f.size), max: fmtBytes(MEDIA_FILE_MAX_BYTES) }));
+      const why = big.problem(f);
+      if (why) {
+        setError(why === 'denied'
+          ? t('Файл {size} — больше {max}. Большие файлы держите на своём Гугл-диске и вставьте ссылку', { size: fmtBytes(f.size), max: fmtBytes(MEDIA_FILE_MAX_BYTES) })
+          : bigMediaText(why, f, big.store));
+        return;
+      }
+      setError(null);
+      setValue('');
+      big.set(f);
       return;
     }
     setError(null);
+    big.set(null);
     const r = new FileReader();
     r.onload = () => setValue(String(r.result));
     r.readAsDataURL(f);
@@ -994,7 +1010,14 @@ function EditMediaForm({ media, onSave }: { media: Of<'media'>; onSave: (item: O
     if (!blob) return setError(t('В буфере обмена нет изображения'));
     setError(null);
     try {
-      setValue(await imageDataUrl(blob, MEDIA_FILE_MAX_BYTES));
+      // Большой снимок — на сервер как есть, если есть квота; иначе ужимается до лимита встраивания.
+      if (blob.size > MEDIA_FILE_MAX_BYTES && !big.problem(blob)) {
+        setValue('');
+        big.set(blob);
+      } else {
+        big.set(null);
+        setValue(await imageDataUrl(blob, MEDIA_FILE_MAX_BYTES));
+      }
       setReplacing(true);
     } catch (e) {
       setError(errorText(e));
@@ -1018,7 +1041,10 @@ function EditMediaForm({ media, onSave }: { media: Of<'media'>; onSave: (item: O
       // Время фиксации источника остаётся прежним: правится описание, а не сами сведения.
       const src = finishSource(source);
       // Новое изображение: ссылка Диска — миниатюра и, для видео, адрес плеера; у остального плеера нет.
-      const image = next
+      const up = big.file ? await big.upload() : null;
+      const image = up
+        ? { url: up.url, embedUrl: undefined, format: up.pdf ? ('pdf' as const) : undefined }
+        : next
         ? {
             url: preview,
             // Видео и PDF с Диска открываются его плеером; встроенный PDF — просмотрщиком браузера.
@@ -1043,7 +1069,7 @@ function EditMediaForm({ media, onSave }: { media: Of<'media'>; onSave: (item: O
       }}
     >
       <div className="flex items-end gap-3">
-        {isPdfUrl(preview) ? <PdfThumb className="h-32 w-44 shrink-0 rounded-lg border border-line" /> : <img src={preview} alt="" className="max-h-48 min-w-0 rounded-lg border border-line" />}
+        {previewPdf ? <PdfThumb className="h-32 w-44 shrink-0 rounded-lg border border-line" /> : <img src={big.preview ?? preview} alt="" className="max-h-48 min-w-0 rounded-lg border border-line" />}
         {!replacing && (
           <button type="button" onClick={() => setReplacing(true)} className="shrink-0 cursor-pointer font-mono text-xs text-mute transition hover:text-mint">
             {t('заменить изображение')}
@@ -1052,7 +1078,14 @@ function EditMediaForm({ media, onSave }: { media: Of<'media'>; onSave: (item: O
       </div>
       {replacing && (
         <div className="space-y-3 rounded-xl border border-line-soft p-3">
-          <Field label={t('Новый файл (изображение или PDF)')} hint={t('До {max}. Что больше — на свой Гугл-диск, сюда ссылку.', { max: fmtBytes(MEDIA_FILE_MAX_BYTES) })}>
+          <Field
+            label={t('Новый файл (изображение или PDF)')}
+            hint={big.store?.state === 'ok'
+              ? t('До {max} — в самом досье; больше, до {big}, — в хранилище сервера (занято {used} из {quota}).', {
+                  max: fmtBytes(MEDIA_FILE_MAX_BYTES), big: fmtBytes(SERVER_MEDIA_MAX_BYTES), used: fmtBytes(big.store.used), quota: fmtBytes(big.store.quota),
+                })
+              : t('До {max}. Что больше — на свой Гугл-диск, сюда ссылку.', { max: fmtBytes(MEDIA_FILE_MAX_BYTES) })}
+          >
             <div className="flex flex-wrap items-center gap-2">
               <FilePicker accept={MEDIA_ACCEPT} onFiles={(fs) => onFile(fs[0])} />
               <PasteImageButton onImage={fromClipboard} onDenied={() => setError(t('Браузер не дал прочитать буфер обмена — нажмите Ctrl+V в этом окне'))} />
@@ -1068,14 +1101,15 @@ function EditMediaForm({ media, onSave }: { media: Of<'media'>; onSave: (item: O
               </>
             )}
           >
-            <Input value={value.startsWith('data:') ? '' : value} onChange={(e) => setValue(e.target.value)} placeholder={t('https://… или https://drive.google.com/file/d/…')} />
+            <Input value={value.startsWith('data:') ? '' : value} onChange={(e) => { big.set(null); setValue(e.target.value); }} placeholder={t('https://… или https://drive.google.com/file/d/…')} />
           </Field>
           {driveId && (
             <Segmented value={mediaKind} onChange={setMediaKind} options={[{ value: 'image', label: t('Изображение') }, { value: 'video', label: t('Видео') }, { value: 'pdf', label: 'PDF' }]} />
           )}
+          {big.file && <div className="font-mono text-xs text-mute">{t('Файл {size} будет сохранён в хранилище сервера', { size: fmtBytes(big.file.size) })}</div>}
           <button
             type="button"
-            onClick={() => { setValue(''); setReplacing(false); setError(null); }}
+            onClick={() => { setValue(''); big.set(null); setReplacing(false); setError(null); }}
             className="cursor-pointer font-mono text-xs text-mute transition hover:text-mint"
           >
             {t('оставить прежнее')}
@@ -1260,22 +1294,24 @@ function EditLinkForm({ link, existing, onSave }: { link: Of<'link'>; existing: 
 /** archive — архив новой ссылки: форматы, канал выхода службы и куда сохранить. */
 type AddFn = (i: NewItem, archive?: { formats: ArchiveFormat[]; channel: string | undefined; target: ArchiveTarget }) => Promise<void>;
 
-function AddItemDialog({ kind, existing, archive, drive, onClose, onAdd }: { kind: null | 'attribute' | 'link' | 'weblink' | 'media' | 'note' | 'post'; existing: DossierItem[]; archive: ArchiveCfg | null; drive: DriveStatusView | null; onClose: () => void; onAdd: AddFn }) {
+function AddItemDialog({ dossierId, kind, existing, archive, drive, onClose, onAdd }: { dossierId: string; kind: null | 'attribute' | 'link' | 'weblink' | 'media' | 'note' | 'post'; existing: DossierItem[]; archive: ArchiveCfg | null; drive: DriveStatusView | null; onClose: () => void; onAdd: AddFn }) {
   const titles = { attribute: t('Новый атрибут'), link: t('Ссылка на профиль'), weblink: t('Ссылка'), media: t('Медиафайл'), note: t('Заметка'), post: t('Пост или реакция') };
   return (
     <Dialog open={!!kind} onOpenChange={(v) => !v && onClose()} title={kind ? titles[kind] : ''} wide={kind === 'note'} width={kind === 'weblink' && archive ? 'max-w-5xl' : undefined}>
-      {kind && <AddItemForm key={kind} kind={kind} existing={existing} archive={archive} drive={drive} onAdd={onAdd} />}
+      {kind && <AddItemForm key={kind} dossierId={dossierId} kind={kind} existing={existing} archive={archive} drive={drive} onAdd={onAdd} />}
     </Dialog>
   );
 }
 
-function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribute' | 'link' | 'weblink' | 'media' | 'note' | 'post'; existing: DossierItem[]; archive: ArchiveCfg | null; drive: DriveStatusView | null; onAdd: AddFn }) {
+function AddItemForm({ dossierId, kind, existing, archive, drive, onAdd }: { dossierId: string; kind: 'attribute' | 'link' | 'weblink' | 'media' | 'note' | 'post'; existing: DossierItem[]; archive: ArchiveCfg | null; drive: DriveStatusView | null; onAdd: AddFn }) {
   // Архив страницы новой внешней ссылки (служба архивации): форматы; пусто — не снимать.
   const [archiveFormats, setArchiveFormats] = useState<ArchiveFormat[]>([]);
   const archiveChannels = useArchiveChannels(kind === 'weblink' && !!archive);
   const [archiveChannel, chooseArchiveChannel] = useChannelChoice(archiveChannels);
   const archiveStore = useArchiveStorage(kind === 'weblink' && !!archive);
   const [archiveTarget, chooseArchiveTarget] = useTargetChoice(drive, archiveStore);
+  // Медиафайл больше лимита встраивания — в хранилище сервера (загружается при добавлении).
+  const big = useBigMedia(dossierId);
   const [key, setKey] = useState<string>('phones');
   const [label, setLabel] = useState('');
   const [value, setValue] = useState('');
@@ -1321,7 +1357,9 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
         // Видео и PDF с Диска открываются его плеером; встроенный PDF — просмотрщиком браузера.
         const embedUrl = driveId && mediaKind !== 'image' ? drivePreviewUrl(driveId) : undefined;
         const format = isPdfUrl(value) || (driveId && mediaKind === 'pdf') ? ('pdf' as const) : undefined;
-        await onAdd({ type: 'media', mediaId: newId(), url, embedUrl, format, caption: title || undefined, album: album || undefined, source: src });
+        const up = big.file ? await big.upload() : null;
+        const file = up ? { url: up.url, embedUrl: undefined, format: up.pdf ? ('pdf' as const) : undefined } : { url, embedUrl, format };
+        await onAdd({ type: 'media', mediaId: newId(), ...file, caption: title || undefined, album: album || undefined, source: src });
       } else if (kind === 'post') {
         await onAdd({
           type: 'post', kind: postKind, platform, text: value, place: place.trim() || undefined, url: title.trim() || undefined,
@@ -1341,14 +1379,25 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
     }
   }
 
-  // Пока нет S3: локальный файл превращается в data URL (только для макета).
+  // Небольшой файл встраивается в элемент досье (data URL); больше лимита — уходит в хранилище сервера при добавлении.
   function onFile(f: File | undefined) {
     if (!f) return;
     if (f.size > MEDIA_FILE_MAX_BYTES) {
-      setError(t('Файл {size} — больше {max}. Большие файлы держите на своём Гугл-диске и добавьте в досье ссылку (раздел «Ссылки»)', { size: fmtBytes(f.size), max: fmtBytes(MEDIA_FILE_MAX_BYTES) }));
+      const why = big.problem(f);
+      if (why) {
+        setError(why === 'denied'
+          ? t('Файл {size} — больше {max}. Большие файлы держите на своём Гугл-диске и добавьте в досье ссылку (раздел «Ссылки»)', { size: fmtBytes(f.size), max: fmtBytes(MEDIA_FILE_MAX_BYTES) })
+          : bigMediaText(why, f, big.store));
+        return;
+      }
+      setError(null);
+      setValue('');
+      big.set(f);
+      if (!title) setTitle(f.name);
       return;
     }
     setError(null);
+    big.set(null);
     const r = new FileReader();
     r.onload = () => setValue(String(r.result));
     r.readAsDataURL(f);
@@ -1361,7 +1410,14 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
     if (!blob) return setError(t('В буфере обмена нет изображения'));
     setError(null);
     try {
-      setValue(await imageDataUrl(blob, MEDIA_FILE_MAX_BYTES));
+      // Большой снимок — на сервер как есть, если есть квота; иначе ужимается до лимита встраивания.
+      if (blob.size > MEDIA_FILE_MAX_BYTES && !big.problem(blob)) {
+        setValue('');
+        big.set(blob);
+      } else {
+        big.set(null);
+        setValue(await imageDataUrl(blob, MEDIA_FILE_MAX_BYTES));
+      }
     } catch (e) {
       setError(errorText(e));
     }
@@ -1426,9 +1482,14 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
       <>
         <Field
           label={t('Файл (изображение или PDF)')}
-          hint={t('До {file} на файл и {total} на досье (занято {used}). Что больше — на свой Гугл-диск, в досье ссылку.', {
-            file: fmtBytes(MEDIA_FILE_MAX_BYTES), total: fmtBytes(DOSSIER_MEDIA_MAX_BYTES), used: fmtBytes(dossierMediaBytes(existing)),
-          })}
+          hint={big.store?.state === 'ok'
+            ? t('До {file} — в самом досье ({total} на досье, занято {used}). Больше, до {big}, — в хранилище сервера (занято {sused} из {quota}).', {
+                file: fmtBytes(MEDIA_FILE_MAX_BYTES), total: fmtBytes(DOSSIER_MEDIA_MAX_BYTES), used: fmtBytes(dossierMediaBytes(existing)),
+                big: fmtBytes(SERVER_MEDIA_MAX_BYTES), sused: fmtBytes(big.store.used), quota: fmtBytes(big.store.quota),
+              })
+            : t('До {file} на файл и {total} на досье (занято {used}). Что больше — на свой Гугл-диск, в досье ссылку.', {
+                file: fmtBytes(MEDIA_FILE_MAX_BYTES), total: fmtBytes(DOSSIER_MEDIA_MAX_BYTES), used: fmtBytes(dossierMediaBytes(existing)),
+              })}
         >
           <div className="flex flex-wrap items-center gap-2">
             <FilePicker accept={MEDIA_ACCEPT} onFiles={(fs) => onFile(fs[0])} />
@@ -1445,10 +1506,16 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
             </>
           )}
         >
-          <Input value={value.startsWith('data:') ? '' : value} onChange={(e) => setValue(e.target.value)} placeholder={t('https://… или https://drive.google.com/file/d/…')} />
+          <Input value={value.startsWith('data:') ? '' : value} onChange={(e) => { big.set(null); setValue(e.target.value); }} placeholder={t('https://… или https://drive.google.com/file/d/…')} />
         </Field>
         {driveId && (
           <Segmented value={mediaKind} onChange={setMediaKind} options={[{ value: 'image', label: t('Изображение') }, { value: 'video', label: t('Видео') }, { value: 'pdf', label: 'PDF' }]} />
+        )}
+        {big.file && (
+          <div className="space-y-1.5">
+            {big.isPdf ? <PdfThumb className="h-32 w-44 rounded-lg border border-line" /> : <img src={big.preview ?? ''} alt="" className="max-h-48 rounded-lg border border-line" />}
+            <div className="font-mono text-xs text-mute">{t('Файл {size} будет сохранён в хранилище сервера', { size: fmtBytes(big.file.size) })}</div>
+          </div>
         )}
         {value && (isPdfUrl(value)
           ? <PdfThumb className="h-32 w-44 rounded-lg border border-line" />
@@ -1518,7 +1585,7 @@ function AddItemForm({ kind, existing, archive, drive, onAdd }: { kind: 'attribu
       ) : main}
       {error && <div className="font-mono text-xs text-danger">{error}</div>}
       <div className="flex justify-end">
-        <Button type="submit" variant="primary" disabled={!value.trim() || !!duplicate || adding}>
+        <Button type="submit" variant="primary" disabled={(!value.trim() && !big.file) || !!duplicate || adding}>
           {kind === 'weblink' && archive && archiveFormats.length ? t('Добавить и снять архив') : t('Добавить')}
         </Button>
       </div>

@@ -8,7 +8,7 @@ import { sameLevelEdges } from '@ft/shared';
 import type { z } from 'zod';
 import { Conflict, type Deps, type DossierContent, type InvestigationContent } from '../ports.ts';
 import { ImportError, type ExportPackage } from './read.ts';
-import { dropDossierStore } from '../archive/store.ts';
+import { dropDossierStore, dropStored, offloadDossierMedia } from '../archive/store.ts';
 
 // Импорт файла экспорта в базу от имени пользователя. Объекты сопоставляются по сквозному uid среди живых объектов
 // импортирующего: нашёлся — содержимое перезаписывается целиком (видимость и доступы прежние), нет — создаётся
@@ -129,10 +129,18 @@ export async function applyPackage(deps: Deps, userId: string, pkg: ExportPackag
       ?? (await deps.investigations.create({ ownerId: userId, title: inv.title, descriptionMd: '', uid: inv.uid })).id;
   }
   for (const d of pkg.dossiers) {
-    const { tags, ...content } = conv.dossier(d);
-    await deps.dossiers.replaceContent(conv.dossierIds.get(d.key)!, { ...content, tagIds: await tagIds(tags) }, userId);
-    // Перезапись заменяет все элементы досье: записи об архивах ссылок пропадают, их файлы в хранилище сервера — тоже.
-    await dropDossierStore(deps, conv.dossierIds.get(d.key)!);
+    const dossierId = conv.dossierIds.get(d.key)!;
+    const { tags, ...converted } = conv.dossier(d);
+    // Большие медиафайлы из файла — в хранилище сервера (если у импортирующего есть квота), а не в базу.
+    const { content, stored } = await offloadDossierMedia(deps, userId, dossierId, converted);
+    try {
+      await deps.dossiers.replaceContent(dossierId, { ...content, tagIds: await tagIds(tags) }, userId);
+    } catch (e) {
+      await dropStored(deps, stored).catch(() => {});
+      throw e;
+    }
+    // Перезапись заменяет все элементы досье: прежние архивы ссылок и медиафайлы в хранилище сервера больше не нужны.
+    await dropDossierStore(deps, dossierId, undefined, new Set(stored));
   }
 
   // Связи между персонами файла: у перезаписанных досье прежние заменяются файловыми.

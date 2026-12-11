@@ -4,6 +4,7 @@ import {
   type Dossier, type DossierItem, type Investigation, type PdfRequest, type Source,
 } from '@ft/shared';
 import { isPdfMedia } from '@ft/shared';
+import { inlineServerMedia } from '../archive/store.ts';
 import { nodeTitles } from '@ft/shared';
 import { can } from '../authz.ts';
 import { exportFileName } from '../export/build.ts';
@@ -152,7 +153,9 @@ export class Report {
 
   // ---------- Досье ----------
 
-  async dossier(d: Dossier, first: boolean): Promise<Content[]> {
+  async dossier(stored: Dossier, first: boolean): Promise<Content[]> {
+    // Картинки из хранилища сервера отчёт читает как встроенные (image() понимает только data URL).
+    const d = this.req.options.photos ? await inlineServerMedia(this.deps, stored, { imagesOnly: true }) : stored;
     const items = <T extends DossierItem['type']>(t: T) =>
       d.items.filter((i): i is Extract<DossierItem, { type: T }> => i.type === t).sort((a, b) => a.position - b.position);
     const out: Content[] = [];

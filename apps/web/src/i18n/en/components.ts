@@ -220,8 +220,6 @@ const en: Record<string, string> = {
   'Диагностика выключена: {n}': 'Diagnostics turned off: {n}',
   'Подробная диагностика в журнал сервера для отмеченных пользователей: время каждой операции, отчёты поиска списком, ответы VK': 'Detailed diagnostics in the server log for the selected users: the time of every operation, list search reports, VK answers',
   'диагностика': 'diagnostics',
-  'Хранилище архивов': 'Archive storage',
-  'Архивы страниц, которые пользователи сохраняют на самом сервере. Место списывается на того, кто снял архив; квоту выдаёт администратор. Без квоты пункт «На сервере» у пользователя виден, но выключен.': 'Page archives that users keep on the server itself. Space is charged to whoever captured the archive; the administrator grants the quota. Without a quota the “On the server” option is visible to the user but disabled.',
   'Каталог хранилища не задан ([userstorage] store-dir в config.ini) — сохранять на сервере нельзя, квоты можно настроить заранее.': 'The storage directory is not set ([userstorage] store-dir in config.ini) — nothing can be saved on the server, but quotas can be set up in advance.',
   'Занято': 'Used',
   'из {limit}': 'of {limit}',
@@ -246,12 +244,14 @@ const en: Record<string, string> = {
   'Квота по умолчанию, МБ': 'Default quota, MB',
   'Для пользователей без своей квоты. 0 — хранение на сервере запрещено, пока вы не разрешите.': 'For users without a quota of their own. 0 — keeping archives on the server is denied until you allow it.',
   'Общий предел, ГБ': 'Total limit, GB',
-  'Сколько все архивы вместе могут занять. 0 — без предела.': 'How much all archives together may take. 0 — no limit.',
   'Запас на томе, ГБ': 'Volume reserve, GB',
-  'Архив не сохраняется, если после него на томе останется меньше.': 'An archive is not saved if less than this would be left on the volume.',
   'Квота хранилища': 'Storage quota',
   'Квота, МБ': 'Quota, MB',
   '0 — запретить. Квота меньше уже занятого ничего не удаляет: пользователь не сможет сохранять новое.': '0 — deny. A quota below what is already used deletes nothing: the user just cannot save anything new.',
+  'Хранилище файлов': 'File storage',
+  'Файлы, которые пользователи хранят на самом сервере: архивы страниц и медиафайлы досье больше 1 МБ. Место списывается на того, кто сохранил файл; квоту выдаёт администратор. Без квоты пункт «На сервере» у пользователя виден, но выключен, а большие медиафайлы не принимаются.': 'Files that users keep on the server itself: page archives and dossier media files larger than 1 MB. Space is charged to whoever saved the file; the administrator grants the quota. Without a quota the “On the server” option is visible to the user but disabled, and large media files are not accepted.',
+  'Сколько все файлы вместе могут занять. 0 — без предела.': 'How much all files together may take. 0 — no limit.',
+  'Файл не сохраняется, если после него на томе останется меньше.': 'A file is not saved if less than this would be left on the volume.',
 };
 
 export default en;

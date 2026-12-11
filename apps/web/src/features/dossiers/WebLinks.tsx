@@ -69,7 +69,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
     onError: (e) => toast(errorText(e), 'error'),
     onSettled: () => {
       void utils.dossiers.get.invalidate({ id: dossierId });
-      void utils.siteArchive.storage.invalidate();
+      void utils.userStorage.status.invalidate();
     },
   });
   const watched = watching ? jobs.find((j) => j.id === watching) ?? null : null;
@@ -116,7 +116,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
   useEffect(() => {
     if (!savedKey) return;
     void utils.dossiers.get.invalidate({ id: dossierId });
-    void utils.siteArchive.storage.invalidate();
+    void utils.userStorage.status.invalidate();
   }, [savedKey, dossierId, utils]);
 
   // Подключение Диска (на странице Google) не удалось — сказать один раз после возврата.

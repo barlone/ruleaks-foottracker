@@ -1,11 +1,34 @@
-// Ограничения на встроенные медиафайлы досье. Файлового хранилища пока нет: картинка лежит в самом элементе
-// (data URL в jsonb), поэтому размер ограничен — иначе страница досье и экспорт раздуваются. Большие файлы
-// пользователь держит у себя (Гугл-диск и т. п.) и кладёт в досье ссылку; внешние URL в лимит не входят.
+// Ограничения на встроенные медиафайлы досье. Небольшая картинка лежит в самом элементе (data URL в jsonb), поэтому
+// её размер ограничен — иначе страница досье и экспорт раздуваются. Файл больше лимита уходит в хранилище сервера
+// ([userstorage] store-dir) в счёт квоты пользователя — тогда в элементе адрес /user-files/media/<досье>/<файл>;
+// без квоты пользователь держит большие файлы у себя (Гугл-диск и т. п.) и кладёт в досье ссылку. Внешние URL и
+// файлы хранилища в лимит встроенных не входят.
 
 /** Один медиафайл. */
 export const MEDIA_FILE_MAX_BYTES = 1024 * 1024;
 /** Все медиафайлы одного досье. */
 export const DOSSIER_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
+
+/** Самый большой медиафайл, который принимает хранилище сервера. */
+export const SERVER_MEDIA_MAX_BYTES = 25 * 1024 * 1024;
+
+/** Типы медиафайлов, которые принимает хранилище сервера (по содержимому файла): расширение → тип. */
+export const SERVER_MEDIA_TYPES = { jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf' } as const;
+export type ServerMediaExt = keyof typeof SERVER_MEDIA_TYPES;
+
+/** Маршрут медиафайлов в хранилище сервера: POST <путь>/<досье> — загрузка, GET <путь>/<досье>/<файл> — чтение. */
+export const SERVER_MEDIA_PATH = '/user-files/media';
+
+const SERVER_MEDIA_RE = /^\/user-files\/media\/([\w-]{1,64})\/([\w-]{1,64})$/;
+
+/** Адрес медиафайла в хранилище сервера. */
+export const serverMediaUrl = (dossierId: string, fileId: string) => `${SERVER_MEDIA_PATH}/${dossierId}/${fileId}`;
+
+/** Медиафайл лежит в хранилище сервера: досье и файл из его адреса; иначе null. */
+export function serverMediaRef(url: string): { dossierId: string; fileId: string } | null {
+  const m = SERVER_MEDIA_RE.exec(url);
+  return m ? { dossierId: m[1]!, fileId: m[2]! } : null;
+}
 
 /** Что принимает выбор файла в медиа досье: изображения и PDF. */
 export const MEDIA_ACCEPT = 'image/*,application/pdf';
@@ -16,8 +39,14 @@ export const MEDIA_DATA_URL_RE = /^data:(image\/[\w.+-]+|application\/pdf)[;,]/i
 /** Встроенный файл PDF (data URL). */
 export const isPdfUrl = (url: string) => /^data:application\/pdf[;,]/i.test(url);
 
-/** Медиафайл — документ PDF: встроенный или на Гугл-диске (format = pdf, открывается плеером Диска). */
+/** Медиафайл — документ PDF: встроенный, в хранилище сервера или на Гугл-диске (format = pdf, открывается плеером Диска). */
 export const isPdfMedia = (m: { url: string; format?: string }) => m.format === 'pdf' || isPdfUrl(m.url);
+
+/**
+ * PDF, который открывает просмотрщик браузера, а картинкой не показать: встроенный (data URL) или лежащий в
+ * хранилище сервера. У PDF с Гугл-диска в url миниатюра, а открывает его плеер Диска (embedUrl).
+ */
+export const isLocalPdf = (m: { url: string; format?: string }) => isPdfUrl(m.url) || (m.format === 'pdf' && serverMediaRef(m.url) !== null);
 
 /** Наибольшая длина внешнего адреса медиафайла. */
 export const MEDIA_URL_MAX = 2048;

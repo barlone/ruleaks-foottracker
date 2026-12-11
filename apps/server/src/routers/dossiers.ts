@@ -2,10 +2,11 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
   AttributeItem, DossierItem, DossierKind, DossierVisibility, ExportRequest, LinkItem, PdfRequest, MediaItem, NoteItem, PostItem, ShareRole,
-  SnapshotItem, DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, findDuplicate, itemIdentity, itemImages, markDuplicates, mediaBytes, newId,
+  SnapshotItem, DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, findDuplicate, itemIdentity, itemImages, markDuplicates, mediaBytes, newId, serverMediaRef,
   pairAllowed, type Dossier,
 } from '@ft/shared';
 import { dropDossierStore } from '../archive/store.ts';
+import type { Deps } from '../ports.ts';
 import { can, roleOf, type Action } from '../authz.ts';
 import { exportDossier } from '../export/build.ts';
 import { dossierPdf } from '../pdf/report.ts';
@@ -81,6 +82,35 @@ function checkMediaLimits(d: Dossier, added: readonly DossierItem[], replacedId?
   if (total > DOSSIER_MEDIA_MAX_BYTES) {
     throw new TRPCError({ code: 'BAD_REQUEST', message: `MEDIA_QUOTA: занято ${Math.ceil(used / 1024)} КБ из ${DOSSIER_MEDIA_MAX_BYTES / 1024}` });
   }
+}
+
+/**
+ * Медиафайлы из хранилища сервера (адрес /user-files/media/<досье>/<файл>) в новых или изменённых элементах: файл
+ * должен быть загружен в это же досье и не принадлежать другому элементу — иначе удаление элемента убрало бы чужой
+ * файл. PDF помечается format = pdf по типу файла, а не по словам браузера. Ответ — элементы и что к чему привязать.
+ */
+async function checkServerMedia<T extends DossierItem>(deps: Deps, d: Dossier, items: T[]): Promise<{ items: T[]; attach: Array<{ fileId: string; itemId: string }> }> {
+  const attach: Array<{ fileId: string; itemId: string }> = [];
+  const out: T[] = [];
+  for (const i of items) {
+    if (i.type !== 'media') {
+      out.push(i);
+      continue;
+    }
+    if (i.thumbUrl && serverMediaRef(i.thumbUrl)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'MEDIA_FILE_GONE' });
+    const ref = serverMediaRef(i.url);
+    if (!ref) {
+      out.push(i);
+      continue;
+    }
+    const f = ref.dossierId === d.id ? await deps.archiveStore.get(ref.fileId) : null;
+    if (!f || f.kind !== 'media' || f.state !== 'stored' || f.dossierId !== d.id || (f.itemId !== null && f.itemId !== i.id)) {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: 'MEDIA_FILE_GONE' });
+    }
+    if (f.itemId === null) attach.push({ fileId: f.id, itemId: i.id });
+    out.push(f.mime === 'application/pdf' ? { ...i, format: 'pdf' as const, embedUrl: undefined } : { ...i, format: undefined, embedUrl: undefined });
+  }
+  return { items: out, attach };
 }
 
 /**
@@ -176,7 +206,10 @@ export const dossiersRouter = router({
     if (!items.length) throw new Conflict('DUPLICATE_ITEM');
     checkMediaLimits(d, items);
     for (const i of items) checkAttrParent(d, i);
-    return withRole(ctx, await ctx.deps.dossiers.addItems(input.id, items, ctx.user.id));
+    const media = await checkServerMedia(ctx.deps, d, items);
+    const saved = await ctx.deps.dossiers.addItems(input.id, media.items, ctx.user.id);
+    for (const a of media.attach) await ctx.deps.archiveStore.attach(a.fileId, a.itemId);
+    return withRole(ctx, saved);
   }),
 
   /**
@@ -188,7 +221,10 @@ export const dossiersRouter = router({
     const { items, skipped } = prepareItems(d, input.items);
     checkMediaLimits(d, items);
     for (const i of items) checkAttrParent(d, i);
-    return { ...withRole(ctx, items.length ? await ctx.deps.dossiers.addItems(input.id, items, ctx.user.id) : d), skipped };
+    const media = await checkServerMedia(ctx.deps, d, items);
+    const saved = items.length ? await ctx.deps.dossiers.addItems(input.id, media.items, ctx.user.id) : d;
+    for (const a of media.attach) await ctx.deps.archiveStore.attach(a.fileId, a.itemId);
+    return { ...withRole(ctx, saved), skipped };
   }),
 
   updateItem: activeProcedure.input(z.object({ id: z.string(), item: DossierItem })).mutation(async ({ ctx, input }) => {
@@ -201,8 +237,17 @@ export const dossiersRouter = router({
     checkMediaLimits(d, [input.item], input.item.id);
     checkAttrParent(d, input.item, input.item.id);
     // Архивы ссылки остаются те, что записал сервер.
-    const item = input.item.type === 'link' ? { ...withoutArchives(input.item), archives: before?.type === 'link' ? before.archives : undefined } : input.item;
-    return withRole(ctx, await ctx.deps.dossiers.updateItem(input.id, item));
+    const linked = input.item.type === 'link' ? { ...withoutArchives(input.item), archives: before?.type === 'link' ? before.archives : undefined } : input.item;
+    const media = await checkServerMedia(ctx.deps, d, [linked]);
+    const item = media.items[0]!;
+    const saved = await ctx.deps.dossiers.updateItem(input.id, item);
+    for (const a of media.attach) await ctx.deps.archiveStore.attach(a.fileId, a.itemId);
+    // Медиафайл заменён: прежний файл этого элемента в хранилище сервера больше не нужен.
+    if (before?.type === 'media' && item.type === 'media' && before.url !== item.url && serverMediaRef(before.url)) {
+      const now = serverMediaRef(item.url);
+      await dropDossierStore(ctx.deps, input.id, item.id, new Set(now ? [now.fileId] : []));
+    }
+    return withRole(ctx, saved);
   }),
 
   removeItem: activeProcedure.input(z.object({ id: z.string(), itemId: z.string() })).mutation(async ({ ctx, input }) => {
@@ -212,8 +257,11 @@ export const dossiersRouter = router({
       if (i.type === 'attribute' && i.parentId === input.itemId) await ctx.deps.dossiers.updateItem(input.id, { ...i, parentId: undefined });
     }
     const after = await ctx.deps.dossiers.removeItem(input.id, input.itemId);
-    // Архивы удалённой ссылки, лежавшие в хранилище сервера, больше никому не видны — место возвращается.
-    if (d.items.some((i) => i.id === input.itemId && i.type === 'link' && i.archives?.length)) await dropDossierStore(ctx.deps, input.id, input.itemId);
+    // Файлы удалённого элемента в хранилище сервера (архивы ссылки, медиафайл) больше никому не видны — место возвращается.
+    const gone = d.items.find((i) => i.id === input.itemId);
+    if (gone && ((gone.type === 'link' && gone.archives?.length) || (gone.type === 'media' && serverMediaRef(gone.url)))) {
+      await dropDossierStore(ctx.deps, input.id, input.itemId);
+    }
     return withRole(ctx, after);
   }),
 
@@ -264,7 +312,7 @@ export const dossiersRouter = router({
   remove: activeProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {
     await load(ctx, input.id, 'manage');
     await ctx.deps.dossiers.remove(input.id);
-    // Вместе с досье уходят его архивы из хранилища сервера (место возвращается тем, кто их снимал).
+    // Вместе с досье уходят его архивы и медиафайлы из хранилища сервера (место возвращается тем, кто их сохранял).
     await dropDossierStore(ctx.deps, input.id);
     return true;
   }),

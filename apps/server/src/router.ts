@@ -14,6 +14,7 @@ import { googleRouter } from './routers/google.ts';
 import { emailRouter } from './routers/email.ts';
 import { settingsRouter } from './routers/settings.ts';
 import { siteArchiveRouter } from './routers/siteArchive.ts';
+import { userStorageRouter } from './routers/userStorage.ts';
 import { listsRouter } from './routers/lists.ts';
 import { listSearchRouter } from './routers/listSearch.ts';
 import { workersRouter } from './routers/workers.ts';
@@ -35,6 +36,7 @@ export const appRouter = router({
   google: googleRouter,
   email: emailRouter,
   siteArchive: siteArchiveRouter,
+  userStorage: userStorageRouter,
   lists: listsRouter,
   listSearch: listSearchRouter,
   workers: workersRouter,

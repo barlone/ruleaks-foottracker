@@ -6,6 +6,7 @@ import {
   type ExportMeta, type ExportRelation, type ExportRequest, type ExportSearch, type Investigation, type Source,
 } from '@ft/shared';
 import { withEdgeSides } from '@ft/shared';
+import { inlineServerMedia } from '../archive/store.ts';
 import { can } from '../authz.ts';
 import type { Deps } from '../ports.ts';
 import { archivePassword } from './password.ts';
@@ -231,6 +232,8 @@ class Builder {
   async zip(req: ExportRequest, investigation: Investigation | null): Promise<{ fileName: string; data: string }> {
     const root = this.root!;
     // Порядок важен: досье и снимки уже собраны, ключи известны — теперь преобразуем (картинки копятся в media).
+    // Медиафайлы из хранилища сервера идут в файл целиком, как встроенные: адрес хранилища в другой базе ничего не значит.
+    this.dossiers = await Promise.all(this.dossiers.map((d) => inlineServerMedia(this.deps, d)));
     const dossiers = this.dossiers.map((d) => this.dossier(d));
     const inv = investigation ? this.investigation(investigation) : null;
     const relations = await this.relations();

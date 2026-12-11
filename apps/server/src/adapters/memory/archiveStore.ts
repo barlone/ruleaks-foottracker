@@ -87,6 +87,15 @@ export class MemoryArchiveStore implements ArchiveStoreRepo {
     return gone;
   }
 
+  async attach(id: string, itemId: string) {
+    const f = this.files.get(id);
+    if (f) f.itemId = itemId;
+  }
+
+  async unattached(before: Date) {
+    return [...this.files.values()].filter((f) => f.kind === 'media' && f.itemId === null && f.createdAt < before.toISOString()).map((f) => ({ ...f }));
+  }
+
   async byDossier(dossierId: string, itemId?: string) {
     return [...this.files.values()].filter((f) => f.dossierId === dossierId && (itemId === undefined || f.itemId === itemId)).map((f) => ({ ...f }));
   }

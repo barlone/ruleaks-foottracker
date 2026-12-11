@@ -1,27 +1,30 @@
-import { isUuid, type ArchiveFormat, type ArchiveStoreSettings, type ArchiveStoreUserRow } from '@ft/shared';
+import { isUuid, type ArchiveStoreSettings, type ArchiveStoreUserRow } from '@ft/shared';
 import { StoreRefused, type ArchiveStoreRepo, type StoredArchiveFile } from '../../ports.ts';
 import { iso, tx, type Db, type Q } from './db.ts';
 
-// Учёт хранилища архивов на сервере (миграция 20261211120000_archive-store): файлы, квоты, общие настройки.
+// Учёт хранилища файлов пользователей на сервере (миграции 20261211120000_archive-store, 20261212120000_user-store-media):
+// файлы архивов страниц и медиафайлы досье, квоты, общие настройки.
 // bigint приходит строкой — размеры далеко в пределах Number.
 
 interface FileRow {
   id: string;
   owner_id: string;
+  kind: 'archive' | 'media';
   dossier_id: string;
-  item_id: string;
-  archive_id: string;
-  format: ArchiveFormat;
+  item_id: string | null;
+  archive_id: string | null;
+  format: string;
+  mime: string | null;
   size: string;
   sha256: string;
   state: 'reserved' | 'stored';
   created_at: Date;
 }
 
-const COLS = 'id, owner_id, dossier_id, item_id, archive_id, format, size, sha256, state, created_at';
+const COLS = 'id, owner_id, kind, dossier_id, item_id, archive_id, format, mime, size, sha256, state, created_at';
 
 const file = (r: FileRow): StoredArchiveFile => ({
-  id: r.id, ownerId: r.owner_id, dossierId: r.dossier_id, itemId: r.item_id, archiveId: r.archive_id, format: r.format,
+  id: r.id, ownerId: r.owner_id, kind: r.kind, dossierId: r.dossier_id, itemId: r.item_id, archiveId: r.archive_id, format: r.format, mime: r.mime,
   size: Number(r.size), sha256: r.sha256, state: r.state, createdAt: r.created_at.toISOString(),
 });
 
@@ -127,9 +130,9 @@ export class PgArchiveStore implements ArchiveStoreRepo {
       }
       for (const f of files) {
         await c.query(
-          `INSERT INTO archive_store_files (id, owner_id, dossier_id, item_id, archive_id, format, size, sha256)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [f.id, f.ownerId, f.dossierId, f.itemId, f.archiveId, f.format, f.size, f.sha256],
+          `INSERT INTO archive_store_files (id, owner_id, kind, dossier_id, item_id, archive_id, format, mime, size, sha256)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [f.id, f.ownerId, f.kind, f.dossierId, f.itemId, f.archiveId, f.format, f.mime, f.size, f.sha256],
         );
       }
     });
@@ -147,6 +150,19 @@ export class PgArchiveStore implements ArchiveStoreRepo {
 
   async remove(ids: string[]) {
     const r = await this.db.query<FileRow>(`DELETE FROM archive_store_files WHERE id = ANY($1::uuid[]) RETURNING ${COLS}`, [ids.filter(isUuid)]);
+    return r.rows.map(file);
+  }
+
+  async attach(id: string, itemId: string) {
+    if (!isUuid(id) || !isUuid(itemId)) return;
+    await this.db.query(`UPDATE archive_store_files SET item_id = $2 WHERE id = $1 AND kind = 'media'`, [id, itemId]);
+  }
+
+  async unattached(before: Date) {
+    const r = await this.db.query<FileRow>(
+      `SELECT ${COLS} FROM archive_store_files WHERE kind = 'media' AND item_id IS NULL AND created_at < $1`,
+      [before],
+    );
     return r.rows.map(file);
   }
 

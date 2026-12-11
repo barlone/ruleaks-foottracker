@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { FileText } from 'lucide-react';
+import { serverMediaRef } from '@ft/shared';
 import { t } from '../lib/i18n.ts';
 
-// PDF в медиа досье. Файл лежит в элементе как data URL (файлового хранилища нет). Картинкой его не показать:
-// в сетке и формах — плитка-заглушка, просмотр — встроенным средством браузера в iframe.
+// PDF в медиа досье. Файл лежит в элементе как data URL или, если он больше лимита встраивания, в хранилище сервера
+// (адрес /user-files/media/…). Картинкой его не показать: в сетке и формах — плитка-заглушка, просмотр — встроенным
+// средством браузера в iframe.
 
 /** Плитка вместо картинки: значок документа и подпись «PDF». */
 export function PdfThumb({ className }: { className?: string }) {
@@ -36,14 +38,47 @@ function pdfBlobUrl(dataUrl: string): string | null {
   }
 }
 
-/** Просмотр PDF в окне: iframe со встроенным просмотрщиком браузера. Адрес blob: освобождается при закрытии. */
+/** Файл из хранилища сервера → адрес blob: с типом application/pdf; та же сверка сигнатуры, что у встроенного. */
+async function fetchPdfBlobUrl(url: string, signal: AbortSignal): Promise<string | null> {
+  try {
+    const res = await fetch(url, { credentials: 'same-origin', signal });
+    if (!res.ok) return null;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-') return null;
+    return URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Просмотр PDF в окне: iframe со встроенным просмотрщиком браузера. url — встроенный файл (data URL) или адрес файла
+ * в хранилище сервера. Адрес blob: освобождается при закрытии.
+ */
 export function PdfFrame({ url, title }: { url: string; title: string }) {
   const [src, setSrc] = useState<string | null | undefined>(undefined);
   useEffect(() => {
-    const blob = pdfBlobUrl(url);
-    setSrc(blob);
+    if (!serverMediaRef(url)) {
+      const blob = pdfBlobUrl(url);
+      setSrc(blob);
+      return () => {
+        if (blob) URL.revokeObjectURL(blob);
+      };
+    }
+    setSrc(undefined);
+    const ctrl = new AbortController();
+    let made: string | null = null;
+    void fetchPdfBlobUrl(url, ctrl.signal).then((blob) => {
+      if (ctrl.signal.aborted) {
+        if (blob) URL.revokeObjectURL(blob);
+        return;
+      }
+      made = blob;
+      setSrc(blob);
+    });
     return () => {
-      if (blob) URL.revokeObjectURL(blob);
+      ctrl.abort();
+      if (made) URL.revokeObjectURL(made);
     };
   }, [url]);
   if (src === undefined) return null;

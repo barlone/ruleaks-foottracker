@@ -25,7 +25,7 @@ Related projects (separate repos, read them when integrating):
 
 ```bash
 npm install
-npm run dev            # server (tsx watch, :3001) + web (Vite, :5173, proxies /trpc, /geo and /scans → server); same as run-devel.cmd
+npm run dev            # server (tsx watch, :3001) + web (Vite, :5173, proxies /trpc, /geo, /scans, /site-archive, /user-files → server); same as run-devel.cmd
 npm run typecheck      # tsc --noEmit in every workspace; there are no tests or linter yet
 npm run i18n-check [-- <path part>]   # every Russian UI string has an English translation and goes through t()
 npm run build          # web production build (apps/web/dist)
@@ -207,11 +207,31 @@ obvious from the schema:
 - `saveGraph` upserts nodes/edges by id (ON CONFLICT … WHERE same investigation) and deletes the ones missing from the
   payload; facts, edge↔fact and hypothesis evidence links are re-inserted only for objects of the same investigation.
 - jsonb params must be `JSON.stringify`-ed (`json()`), otherwise node-postgres turns JS arrays into PG arrays.
-- Media: there is no file storage yet; the image stays in the item's `data.url` and a `media` row with the sha256 of
-  that string satisfies the FK (`storage_key = inline/<owner>/<sha>`). Cover = `cover_media_id`.
+- Media: a small image stays in the item's `data.url` (data URL) and a `media` row with the sha256 of that string
+  satisfies the FK (`storage_key = inline/<owner>/<sha>`). Cover = `cover_media_id`. A file over the embed limit goes
+  to the server storage instead (see «Server-stored media» below) and the item's `url` is `/user-files/media/…`.
   Embedded media are capped (`@ft/shared` `media.ts`: 1 MiB per file, 5 MiB per dossier, external URLs are free);
   `checkMediaLimits` in `routers/dossiers.ts` throws `BAD_REQUEST MEDIA_TOO_LARGE` / `MEDIA_QUOTA`, the web pre-checks
-  files and tells the user to keep big files on their Google Drive and add a link. Import is not capped.
+  files and tells the user to keep big files on their Google Drive and add a link (when they have no server quota).
+  Import is not capped (big files it could not put into the server storage stay embedded).
+  Server-stored media (`@ft/shared` `media.ts`: `SERVER_MEDIA_PATH`, `serverMediaRef` / `serverMediaUrl`,
+  `SERVER_MEDIA_MAX_BYTES` = 25 MiB, `SERVER_MEDIA_TYPES`; `isLocalPdf` = a PDF the browser viewer opens — embedded
+  or server-stored): `user-files.ts` — `POST /user-files/media/<dossier>` (raw body, `Content-Length` required;
+  editors with active access; charged to the uploader's quota in the same storage as page archives — «Site archives»;
+  the type is sniffed from the signature: JPEG / PNG / GIF / WebP / PDF, never taken from the browser; a refusal first
+  drains the body, otherwise the page sees a network error instead of the code) and
+  `GET /user-files/media/<dossier>/<file>` (any reader of the dossier; ETag = sha256, `private, immutable`, `nosniff`,
+  CSP `sandbox`). `archive/store.ts` `storeMedia` writes to `<store-dir>/tmp` first, then reserves by the real size
+  and renames. The file row (`archive_store_files.kind = 'media'`, migration `20261212120000_user-store-media`) is
+  unattached (`item_id NULL`) until `addItem` / `addItems` / `updateItem` saves an item with its URL
+  (`checkServerMedia` in `routers/dossiers.ts`: the file must belong to this dossier and to no other item —
+  `BAD_REQUEST MEDIA_FILE_GONE`; a PDF gets `format: 'pdf'` from the file's type) and `attach`es it; unattached files
+  older than an hour are swept. Freed with the item, the dossier, a replaced file, an import overwrite. Web:
+  `features/dossiers/bigMedia.ts` (`useBigMedia`) — a picked or pasted file over 1 MiB is uploaded on submit, not on
+  pick; `PdfFrame` fetches a server PDF into a `blob:`. Export and the PDF report read such files through
+  `inlineServerMedia` (the `.ftx` carries the bytes like an embedded image; import puts files over 1 MiB back into
+  the importer's quota via `offloadDossierMedia`). `userStorage.status` is the user's storage view (it replaced
+  `siteArchive.storage`). Vite proxies `/user-files`; nginx needs `location /user-files/` with `client_max_body_size`.
   Google Drive links (`lib/driveLinks.ts`): a share link pasted into the media URL field is stored as the Drive
   thumbnail URL (`thumbnail?id=…&sz=w1600`; the file must be shared «by link»), and for a video `embedUrl` holds the
   Drive `…/preview` player, opened in an iframe dialog from the gallery (lightbox is images only); the schema accepts
@@ -744,7 +764,7 @@ any failure removes files and rows, `reserved` rows older than an hour are swept
 (`openStored`: the row must belong to that link and match the record's size and sha256). Space is freed at once when
 the archive record is removed (by any editor — unlike Drive files), evicted (over 50 per link), or the link / dossier
 is deleted or overwritten by import (`dropDossierStore`); lowering a quota deletes nothing. Admin: «Настройки» →
-«Хранилище архивов» (`features/admin/ArchiveStore.tsx`, `admin.archiveStore.get | setSettings | setQuota`; the tab
+«Хранилище файлов» (`features/admin/ArchiveStore.tsx`, `admin.archiveStore.get | setSettings | setQuota`; the tab
 shows when `admin.config.archiveStore`). Backup of the directory is the server admin's job. ARCHITECTURE.md §6.1.
 
 WACZ viewer: ReplayWeb.page 2.5.6 (AGPL-3.0, unmodified `replay/ui.js` + `replay/sw.js` from the npm package; version

@@ -109,7 +109,7 @@ const vkTokensRouter = router({
 
 const Bytes = z.number().int().min(0).max(ARCHIVE_STORE_MAX_BYTES);
 
-/** Вкладка «Хранилище архивов»: настройки, занятое место, квоты пользователей. */
+/** Вкладка «Хранилище файлов»: настройки, занятое место, квоты пользователей. */
 async function storeAdminView(deps: Deps): Promise<ArchiveStoreAdminView> {
   const [settings, total, users, disk] = await Promise.all([deps.archiveStore.settings(), deps.archiveStore.total(), deps.archiveStore.users(), storeDisk()]);
   return { available: storeEnabled(), settings, used: total.used, files: total.files, disk, users };

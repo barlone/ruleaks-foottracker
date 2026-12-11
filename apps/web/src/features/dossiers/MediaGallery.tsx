@@ -8,7 +8,7 @@ import 'yet-another-react-lightbox/styles.css';
 import 'yet-another-react-lightbox/plugins/captions.css';
 import { FileText, GripVertical, Pencil, Play, Star } from 'lucide-react';
 import clsx from 'clsx';
-import { DRIVE_EMBED_RE, isPdfMedia, isPdfUrl, type DossierItem } from '@ft/shared';
+import { DRIVE_EMBED_RE, isLocalPdf, isPdfMedia, type DossierItem } from '@ft/shared';
 import { SourceBadge } from '../../components/SourceBadge.tsx';
 import { ConfirmDeleteBtn, Dialog } from '../../components/ui.tsx';
 import { PdfFrame, PdfThumb } from '../../components/PdfPreview.tsx';
@@ -64,7 +64,7 @@ export function MediaGallery({
                 m={m}
                 editable={editable}
                 isCover={m.url === coverUrl}
-                onOpen={() => (m.embedUrl ? setVideo(m) : isPdfUrl(m.url) ? setPdf(m) : setOpen(images.indexOf(m)))}
+                onOpen={() => (m.embedUrl ? setVideo(m) : isLocalPdf(m) ? setPdf(m) : setOpen(images.indexOf(m)))}
                 onRemove={() => onRemove(m.id)}
                 onCover={() => onCover(m.url)}
                 onEdit={() => onEdit(m)}
@@ -99,8 +99,8 @@ function Tile({
 }: { m: Media; editable: boolean; isCover: boolean; onOpen: () => void; onRemove: () => void; onCover: () => void; onEdit: () => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: m.id, disabled: !editable });
   const doc = isPdfMedia(m);
-  // Встроенный PDF картинкой не показать; у PDF с Гугл-диска есть миниатюра первой страницы.
-  const embedded = isPdfUrl(m.url);
+  // Встроенный PDF (и PDF из хранилища сервера) картинкой не показать; у PDF с Гугл-диска есть миниатюра первой страницы.
+  const embedded = isLocalPdf(m);
   return (
     <figure
       ref={setNodeRef}

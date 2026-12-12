@@ -425,7 +425,8 @@ circle. It is the second tab of the page (`?tab=vk`, `GEO_TABS`; «Поиск п
 map are shared, the submit button, the period row, the photo marks and the results belong to their tab). The tab
 row shows only while the VK token pool has usable tokens (`geo.vk` → `deps.vk.available()`);
 `geo.vkPhotos` (`activeProcedure` mutation → `vk/photos.ts` `searchVkPhotos`) calls `photos.search` through the pool
-(`sort=0`, `count=1000`). VK accepts only a few radii (`VK_PHOTO_RADII` in `@ft/shared` `vkPhotos.ts`), so the next
+(`sort=0`, `count=1000`; API version 5.199 — `PHOTO_API_VERSION`, sent as `v` in the params, the other VK methods
+stay on `VK_API_VERSION` 5.131). VK accepts only a few radii (`VK_PHOTO_RADII` in `@ft/shared` `vkPhotos.ts`), so the next
 bigger one is asked and photos outside the user's circle are dropped by their own coordinates (`outside` in the
 answer). An optional upload period (two date fields under the form, `from` / `to` as `YYYY-MM-DD` →
 `start_time` / `end_time`, UTC days, `vkPhotoPeriod`) moves the window of 1000 photos back in time. A photo VK

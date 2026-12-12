@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { geoDistanceM, VK_PHOTO_PAGE, vkPhotoPeriod, vkPhotoRadius, type VkGeoPhoto, type VkGeoPhotos } from '@ft/shared';
 import type { VkPool } from './pool.ts';
+import { VK_API_VERSION } from './request.ts';
 
 // Фото ВК по геолокации: photos.search по точке и радиусу — то, что делало старое приложение vk-photo
 // (lat, long, radius, sort=0, count=1000), но токеном из пула, а не вшитым в код.
@@ -35,6 +36,9 @@ export function photoUrlOf(sig: string, data: string): string | null {
   return a.length === b.length && timingSafeEqual(a, b) ? url : null;
 }
 
+/** Версия API VK для photos.search. Объект фото в ней тот же: id, owner_id, sizes (url, width, height), lat, long, date. */
+const PHOTO_API_VERSION = '5.199';
+
 /**
  * VK ответил пустым списком — в чём дело? Тот же запрос с одним изменением за раз (только при включённой
  * диагностике, несколько лишних запросов): по строке журнала видно, что именно обнуляет выдачу — период, радиус,
@@ -51,9 +55,9 @@ async function probeEmpty(pool: VkPool, params: Record<string, string>, log: (ms
     ['период 2014–2016', { ...noPeriod, start_time: year(2014), end_time: year(2017) }],
     ['период 2019–2021', { ...noPeriod, start_time: year(2019), end_time: year(2022) }],
     ['без периода, sort=1', { ...noPeriod, sort: '1' }],
-    ['без периода, версия API 5.199', { ...noPeriod, v: '5.199' }],
+    [`без периода, версия API ${VK_API_VERSION}`, { ...noPeriod, v: VK_API_VERSION }],
     ['без периода, count=100', { ...noPeriod, count: '100' }],
-    ['текстовый поиск q=Москва без координат', { q: 'Москва', count: '10' }],
+    ['текстовый поиск q=Москва без координат', { q: 'Москва', count: '10', v: PHOTO_API_VERSION }],
   ];
   const out: string[] = [];
   for (const [name, p] of tries) {
@@ -120,7 +124,10 @@ export async function searchVkPhotos(
   const diagnose = !!diag;
   const log = diag ?? (() => {});
   const vkRadiusM = vkPhotoRadius(q.radiusM);
-  const params: Record<string, string> = { lat: String(q.lat), long: String(q.lon), radius: String(vkRadiusM), sort: '0', count: String(VK_PHOTO_PAGE) };
+  // Версия API — своя для поиска фото (PHOTO_API_VERSION), остальные методы идут с общей VK_API_VERSION.
+  const params: Record<string, string> = {
+    lat: String(q.lat), long: String(q.lon), radius: String(vkRadiusM), sort: '0', count: String(VK_PHOTO_PAGE), v: PHOTO_API_VERSION,
+  };
   // Период загрузки фото: без него VK отдаёт самые новые.
   const period = vkPhotoPeriod(q.from, q.to);
   if (period.start !== null) params.start_time = String(period.start);

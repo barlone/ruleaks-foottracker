@@ -326,6 +326,16 @@ export interface ActivityRepo {
   save(marks: ActivityMark[]): Promise<void>;
   /** Все отметки, недавние первыми (раздел администратора). */
   list(): Promise<ActivityRow[]>;
+  /** Пользователи, которым выдан токен (tokens.token → users.token_id); обычно один или никого. */
+  byToken(token: string): Promise<TokenUser[]>;
+}
+
+/** Пользователь, найденный администратором по токену. Сам токен в ответ не попадает. */
+export interface TokenUser {
+  userId: string;
+  tgId: string;
+  displayName: string;
+  username: string | null;
 }
 
 /** Строка таблицы активности для раздела администратора; время — ISO. */

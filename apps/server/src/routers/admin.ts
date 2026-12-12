@@ -107,6 +107,9 @@ const vkTokensRouter = router({
   }),
 });
 
+/** Токен доступа — UUID; из вставленного текста берётся первый (вокруг могут быть пробелы, кавычки, «token=»). */
+const TOKEN_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
 const Bytes = z.number().int().min(0).max(ARCHIVE_STORE_MAX_BYTES);
 
 /** Вкладка «Хранилище файлов»: настройки, занятое место, квоты пользователей. */
@@ -168,6 +171,17 @@ export const adminRouter = router({
     if (!ctx.deps.activity) return [];
     await flushActivity();
     return ctx.deps.activity.list();
+  }),
+
+  /**
+   * Кому выдан токен: администратор вставляет токен (из журнала шлюза, из обращения пользователя) и видит его
+   * владельца. Мутация, а не запрос — токен не попадает в адрес и в кеш запросов; в журнал он не пишется.
+   */
+  userByToken: adminProcedure.input(z.object({ token: z.string().max(200) })).mutation(async ({ ctx, input }) => {
+    if (!ctx.deps.activity) throw notFound();
+    const token = input.token.match(TOKEN_RE)?.[0].toLowerCase();
+    if (!token) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_TOKEN' });
+    return { users: await ctx.deps.activity.byToken(token) };
   }),
 
   /**

@@ -1,9 +1,9 @@
 import clsx from 'clsx';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
-import { Bug, HardDrive, KeyRound, Send } from 'lucide-react';
+import { Bug, HardDrive, KeyRound, Search, Send, X } from 'lucide-react';
 import { ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX } from '@ft/shared';
-import { Button, Dialog, Empty, Spinner, Tag, Textarea } from '../../components/ui.tsx';
+import { Button, Dialog, Empty, Input, Spinner, Tag, Textarea } from '../../components/ui.tsx';
 import { toast } from '../../lib/toast.ts';
 import { tableCls } from '../../lib/listView.ts';
 import { trpc } from '../../lib/trpc.ts';
@@ -88,7 +88,18 @@ export function AdminPage() {
 function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean }) {
   // Таблица обновляется сама, пока раздел открыт и вкладка на виду.
   const list = trpc.admin.activity.useQuery(undefined, { enabled, refetchInterval: 10_000 });
-  const rows = list.data ?? [];
+  // Поиск пользователя по выданному ему токену: найденные остаются в таблице одни, пока поиск не сброшен.
+  // Токен уходит на сервер мутацией (не в адрес и не в кеш запросов) и в ответ не возвращается.
+  const [token, setToken] = useState('');
+  const byToken = trpc.admin.userByToken.useMutation();
+  const found = byToken.data?.users ?? null;
+  const foundIds = found ? new Set(found.map((u) => u.userId)) : null;
+  const allRows = list.data ?? [];
+  const rows = foundIds ? allRows.filter((r) => foundIds.has(r.userId)) : allRows;
+  const resetToken = () => {
+    setToken('');
+    byToken.reset();
+  };
   // Отмеченные флажками — получатели сообщения через бота. Хранятся id: таблица пересортировывается при обновлении.
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [writing, setWriting] = useState(false);
@@ -110,7 +121,7 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  const online = rows.filter((r) => Date.now() - new Date(r.seenAt).getTime() < ONLINE_MS).length;
+  const online = allRows.filter((r) => Date.now() - new Date(r.seenAt).getTime() < ONLINE_MS).length;
 
   return (
     <section className="space-y-3">
@@ -118,11 +129,11 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
         <h2 className="text-lg font-bold">{t('Активность пользователей')}</h2>
         {enabled && list.data && (
           <span className="font-mono text-xs text-mute">
-            {t('сейчас на сайте: {n}', { n: online })} · {rows.length} {tn(rows.length, 'пользователь|пользователя|пользователей')}
+            {t('сейчас на сайте: {n}', { n: online })} · {allRows.length} {tn(allRows.length, 'пользователь|пользователя|пользователей')}
           </span>
         )}
         {list.isFetching && <Spinner />}
-        {!!rows.length && (
+        {!!allRows.length && (
           <Button
             size="sm"
             className="ml-auto"
@@ -133,19 +144,66 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
             <Bug size={14} /> {diagOff ? t('Выключить диагностику') : t('Включить диагностику')}
           </Button>
         )}
-        {messaging && !!rows.length && (
+        {messaging && !!allRows.length && (
           <Button size="sm" disabled={!chosen.length || chosen.length > ADMIN_MESSAGE_USERS_MAX} onClick={() => setWriting(true)}>
             <Send size={14} /> {chosen.length ? t('Сообщение отмеченным: {n}', { n: chosen.length }) : t('Сообщение отмеченным')}
           </Button>
         )}
       </div>
-      <p className="max-w-3xl text-sm text-dim">
-        {t('Последняя операция каждого пользователя: кто работает прямо сейчас. «Был на сайте» — последний запрос открытой вкладки, включая фоновые; «Действие» — последняя операция самого пользователя.')}
-      </p>
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+        <p className="max-w-3xl flex-1 basis-96 text-sm text-dim">
+          {t('Последняя операция каждого пользователя: кто работает прямо сейчас. «Был на сайте» — последний запрос открытой вкладки, включая фоновые; «Действие» — последняя операция самого пользователя.')}
+        </p>
+        {enabled && (
+          <form
+            className="ml-auto flex w-full max-w-md items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (token.trim()) byToken.mutate({ token });
+            }}
+          >
+            <Input
+              value={token}
+              onChange={(e) => {
+                setToken(e.target.value);
+                if (byToken.data || byToken.error) byToken.reset();
+              }}
+              placeholder={t('Токен пользователя')}
+              title={t('Найти пользователя по выданному ему токену')}
+              autoComplete="off"
+              spellCheck={false}
+              className="h-9 min-w-0 flex-1 font-mono text-xs"
+            />
+            <Button type="submit" size="sm" disabled={!token.trim() || byToken.isPending}>
+              {byToken.isPending ? <Spinner /> : <Search size={14} />} {t('Найти')}
+            </Button>
+            {(token || found) && (
+              <Button type="button" size="sm" variant="ghost" title={t('Сбросить поиск по токену')} onClick={resetToken}>
+                <X size={14} />
+              </Button>
+            )}
+          </form>
+        )}
+      </div>
+      {byToken.error && <Tag tone="danger">{errorText(byToken.error)}</Tag>}
+      {found && found.length === 0 && <Tag tone="warn">{t('Этот токен никому не выдан')}</Tag>}
+      {found && found.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <span className="text-dim">{t('Токен выдан:')}</span>
+          {found.map((u) => (
+            <span key={u.userId} className="inline-flex items-center gap-2">
+              <span className="font-semibold">{u.displayName}</span>
+              {u.username && <span className="font-mono text-xs text-mute">@{u.username}</span>}
+              <span className="font-mono text-xs text-dim">{u.tgId}</span>
+              {!allRows.some((r) => r.userId === u.userId) && <Tag tone="dim">{t('на сайте ещё не был')}</Tag>}
+            </span>
+          ))}
+        </div>
+      )}
 
       {!enabled && <Empty>{t('Активность не ведётся: для неё нужна база данных сайта ([project-db]).')}</Empty>}
       {list.error && <Empty>{errorText(list.error)}</Empty>}
-      {enabled && list.data?.length === 0 && <Empty>{t('Пока никого не было')}</Empty>}
+      {enabled && list.data?.length === 0 && !found && <Empty>{t('Пока никого не было')}</Empty>}
 
       {!!rows.length && (
         <div className={tableCls.wrap}>

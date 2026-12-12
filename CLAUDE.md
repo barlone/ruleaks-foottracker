@@ -841,7 +841,9 @@ memory, a timer writes the batch every 10 s through `ActivityRepo` (`deps.activi
 It tells who is working right now (when to deploy, whom to warn through the bot). ARCHITECTURE.md §4.3.
 Admin section «Система» (`/admin`, `features/admin/AdminPage.tsx`, `routers/admin.ts`): for `users.admin` (or the solo
 user) — `isAdmin` / `adminProcedure` in `trpc.ts` (others get `NOT_FOUND`, `admin.config` → `null`). Its first tool is
-the activity table; its rows have checkboxes and «Сообщение отмеченным» sends the admin's plain text to the marked
+the activity table; a token field above it finds the user a token is issued to (`admin.userByToken` — a mutation,
+so the token is neither in a URL nor in the query cache, never logged or returned; `ActivityRepo.byToken`, the table
+then shows only that user; `BAD_TOKEN` when the text has no UUID); its rows have checkboxes and «Сообщение отмеченным» sends the admin's plain text to the marked
 users through the companion bot (`admin.message` → `deps.notifier`, limits in `@ft/shared` `admin.ts`; hidden when
 there is no notifier — solo modes; the log gets counts only, never the text). «Включить / Выключить диагностику»
 (`admin.setDiag`) sets `settings.diag` of the marked users (a «диагностика» tag in the row): detailed logging for

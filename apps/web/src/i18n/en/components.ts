@@ -255,6 +255,14 @@ const en: Record<string, string> = {
   'Столько раздать нельзя: квоты всех пользователей вместе должны помещаться в свободное место на диске за вычетом {reserve}': 'This much cannot be granted: all users’ quotas together must fit into the free disk space minus {reserve}',
   'Квота каждому': 'Quota for each',
   'Квоты обещают больше места, чем свободно на диске за вычетом запаса 20 ГБ — уменьшите квоту': 'The quotas promise more space than is free on the disk minus the 20 GB reserve — lower the quota',
+  'Токен пользователя': 'User token',
+  'Найти пользователя по выданному ему токену': 'Find the user a token was issued to',
+  'Найти': 'Find',
+  'Сбросить поиск по токену': 'Clear the token search',
+  'Этот токен никому не выдан': 'This token is not issued to anyone',
+  'Токен выдан:': 'Token issued to:',
+  'на сайте ещё не был': 'has not visited the site yet',
+  'Это не похоже на токен — нужен UUID вида xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'This does not look like a token — a UUID like xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx is needed',
 };
 
 export default en;

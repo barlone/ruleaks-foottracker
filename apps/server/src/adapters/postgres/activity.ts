@@ -1,4 +1,4 @@
-import type { ActivityMark, ActivityRepo, ActivityRow } from '../../ports.ts';
+import type { ActivityMark, ActivityRepo, ActivityRow, TokenUser } from '../../ports.ts';
 import type { Db } from './db.ts';
 
 /** user_activity: по строке на пользователя, только последняя отметка (UNLOGGED — см. миграцию users-admin-activity). */
@@ -34,5 +34,15 @@ export class PgActivity implements ActivityRepo {
       userId: x.user_id, tgId: x.tg_id, displayName: x.display_name, username: x.username,
       seenAt: x.seen_at.toISOString(), at: x.at?.toISOString() ?? null, operation: x.operation, diag: x.diag,
     }));
+  }
+
+  async byToken(token: string): Promise<TokenUser[]> {
+    const r = await this.db.query<{ id: string; tg_id: string; display_name: string; username: string | null }>(
+      `SELECT u.id, u.tg_id::text, u.display_name, u.username
+       FROM tokens t JOIN users u ON u.token_id = t.row_id
+       WHERE t.token = $1::uuid ORDER BY u.display_name, u.id LIMIT 50`,
+      [token],
+    );
+    return r.rows.map((x) => ({ userId: x.id, tgId: x.tg_id, displayName: x.display_name, username: x.username }));
   }
 }

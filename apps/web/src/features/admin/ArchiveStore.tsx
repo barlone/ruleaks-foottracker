@@ -8,6 +8,8 @@ import { ago, fmtBytes, fmtDate } from '../../lib/format.ts';
 import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
 import { t, tn } from '../../lib/i18n.ts';
+import { UserSearchInput } from './UserSearch.tsx';
+import { useUserSearch } from './userSearch.ts';
 
 // «Настройки» → «Хранилище файлов»: архивы страниц и большие медиафайлы досье, сохранённые на самом сервере ([userstorage] store-dir).
 // Общие настройки (квота по умолчанию, общий предел, запас свободного места) и квоты пользователей. Квота по
@@ -76,15 +78,19 @@ export function ArchiveStore() {
   });
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [asking, setAsking] = useState(false);
+  // Поиск пользователя над таблицей квот: имя, никнейм, Telegram ID, id на сайте или токен.
+  const search = useUserSearch(view.data?.users ?? []);
 
   if (view.isLoading) return <div className="py-10 text-center"><Spinner className="size-5" /></div>;
   if (view.error) return <Empty>{errorText(view.error)}</Empty>;
   const data = view.data;
   if (!data) return null;
 
-  const chosen = data.users.filter((u) => picked.has(u.userId));
+  const rows = search.rows;
+  // Действия и «отметить всех» относятся к видимым строкам: отметки скрытых поиском не применяются.
+  const chosen = rows.filter((u) => picked.has(u.userId));
   const ids = chosen.map((u) => u.userId);
-  const all = data.users.length > 0 && chosen.length === data.users.length;
+  const all = rows.length > 0 && chosen.length === rows.length;
   const toggle = (id: string) =>
     setPicked((s) => {
       const next = new Set(s);
@@ -122,7 +128,11 @@ export function ArchiveStore() {
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="mr-auto text-lg font-bold">{t('Квоты пользователей')}</h2>
+          <h2 className="text-lg font-bold">{t('Квоты пользователей')}</h2>
+          {!!data.users.length && (
+            <UserSearchInput query={search.query} onChange={search.setQuery} pending={search.pending} className="ml-2 mr-auto" />
+          )}
+          {!data.users.length && <span className="mr-auto" />}
           <Button size="sm" disabled={!ids.length || setQuota.isPending} onClick={() => setAsking(true)}>
             <HardDrive size={14} /> {ids.length ? t('Задать квоту: {n}', { n: ids.length }) : t('Задать квоту')}
           </Button>
@@ -134,7 +144,10 @@ export function ArchiveStore() {
           </Button>
         </div>
         {!data.users.length && <Empty>{t('Пользователей пока нет')}</Empty>}
-        {!!data.users.length && (
+        {search.error && <Tag tone="danger">{errorText(search.error)}</Tag>}
+        {search.tokenUsers?.length === 0 && <Tag tone="warn">{t('Этот токен никому не выдан')}</Tag>}
+        {search.nothing && <Empty>{t('Никого не найдено')}</Empty>}
+        {!!rows.length && (
           <div className={tableCls.wrap}>
             <table className={tableCls.table}>
               <thead>
@@ -143,7 +156,13 @@ export function ArchiveStore() {
                     <input
                       type="checkbox"
                       checked={all}
-                      onChange={() => setPicked(all ? new Set() : new Set(data.users.map((u) => u.userId)))}
+                      onChange={() =>
+                        setPicked((s) => {
+                          const next = new Set(s);
+                          for (const u of rows) if (all) next.delete(u.userId); else next.add(u.userId);
+                          return next;
+                        })
+                      }
                       title={all ? t('Снять все отметки') : t('Отметить всех')}
                       className="cursor-pointer accent-[var(--color-mint)]"
                     />
@@ -157,7 +176,7 @@ export function ArchiveStore() {
                 </tr>
               </thead>
               <tbody>
-                {data.users.map((u) => {
+                {rows.map((u) => {
                   const quota = u.quota ?? data.settings.defaultQuota;
                   const over = u.used > quota;
                   return (
@@ -198,7 +217,7 @@ export function ArchiveStore() {
         <QuotaDialog
           count={ids.length}
           data={data}
-          picked={picked}
+          picked={new Set(ids)}
           busy={setQuota.isPending}
           onClose={() => setAsking(false)}
           onSet={(bytes) => setQuota.mutate({ userIds: ids, bytes }, { onSuccess: () => setAsking(false) })}

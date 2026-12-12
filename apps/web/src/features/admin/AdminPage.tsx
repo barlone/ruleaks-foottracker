@@ -1,9 +1,9 @@
 import clsx from 'clsx';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
-import { Bug, HardDrive, KeyRound, Search, Send, X } from 'lucide-react';
+import { Bug, HardDrive, KeyRound, Send } from 'lucide-react';
 import { ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX } from '@ft/shared';
-import { Button, Dialog, Empty, Input, Spinner, Tag, Textarea } from '../../components/ui.tsx';
+import { Button, Dialog, Empty, Spinner, Tag, Textarea } from '../../components/ui.tsx';
 import { toast } from '../../lib/toast.ts';
 import { tableCls } from '../../lib/listView.ts';
 import { trpc } from '../../lib/trpc.ts';
@@ -12,6 +12,8 @@ import { errorText } from '../../lib/errors.ts';
 import { t, tn } from '../../lib/i18n.ts';
 import { VkTokens } from './VkTokens.tsx';
 import { ArchiveStore } from './ArchiveStore.tsx';
+import { UserSearchInput } from './UserSearch.tsx';
+import { useUserSearch } from './userSearch.ts';
 
 // Раздел администратора (users.admin). Открывается надписью версии внизу боковой панели. Два раздела рядом в
 // заголовке: «Система» (возможности; первая — таблица последней активности пользователей, user_activity) и
@@ -88,18 +90,12 @@ export function AdminPage() {
 function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean }) {
   // Таблица обновляется сама, пока раздел открыт и вкладка на виду.
   const list = trpc.admin.activity.useQuery(undefined, { enabled, refetchInterval: 10_000 });
-  // Поиск пользователя по выданному ему токену: найденные остаются в таблице одни, пока поиск не сброшен.
-  // Токен уходит на сервер мутацией (не в адрес и не в кеш запросов) и в ответ не возвращается.
-  const [token, setToken] = useState('');
-  const byToken = trpc.admin.userByToken.useMutation();
-  const found = byToken.data?.users ?? null;
-  const foundIds = found ? new Set(found.map((u) => u.userId)) : null;
+  // Поиск пользователя: имя, никнейм и Telegram ID — по строкам таблицы, токен — запросом к серверу (useUserSearch).
+  // Найденные остаются в таблице одни, пока поиск не сброшен.
   const allRows = list.data ?? [];
-  const rows = foundIds ? allRows.filter((r) => foundIds.has(r.userId)) : allRows;
-  const resetToken = () => {
-    setToken('');
-    byToken.reset();
-  };
+  const search = useUserSearch(allRows);
+  const rows = search.rows;
+  const found = search.tokenUsers;
   // Отмеченные флажками — получатели сообщения через бота. Хранятся id: таблица пересортировывается при обновлении.
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [writing, setWriting] = useState(false);
@@ -155,37 +151,10 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
           {t('Последняя операция каждого пользователя: кто работает прямо сейчас. «Был на сайте» — последний запрос открытой вкладки, включая фоновые; «Действие» — последняя операция самого пользователя.')}
         </p>
         {enabled && (
-          <form
-            className="ml-auto flex w-full max-w-md items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (token.trim()) byToken.mutate({ token });
-            }}
-          >
-            <Input
-              value={token}
-              onChange={(e) => {
-                setToken(e.target.value);
-                if (byToken.data || byToken.error) byToken.reset();
-              }}
-              placeholder={t('Токен пользователя')}
-              title={t('Найти пользователя по выданному ему токену')}
-              autoComplete="off"
-              spellCheck={false}
-              className="h-9 min-w-0 flex-1 font-mono text-xs"
-            />
-            <Button type="submit" size="sm" disabled={!token.trim() || byToken.isPending}>
-              {byToken.isPending ? <Spinner /> : <Search size={14} />} {t('Найти')}
-            </Button>
-            {(token || found) && (
-              <Button type="button" size="sm" variant="ghost" title={t('Сбросить поиск по токену')} onClick={resetToken}>
-                <X size={14} />
-              </Button>
-            )}
-          </form>
+          <UserSearchInput query={search.query} onChange={search.setQuery} pending={search.pending} className="ml-auto" />
         )}
       </div>
-      {byToken.error && <Tag tone="danger">{errorText(byToken.error)}</Tag>}
+      {search.error && <Tag tone="danger">{errorText(search.error)}</Tag>}
       {found && found.length === 0 && <Tag tone="warn">{t('Этот токен никому не выдан')}</Tag>}
       {found && found.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -204,6 +173,7 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
       {!enabled && <Empty>{t('Активность не ведётся: для неё нужна база данных сайта ([project-db]).')}</Empty>}
       {list.error && <Empty>{errorText(list.error)}</Empty>}
       {enabled && list.data?.length === 0 && !found && <Empty>{t('Пока никого не было')}</Empty>}
+      {search.nothing && <Empty>{t('Никого не найдено')}</Empty>}
 
       {!!rows.length && (
         <div className={tableCls.wrap}>
@@ -215,7 +185,13 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
                     <input
                       type="checkbox"
                       checked={all}
-                      onChange={() => setPicked(all ? new Set() : new Set(rows.map((r) => r.userId)))}
+                      onChange={() =>
+                        setPicked((s) => {
+                          const next = new Set(s);
+                          for (const r of rows) if (all) next.delete(r.userId); else next.add(r.userId);
+                          return next;
+                        })
+                      }
                       title={all ? t('Снять все отметки') : t('Отметить всех')}
                       className="cursor-pointer accent-[var(--color-mint)]"
                     />

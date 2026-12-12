@@ -755,7 +755,7 @@ more than the volume has: the unused parts of all quotas (`storePromisedBytes`) 
 (`STORE_QUOTA_RESERVE_BYTES`, `storeQuotaFits` in `@ft/shared` — the page and `setSettings` / `setQuota` both check,
 `BAD_REQUEST STORE_OVERCOMMIT`; lowering is always allowed, no check when the free space is unknown). Admin: «Настройки» →
 «Хранилище файлов» (`features/admin/ArchiveStore.tsx`, `admin.archiveStore.get | setSettings | setQuota`; the tab
-shows when `admin.config.archiveStore`). Backup of the directory is the server admin's job. ARCHITECTURE.md §6.1.
+shows when `admin.config.archiveStore`). The quota table has the same user search field as the activity table (`useUserSearch`). Backup of the directory is the server admin's job. ARCHITECTURE.md §6.1.
 
 WACZ viewer: ReplayWeb.page 2.5.6 (AGPL-3.0, unmodified `replay/ui.js` + `replay/sw.js` from the npm package; version
 and sha256 in `apps/waczplayer/NOTICE` — never edit them, configure only through attributes in `player.js`) on its own
@@ -841,9 +841,11 @@ memory, a timer writes the batch every 10 s through `ActivityRepo` (`deps.activi
 It tells who is working right now (when to deploy, whom to warn through the bot). ARCHITECTURE.md §4.3.
 Admin section «Система» (`/admin`, `features/admin/AdminPage.tsx`, `routers/admin.ts`): for `users.admin` (or the solo
 user) — `isAdmin` / `adminProcedure` in `trpc.ts` (others get `NOT_FOUND`, `admin.config` → `null`). Its first tool is
-the activity table; a token field above it finds the user a token is issued to (`admin.userByToken` — a mutation,
+the activity table; the search field above it (`features/admin/userSearch.ts` `useUserSearch` + `UserSearch.tsx`,
+shared with the storage-quota table) filters the loaded rows by name, @nick or Telegram ID, and a UUID in it is a site
+user id or, when the table has no such user, a token — it finds the user the token is issued to (`admin.userByToken` — a mutation,
 so the token is neither in a URL nor in the query cache, never logged or returned; `ActivityRepo.byToken`, the table
-then shows only that user; `BAD_TOKEN` when the text has no UUID); its rows have checkboxes and «Сообщение отмеченным» sends the admin's plain text to the marked
+then shows only that user; `BAD_TOKEN` when the text has no UUID; actions and «select all» apply to the visible rows only); its rows have checkboxes and «Сообщение отмеченным» sends the admin's plain text to the marked
 users through the companion bot (`admin.message` → `deps.notifier`, limits in `@ft/shared` `admin.ts`; hidden when
 there is no notifier — solo modes; the log gets counts only, never the text). «Включить / Выключить диагностику»
 (`admin.setDiag`) sets `settings.diag` of the marked users (a «диагностика» tag in the row): detailed logging for

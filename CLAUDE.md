@@ -420,26 +420,12 @@ production proxy must too. The MapLibre worker is wired via `?worker&url` + `set
 lookup breaks after Vite bundling). Map controls are restyled in `styles.css` under `.ft-map.maplibregl-map` (the
 lazy chunk's CSS loads later, so equal-specificity selectors would lose).
 
-«Фото ВК» on the same page (port of the old `D:\PyProjs\vk_photoX\vk-photo`): VK photos geotagged inside the
-circle. It is the second tab of the page (`?tab=vk`, `GEO_TABS`; «Поиск по базе» is the first; point, radius and
-map are shared, the submit button, the period row, the photo marks and the results belong to their tab). The tab
-row shows only while the VK token pool has usable tokens (`geo.vk` → `deps.vk.available()`);
-`geo.vkPhotos` (`activeProcedure` mutation → `vk/photos.ts` `searchVkPhotos`) calls `photos.search` through the pool
-(`sort=0`, `count=1000`; API version 5.199 — `PHOTO_API_VERSION`, sent as `v` in the params, the other VK methods
-stay on `VK_API_VERSION` 5.131). VK accepts only a few radii (`VK_PHOTO_RADII` in `@ft/shared` `vkPhotos.ts`), so the next
-bigger one is asked and photos outside the user's circle are dropped by their own coordinates (`outside` in the
-answer). An optional upload period (two date fields under the form, `from` / `to` as `YYYY-MM-DD` →
-`start_time` / `end_time`, UTC days, `vkPhotoPeriod`) moves the window of 1000 photos back in time. A photo VK
-returned without coordinates is shown but not on the map (`noCoords`); every search logs one line with VK's
-counts (`vk: photos.search — … count, получено, показано, вне круга…`, no coordinates) — the way to tell an empty
-VK answer from photos dropped here. Nothing is stored — no history, no snapshot. Images never load from VK's CDN in the browser (VK is blocked
-in some countries, the CSP has no foreign image source): `vk-photo-files.ts` serves `GET /geo/vk-photo/<sig>/<url>`
-behind the session, through `pages/outbound.ts`, images only; the URL is HMAC-signed with a per-process key, so only
-URLs that came in a VK answer are fetched. UI: `features/search/VkPhotos.tsx` (tile grid, newest / nearest order,
-dialog with links to the photo and its owner, «Точка на карте» moves the search point to the photo). The photos are
-also dots on the map (`GeoPicker` `marks` / `activeMark` / `onMark`: a geojson source with two circle layers): a
-click on a dot opens that photo instead of moving the search point, a hovered tile or the open photo is highlighted;
-the open-photo key lives in `GeoSearchPage`.
+The page once had a second tab «Фото ВК» (VK photos geotagged inside the circle, `photos.search`) — removed: VK no
+longer supports that API. What is left of it is the image proxy the VK people search uses for avatars (images never
+load from VK's CDN in the browser — VK is blocked in some countries and the CSP has no foreign image source):
+`vk-photo-files.ts` serves `GET /geo/vk-photo/<sig>/<url>` behind the session, through `pages/outbound.ts`, images
+only; the URL is HMAC-signed with a per-process key (`proxied` in `vk/photos.ts`), so only URLs that came in a VK
+answer are fetched.
 
 ### VK search
 
@@ -861,8 +847,7 @@ there is no notifier — solo modes; the log gets counts only, never the text). 
 (`admin.setDiag`) sets `settings.diag` of the marked users (a «диагностика» tag in the row): detailed logging for
 that user only — `apps/server/src/diag.ts`. `UserSettingsPatch` omits `diag`, so a user cannot set it. With it
 on, lines prefixed `diag <user id> |` carry every tRPC procedure of the user (name, time, outcome — never the input;
-successful polls skipped), the per-minute list-search time report (not logged at all otherwise) and the VK
-`photos.search` answer shape. In a request use `ctx.user.settings.diag`, in background work `diagOn(deps, userId)`
+successful polls skipped) and the per-minute list-search time report (not logged at all otherwise). In a request use `ctx.user.settings.diag`, in background work `diagOn(deps, userId)`
 (cached 30 s); new verbose logging belongs behind it. The entry is the `version X` label at the bottom of the expanded sidebar (plain text for
 non-admins; a wrench icon when the sidebar is compact). The page has two sections side by side in its header
 (`?section=`): «Система» (tools) and «Настройки» with tabs (`?tab=`) — a new admin tool or settings tab goes there.

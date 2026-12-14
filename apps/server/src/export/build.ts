@@ -1,3 +1,6 @@
+import { validateContent } from './import.ts';
+import { MAX_ENTRIES, MAX_IMPORT_BYTES, MAX_TOTAL_BYTES, MAX_UNPACKED } from './read.ts';
+import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { TextReader, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter, configure } from '@zip.js/zip.js';
 import {
@@ -5,10 +8,11 @@ import {
   type Dossier, type DossierItem, type ExportDossier, type ExportDossierItem, type ExportImage, type ExportInvestigation,
   type ExportMeta, type ExportRelation, type ExportRequest, type ExportSearch, type Investigation, type Source,
 } from '@ft/shared';
-import { withEdgeSides } from '@ft/shared';
-import { inlineServerMedia } from '../archive/store.ts';
+import { serverMediaRef, withEdgeSides } from '@ft/shared';
+import { openStoredMedia } from '../archive/store.ts';
+import { DocumentBudget } from '../limits.ts';
 import { can } from '../authz.ts';
-import type { Deps } from '../ports.ts';
+import { Conflict, type Deps } from '../ports.ts';
 import { archivePassword } from './password.ts';
 
 // Сборка файла экспорта (формат описан в packages/shared/src/export.ts).
@@ -42,6 +46,8 @@ function decodeDataUrl(url: string): { mime: string; bytes: Buffer } | null {
 interface MediaFile { file: string; mime: string; bytes: Buffer; sha256: string }
 
 class Builder {
+  private stored = new Map<string, ExportImage>();
+  private budget = new DocumentBudget(MAX_IMPORT_BYTES);
   private dossierKeys = new Map<string, string>();
   private dossiers: Dossier[] = [];
   private searchKeys = new Map<string, string>();
@@ -53,6 +59,7 @@ class Builder {
 
   addDossier(d: Dossier): void {
     if (this.dossierKeys.has(d.id)) return;
+    this.budget.include(d);
     this.dossierKeys.set(d.id, `d${this.dossierKeys.size + 1}`);
     this.dossiers.push(d);
   }
@@ -65,7 +72,7 @@ class Builder {
     for (const id of fresh) {
       if (!allowed.has(id)) continue;
       const d = await this.deps.dossiers.get(id);
-      if (d) this.addDossier(d);
+      if (d && can(this.userId, 'read', d)) this.addDossier(d);
     }
   }
 
@@ -80,6 +87,7 @@ class Builder {
       const s = await this.deps.searches.get(id, this.userId);
       if (!s) continue;
       const key = `s${this.searchKeys.size + 1}`;
+      this.budget.include(s);
       this.searchKeys.set(id, key);
       this.searches.push({
         key, section: s.section, kind: s.kind, query: s.query, deep: s.deep, params: s.params, state: s.state,
@@ -91,8 +99,16 @@ class Builder {
   // ---------- Преобразование без идентификаторов базы ----------
 
   image(url: string): ExportImage {
+    if (serverMediaRef(url)) {
+      const image = this.stored.get(url);
+      if (!image) throw new Conflict('MEDIA_FILE_GONE');
+      return image;
+    }
     const data = decodeDataUrl(url);
-    if (!data) return { url };
+    return data ? this.addImage(data) : { url };
+  }
+
+  private addImage(data: { mime: string; bytes: Buffer }): ExportImage {
     const sha256 = createHash('sha256').update(data.bytes).digest('hex');
     let f = this.media.get(sha256);
     if (!f) {
@@ -233,7 +249,19 @@ class Builder {
     const root = this.root!;
     // Порядок важен: досье и снимки уже собраны, ключи известны — теперь преобразуем (картинки копятся в media).
     // Медиафайлы из хранилища сервера идут в файл целиком, как встроенные: адрес хранилища в другой базе ничего не значит.
-    this.dossiers = await Promise.all(this.dossiers.map((d) => inlineServerMedia(this.deps, d)));
+    if (investigation) this.budget.include(investigation);
+    // В ZIP идут исходные байты. Не создаём и не декодируем промежуточные строки base64.
+    for (const d of this.dossiers) {
+      for (const item of d.items) {
+        if (item.type !== 'media') continue;
+        const ref = serverMediaRef(item.url);
+        if (!ref) continue;
+        const got = ref.dossierId === d.id ? await openStoredMedia(this.deps, d.id, ref.fileId) : null;
+        if (!got || got.file.itemId !== item.id) throw new Conflict('MEDIA_FILE_GONE');
+        this.budget.take(got.file.size);
+        this.stored.set(item.url, this.addImage({ mime: got.mime, bytes: await readFile(got.path) }));
+      }
+    }
     const dossiers = this.dossiers.map((d) => this.dossier(d));
     const inv = investigation ? this.investigation(investigation) : null;
     const relations = await this.relations();
@@ -257,11 +285,33 @@ class Builder {
       },
     };
 
+    // Ранее сохранённые данные могли быть созданы по менее строгим правилам.
+    try {
+      validateContent({ meta, dossiers, investigation: inv, relations, searches: this.searches,
+        media: new Map([...this.media.values()].map(m => [m.file, m])), unpackedBytes: 0 });
+    } catch {
+      throw new Conflict('EXPORT_INCOMPATIBLE');
+    }
+    const count = 2 + dossiers.length + Number(!!inv) + Number(!!relations.length) + this.searches.length + this.media.size;
+    const mediaBytes = [...this.media.values()].reduce((n, m) => n + m.bytes.length, 0);
+    const version = `${APP}: файл экспорта, формат v${EXPORT_VERSION}\n`;
+    // Те же ограничения, что у получателя, включая оценку памяти разобранных JSON.
+    const unpacked = new DocumentBudget(MAX_UNPACKED);
+    const retained = new DocumentBudget(MAX_TOTAL_BYTES);
+    new DocumentBudget(MAX_ENTRIES).take(count);
+    unpacked.take(mediaBytes + Buffer.byteLength(version));
+    retained.take(mediaBytes + 3 * Buffer.byteLength(version));
     const writer = new ZipWriter(new Uint8ArrayWriter());
     // Версия формата читается без пароля — по имени файла.
-    await writer.add(`version.v${EXPORT_VERSION}`, new TextReader(`${APP}: файл экспорта, формат v${EXPORT_VERSION}\n`));
+    await writer.add(`version.v${EXPORT_VERSION}`, new TextReader(version));
     const enc = { password: await archivePassword(req.password), encryptionStrength: 3 as const };
-    const json = (path: string, value: unknown) => writer.add(path, new TextReader(JSON.stringify(value, null, 2)), enc);
+    const json = (path: string, value: unknown) => {
+      const text = JSON.stringify(value);
+      const bytes = Buffer.byteLength(text);
+      unpacked.take(bytes);
+      retained.take(3 * bytes);
+      return writer.add(path, new TextReader(text), enc);
+    };
     await json('meta.info', meta);
     for (const d of dossiers) await json(`dossiers/${d.key}.json`, d);
     if (inv) await json(`investigations/${inv.key}.json`, inv);
@@ -271,7 +321,8 @@ class Builder {
       await writer.add(m.file, new Uint8ArrayReader(m.bytes), { ...enc, level: STORED.has(m.mime) ? 0 : 6 });
     }
     const bytes = await writer.close();
-    return { fileName: exportFileName(root.title, root.type), data: Buffer.from(bytes).toString('base64') };
+    new DocumentBudget(MAX_IMPORT_BYTES).take(bytes.length);
+    return { fileName: exportFileName(root.title, root.type), data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64') };
   }
 }
 

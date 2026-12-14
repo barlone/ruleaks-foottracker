@@ -73,6 +73,20 @@ export class PgSearches implements SearchRepo {
       : null;
   }
 
+  async permitsScans(jobId: string, userId: string, ids: string[]) {
+    if (!isUuid(jobId) || !ids.length || !ids.every(isUuid)) return false;
+    const r = await this.db.query(
+      `SELECT 1 FROM search_jobs
+       WHERE id = $1 AND user_id = $2 AND hidden_at IS NULL AND state = 'done'
+         AND section IN ('attr', 'geo') AND NOT deep
+         AND $3::text[] <@ ARRAY(
+           SELECT lower(s #>> '{}') FROM jsonb_path_query(result, '$.job.leaks[*].tuples[*].scans[*]'::jsonpath) AS s
+         )`,
+      [jobId, userId, ids],
+    );
+    return r.rowCount === 1;
+  }
+
   async setSaved(id: string, userId: string, data: unknown) {
     if (!isUuid(id)) return;
     await this.db.query(`UPDATE search_jobs SET saved = $3::jsonb WHERE id = $1 AND user_id = $2`, [

@@ -1,22 +1,22 @@
+import { createHash } from 'node:crypto';
 import {
   DEFAULT_TAG_COLOR, Dossier, DossierItem, EXPORT_LINK_PREFIX, Fact, GraphEdge, GraphNode, Hypothesis, Investigation,
-  TagColor, TagText, newId, normalizeRelationText,
+  TagColor, TagText, serverMediaRef, newId, normalizeRelationText,
   type ExportDossier, type ExportDossierItem, type ExportImage, type ExportInvestigation, type Source,
 } from '@ft/shared';
 import { withEdgeSides } from '@ft/shared';
 import { sameLevelEdges } from '@ft/shared';
 import type { z } from 'zod';
-import { Conflict, type Deps, type DossierContent, type InvestigationContent } from '../ports.ts';
-import { ImportError, type ExportPackage } from './read.ts';
-import { dropDossierStore, dropStored, offloadDossierMedia } from '../archive/store.ts';
+import { CommitUnknown } from '../adapters/postgres/db.ts';
+import { Conflict, VersionConflict, type StoredArchiveFile, type Deps, type DossierContent, type InvestigationContent } from '../ports.ts';
+import { ImportError, MAX_UNPACKED, type ExportPackage } from './read.ts';
+import { discardImportFiles, finishDeletes, offloadDossierMedia, type StoredMedia } from '../archive/store.ts';
 
 // Импорт файла экспорта в базу от имени пользователя. Объекты сопоставляются по сквозному uid среди живых объектов
 // импортирующего: нашёлся — содержимое перезаписывается целиком (видимость и доступы прежние), нет — создаётся
 // новый приватный объект с тем же uid. Теги — из словаря пользователя (недостающие заводятся с цветом из файла),
 // типы связей — так же; снимки поиска — скрытые закреплённые записи истории. Связи между персонами файла
 // у перезаписываемых досье заменяются связями из файла; связи с досье вне файла не трогаются.
-// Импорт не атомарен (каждый объект — своя транзакция), но повторный импорт того же файла его доделает: всё уже
-// созданное найдётся по uid.
 
 /** Что лежит в файле и что из этого уже есть у пользователя (будет перезаписано). */
 export interface ImportPreview {
@@ -31,19 +31,32 @@ export interface ImportPreview {
   relations: number;
   searches: number;
   media: number;
+  mediaBytes: number;
+  removedArchives: { title: string; url: string; at: string; files: string[] }[];
 }
 
 async function matches(deps: Deps, userId: string, pkg: ExportPackage) {
   const dUids = pkg.dossiers.flatMap((d) => d.uid ?? []);
   const iUid = pkg.investigation?.uid;
-  const [ds, is] = await Promise.all([
-    dUids.length ? deps.dossiers.findByUid(userId, dUids) : [],
-    iUid ? deps.investigations.findByUid(userId, [iUid]) : [],
-  ]);
-  return { dossiers: new Map(ds.map((m) => [m.uid, m])), investigation: is[0] ?? null };
+  const ds = dUids.length ? await deps.dossiers.findByUid(userId, dUids) : [];
+  const is = iUid ? await deps.investigations.findByUid(userId, [iUid]) : [];
+  const relations = ds.length > 1 ? await deps.relations.within(ds.map(d => d.id)) : [];
+  return { dossiers: new Map(ds.map((m) => [m.uid, m])), investigation: is[0] ?? null, relations };
 }
 
-export async function previewPackage(deps: Deps, userId: string, pkg: ExportPackage): Promise<ImportPreview> {
+type Matches = Awaited<ReturnType<typeof matches>>;
+export interface ImportPlan { preview: ImportPreview; versions: string }
+
+function versions(m: Matches) {
+  const stamp = (v: { uid: string; id: string; version: number }) => [v.uid, v.id, v.version];
+  // У изменений связей нет общей версии с досье. В план входит и их содержимое.
+  const hash = createHash('sha256');
+  hash.update(JSON.stringify([[...m.dossiers.values()].sort((a, b) => a.uid.localeCompare(b.uid)).map(stamp), m.investigation && stamp(m.investigation)]));
+  for (const r of m.relations) hash.update(JSON.stringify(r));
+  return hash.digest('hex');
+}
+
+export function validateContent(pkg: ExportPackage) {
   // Пробное преобразование с временными id: ошибки содержимого видны до подтверждения, а не посреди записи.
   // Картинки при этом не кодируются (probe): их data URL понадобятся только при записи, а здесь заняли бы
   // ещё ~1,3 размера файла памяти впустую.
@@ -53,14 +66,28 @@ export async function previewPackage(deps: Deps, userId: string, pkg: ExportPack
   if (pkg.investigation) conv.investigationId = newId();
   for (const d of pkg.dossiers) conv.dossier(d);
   if (pkg.investigation) conv.investigation(pkg.investigation);
+}
 
+export async function previewPackage(deps: Deps, userId: string, pkg: ExportPackage): Promise<ImportPlan> {
+  validateContent(pkg);
   const m = await matches(deps, userId, pkg);
   const existing = (uid: string | undefined, map: Map<string, { id: string; title: string }>) => {
     const x = uid ? map.get(uid) : undefined;
     return x ? { id: x.id, title: x.title } : null;
   };
   const inv = pkg.investigation;
-  return {
+  const removedArchives: ImportPreview['removedArchives'] = [];
+  for (const { id, title } of m.dossiers.values()) {
+    const current = await deps.dossiers.get(id);
+    for (const item of current?.items ?? []) {
+      if (item.type !== 'link') continue;
+      for (const a of item.archives ?? []) {
+        const files = a.files.filter(f => f.storeId).map(f => f.name);
+        if (files.length) removedArchives.push({ title, url: item.url, at: a.at, files });
+      }
+    }
+  }
+  const preview: ImportPreview = {
     root: { type: pkg.meta.root.type, title: pkg.meta.root.title },
     author: pkg.meta.author,
     note: pkg.meta.note,
@@ -76,14 +103,46 @@ export async function previewPackage(deps: Deps, userId: string, pkg: ExportPack
       : null,
     relations: pkg.relations.length,
     searches: pkg.searches.length,
-    media: pkg.media.size,
+    media: pkg.media.size, removedArchives,
+    mediaBytes: [...pkg.media.values()].reduce((n, m) => n + m.bytes.length, 0),
   };
+  return { preview, versions: versions(m) };
 }
 
 /** Пишет файл в базу; возвращает корневой объект (на него переходит интерфейс). */
-export async function applyPackage(deps: Deps, userId: string, pkg: ExportPackage): Promise<{ type: 'dossier' | 'investigation'; id: string }> {
+export async function applyPackage(deps: Deps, userId: string, pkg: ExportPackage, plan: Pick<ImportPlan, 'versions'>, uploadId?: string) {
+  const staged: StoredMedia[] = [];
+  const gone: StoredArchiveFile[] = [];
+  const scope = {
+    kind: 'import' as const, ownerId: userId,
+    dossiers: pkg.dossiers.flatMap((d) => d.uid ?? []),
+    investigations: pkg.investigation?.uid ? [pkg.investigation.uid] : [],
+  };
+  let result: Awaited<ReturnType<typeof writePackage>>;
+  try {
+    result = await deps.atomic(scope, async (tx) => {
+      const m = await matches(tx, userId, pkg);
+      if (versions(m) !== plan.versions) throw new VersionConflict(0);
+      const receipt = await writePackage(tx, userId, pkg, m, staged, gone);
+      if (uploadId) {
+        if (!tx.uploads) throw new Error('Missing transactional uploads');
+        await tx.uploads.complete(userId, uploadId, plan.versions, receipt);
+      }
+      return receipt;
+    });
+  } catch (e) {
+    // При неопределённом исходе нельзя удалять файлы потенциально успешного импорта.
+    if (!(e instanceof CommitUnknown)) await discardImportFiles(userId, staged);
+    throw e;
+  }
+  await finishDeletes(deps, gone);
+  return result;
+}
+
+async function writePackage(
+  deps: Deps, userId: string, pkg: ExportPackage, m: Matches, staged: StoredMedia[], gone: StoredArchiveFile[],
+): Promise<{ type: 'dossier' | 'investigation'; id: string }> {
   const conv = new Converter(pkg);
-  const m = await matches(deps, userId, pkg);
 
   // Теги — по тексту из словаря пользователя.
   const dict = new Map((await deps.tags.list(userId)).map((t) => [t.text, t.id]));
@@ -132,27 +191,23 @@ export async function applyPackage(deps: Deps, userId: string, pkg: ExportPackag
     const dossierId = conv.dossierIds.get(d.key)!;
     const { tags, ...converted } = conv.dossier(d);
     // Большие медиафайлы из файла — в хранилище сервера (если у импортирующего есть квота), а не в базу.
-    const { content, stored } = await offloadDossierMedia(deps, userId, dossierId, converted);
-    try {
-      await deps.dossiers.replaceContent(dossierId, { ...content, tagIds: await tagIds(tags) }, userId);
-    } catch (e) {
-      await dropStored(deps, stored).catch(() => {});
-      throw e;
+    // Только файлы прежних элементов, без незаконченных загрузок и параллельных сохранений.
+    if (overwritten.has(dossierId)) {
+      const previous = await deps.dossiers.get(dossierId);
+      const ids = previous?.items.flatMap((i) => {
+        if (i.type === 'link') return (i.archives ?? []).flatMap((a) => a.files.flatMap((f) => f.storeId ?? []));
+        if (i.type === 'media') return serverMediaRef(i.url)?.fileId ?? [];
+        return [];
+      }) ?? [];
+      const own = new Set((await deps.archiveStore.byDossier(dossierId)).filter((f) => f.itemId).map((f) => f.id));
+      if (ids.length) gone.push(...await deps.archiveStore.markDeleting(ids.filter((id) => own.has(id))));
     }
-    // Перезапись заменяет все элементы досье: прежние архивы ссылок и медиафайлы в хранилище сервера больше не нужны.
-    await dropDossierStore(deps, dossierId, undefined, new Set(stored));
+    const content = await offloadDossierMedia(deps, userId, dossierId, converted, staged);
+    await deps.dossiers.replaceContent(dossierId, { ...content, tagIds: await tagIds(tags) }, userId);
   }
 
   // Связи между персонами файла: у перезаписанных досье прежние заменяются файловыми.
-  const inFile = new Set(conv.dossierIds.values());
-  const removed = new Set<string>();
-  for (const id of overwritten) {
-    for (const r of await deps.relations.list(id)) {
-      if (removed.has(r.id) || !inFile.has(r.fromId) || !inFile.has(r.toId)) continue;
-      removed.add(r.id);
-      await deps.relations.remove(r.id);
-    }
-  }
+  for (const r of m.relations) await deps.relations.remove(r.id);
   const persons = new Set(pkg.dossiers.filter((d) => d.kind === 'person').map((d) => d.key));
   let types = await deps.relations.listTypes(userId);
   for (const r of pkg.relations) {
@@ -192,12 +247,19 @@ class Converter {
   investigationId: string | null = null;
 
   /** probe — только проверка: ссылки на картинки сверяются с пакетом, но в data URL не кодируются. */
+  private referencedBytes = 0;
   constructor(private pkg: ExportPackage, private opts: { probe?: boolean } = {}) {}
 
   private image(img: ExportImage): string {
-    if ('url' in img) return img.url;
+    if ('url' in img) {
+      if (serverMediaRef(img.url)) throw new ImportError('BAD_FILE');
+      return img.url;
+    }
     const m = this.pkg.media.get(img.file);
     if (!m) throw new ImportError('BAD_FILE', `нет ${img.file}`);
+    if (!/^(image\/[\w.+-]+|application\/pdf)$/i.test(m.mime)) throw new ImportError('BAD_FILE');
+    this.referencedBytes += m.bytes.length;
+    if (this.referencedBytes > MAX_UNPACKED) throw new ImportError('FILE_TOO_LARGE');
     return `data:${m.mime};base64,${this.opts.probe ? '' : Buffer.from(m.bytes).toString('base64')}`;
   }
 

@@ -3,7 +3,7 @@ import { loadConfig } from '@ft/config';
 
 // Проверка цепочки сканов без браузера и nginx: npm run scans-check -- <uuid скана>
 //   1) хранилище: /health, /scans/<uuid>/meta, /scans/<uuid> (статус, тип, размер, sha256 полученного файла);
-//   2) это приложение: /scans/<uuid> без сессии на [server] host:port — маршрут зарегистрирован, если ответ 401.
+//   2) это приложение: /scans/<jobId>/<uuid> без сессии на [server] host:port — маршрут зарегистрирован, если ответ 401.
 // uuid скана — из адреса картинки в браузере (DevTools → Network) или из строк «scans <uuid> → …» лога.
 
 const cfg = loadConfig();
@@ -59,9 +59,10 @@ if ('res' in img) {
 } else line(false, `хранилище /scans/${id}: ${img.error} · ${img.time}`);
 
 const host = ['0.0.0.0', '::'].includes(cfg.server.host) ? '127.0.0.1' : cfg.server.host;
-const app = await get(`http://${host.includes(':') ? `[${host}]` : host}:${cfg.server.port}/scans/${id}`);
+const path = `/scans/00000000-0000-4000-8000-000000000000/${id}`;
+const app = await get(`http://${host.includes(':') ? `[${host}]` : host}:${cfg.server.port}${path}`);
 if ('res' in app) {
   const st = app.res!.status;
-  const hint = st === 401 ? 'маршрут есть (без сессии — 401, как и должно быть)' : st === 404 ? 'маршрута нет: [scanstore-api] выключен или сервер старой версии' : `неожиданный ответ ${app.res!.headers.get('content-type') ?? ''}`;
-  line(st === 401 || (cfg.auth.mode === 'none' && st === 200), `приложение ${host}:${cfg.server.port}/scans/${id}: ${st} — ${hint} · ${app.time}`);
+  const hint = st === 401 ? 'маршрут есть (без сессии — 401, как и должно быть)' : st === 404 ? 'нет доступа к тестовому поиску либо маршрут выключен' : `неожиданный ответ ${app.res!.headers.get('content-type') ?? ''}`;
+  line(st === 401 || (cfg.auth.mode === 'none' && st === 404), `приложение ${host}:${cfg.server.port}${path}: ${st} — ${hint} · ${app.time}`);
 } else line(false, `приложение ${host}:${cfg.server.port}: ${app.error} (сервер не запущен?)`);

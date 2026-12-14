@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["node"] },
-  "include": ["src"]
+  "compilerOptions": { "types": ["node"], "lib": ["ES2023", "ES2024.Promise"] },
+  "include": ["src", "tests"]
 }

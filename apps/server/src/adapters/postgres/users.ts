@@ -19,19 +19,19 @@ const toUser = (r: UserRow): StoredUser => ({ id: r.id, tgId: r.tg_id, displayNa
 export class PgUsers implements UserRepo {
   constructor(private db: Db) {}
 
-  async upsertByTgId(u: { tgId: string; displayName: string | null; username: string | null }) {
+  async upsertByTgId(u: { tgId: string; displayName: string | null; username?: string | null }) {
     return tx(this.db, async (c) => {
       // @username в Telegram уникален: если он «переехал» к другому, у прежнего владельца он устарел.
       if (u.username) {
         await c.query(`UPDATE users SET username = NULL WHERE lower(username) = lower($1) AND tg_id <> $2`, [u.username, u.tgId]);
       }
-      // Неизвестные имя/ник (null) не затирают записанные раньше: по @username делятся досье.
+      // Отсутствие поля отличается от явного отзыва ника.
       const r = await c.query<{ id: string }>(
         `INSERT INTO users (tg_id, display_name, username, last_seen_at) VALUES ($1, coalesce($2::text, $4::text), $3::text, now())
          ON CONFLICT (tg_id) DO UPDATE
-           SET display_name = coalesce($2::text, users.display_name), username = coalesce($3::text, users.username), last_seen_at = now()
+           SET display_name = coalesce($2::text, users.display_name), username = CASE WHEN $5::boolean THEN $3::text ELSE users.username END, last_seen_at = now()
          RETURNING id`,
-        [u.tgId, u.displayName, u.username, DEFAULT_DISPLAY_NAME],
+        [u.tgId, u.displayName, u.username, DEFAULT_DISPLAY_NAME, u.username !== undefined],
       );
       return { id: r.rows[0]!.id };
     });

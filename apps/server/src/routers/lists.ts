@@ -4,9 +4,9 @@ import { DossierVisibility, LIST_MAX_COLUMNS, LIST_MAX_ROWS, ListCellEdit, ListC
 import { can, roleOf, type Action } from '../authz.ts';
 import type { DataListHead } from '../ports.ts';
 import { listXlsx } from '../xlsx/listBook.ts';
-import { activeProcedure, authedProcedure, router, type Ctx } from '../trpc.ts';
+import { activeProcedure, authedProcedure, exportProcedure, router, type Ctx } from '../trpc.ts';
 import { TagIds, checkTagIds } from './tags.ts';
-import { findRecipient, notifyShared } from '../notify/share.ts';
+import { confirmedRecipient, notifyShared } from '../notify/share.ts';
 import { ShareTargetInput } from '@ft/shared';
 
 // Списки («пакетные операции»): именованные таблицы с типизированными колонками. Доступ — как у досье:
@@ -95,7 +95,7 @@ export const listsRouter = router({
     }),
 
   /** Excel (base64) по списку целиком — всем, кто может его читать. */
-  exportXlsx: authedProcedure.input(z.object({ id: z.string(), timeZone: z.string().max(64) })).mutation(async ({ ctx, input }) => {
+  exportXlsx: exportProcedure.input(z.object({ id: z.string(), timeZone: z.string().max(64) })).mutation(async ({ ctx, input }) => {
     await loadHead(ctx, input.id, 'read');
     const l = await ctx.deps.lists.get(input.id);
     if (!l) throw new TRPCError({ code: 'NOT_FOUND' });
@@ -110,22 +110,22 @@ export const listsRouter = router({
     }),
 
   share: activeProcedure
-    .input(z.object({ id: z.string(), target: ShareTargetInput, role: ShareRole }))
+    .input(z.object({ id: z.string(), target: ShareTargetInput, recipientId: z.string().min(1).max(64), role: ShareRole }))
     .mutation(async ({ ctx, input }) => {
       const l = await loadHead(ctx, input.id, 'manage');
-      const u = await findRecipient(ctx.deps, input.target);
+      const u = await confirmedRecipient(ctx.deps, input.target, input.recipientId);
       if (u.id === l.ownerId) throw new TRPCError({ code: 'BAD_REQUEST', message: 'SELF_SHARE' });
       const prevRole = l.shares.find((s) => s.userId === u.id)?.role ?? null;
       const shares = [...l.shares.filter((s) => s.userId !== u.id), { userId: u.id, displayName: u.displayName, role: input.role }];
-      const next = await ctx.deps.lists.setShares(input.id, shares, ctx.user.id);
-      const out = present(ctx, l.visibility === 'private' ? await ctx.deps.lists.update(input.id, next.version, { visibility: 'shared' }) : next);
+      const next = await ctx.deps.lists.setShares(input.id, shares, ctx.user.id, l.version, true);
+      const out = present(ctx, next);
       await notifyShared(ctx, 'list', input.id, u.id, input.role, prevRole);
       return out;
     }),
 
   unshare: activeProcedure.input(z.object({ id: z.string(), userId: z.string() })).mutation(async ({ ctx, input }) => {
     const l = await loadHead(ctx, input.id, 'manage');
-    return present(ctx, await ctx.deps.lists.setShares(input.id, l.shares.filter((s) => s.userId !== input.userId), ctx.user.id));
+    return present(ctx, await ctx.deps.lists.setShares(input.id, l.shares.filter((s) => s.userId !== input.userId), ctx.user.id, l.version, false));
   }),
 
   remove: activeProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {

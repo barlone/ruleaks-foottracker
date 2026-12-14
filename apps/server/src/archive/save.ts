@@ -1,6 +1,7 @@
 import { newId, type ArchiveChannelRef, type ArchiveFormat, type LinkArchive } from '@ft/shared';
+import { CommitUnknown } from '../adapters/postgres/db.ts';
 import { can } from '../authz.ts';
-import { DriveError, StoreRefused, type ArchiveFile, type Deps } from '../ports.ts';
+import { VersionConflict, DriveError, StoreRefused, type ArchiveFile, type Deps } from '../ports.ts';
 import { ARCHIVE_MIME, archiveFileName } from './names.ts';
 import { StoreOff, dropStored, storeFiles } from './store.ts';
 
@@ -51,6 +52,7 @@ export async function saveArchive(deps: Deps, target: SaveTarget, s: SaveInput, 
   if (!d || !can(s.userId, 'edit', d)) throw new SaveFailed('NO_RIGHTS');
   if (!d.items.some((i) => i.id === s.itemId && i.type === 'link')) throw new SaveFailed('ARCHIVE_LINK_GONE');
 
+  const user = await deps.users.get(s.userId);
   const archiveId = newId();
   const uploads = s.files.map((f) => ({
     format: f.format, name: archiveFileName(s.url, s.at, f.format), mime: ARCHIVE_MIME[f.format], size: f.file.size, sha256: f.sha256, open: () => f.file.open(),
@@ -70,7 +72,6 @@ export async function saveArchive(deps: Deps, target: SaveTarget, s: SaveInput, 
   /** Убрать только что сохранённое: записать в досье не вышло. */
   const undo = () => (target === 'server' ? dropStored(deps, ids) : drive!.trash(s.userId, ids));
 
-  const user = await deps.users.get(s.userId);
   const record: LinkArchive = {
     id: archiveId,
     at: s.at,
@@ -82,16 +83,30 @@ export async function saveArchive(deps: Deps, target: SaveTarget, s: SaveInput, 
     })),
     ...(s.channel ? { channel: { name: s.channel.name, label: s.channel.label } } : {}),
   };
+  const attach = () => deps.atomic({ kind: 'item', id: d.id }, async (tx) => {
+    const fresh = await tx.dossiers.get(d.id);
+    if (!fresh || !can(s.userId, 'edit', fresh)) throw new SaveFailed('NO_RIGHTS');
+    const item = fresh.items.find((i) => i.id === s.itemId);
+    if (item?.type !== 'link' || item.url !== s.url) throw new SaveFailed('ARCHIVE_LINK_GONE');
+    const next = [...(item.archives ?? []), record];
+    await tx.dossiers.updateItem(fresh.id, { ...item, archives: next.slice(-MAX_ARCHIVES) });
+    return next;
+  });
   let all: LinkArchive[];
   try {
-    // Досье перечитывается: пока шло сохранение, его могли править.
-    const fresh = await deps.dossiers.get(s.dossierId);
-    const item = fresh?.items.find((i) => i.id === s.itemId);
-    if (!fresh || !item || item.type !== 'link') throw new SaveFailed('ARCHIVE_LINK_GONE');
-    all = [...(item.archives ?? []), record];
-    await deps.dossiers.updateItem(fresh.id, { ...item, archives: all.slice(-MAX_ARCHIVES) });
+    // В памяти конкурирующая запись прерывает транзакцию. Повторно читаем ссылку без второй загрузки.
+    all = await attach().catch((e) => {
+      if (e instanceof VersionConflict) return attach();
+      throw e;
+    });
   } catch (e) {
-    await undo().catch(() => {});
+    if (e instanceof CommitUnknown) {
+      // Отсутствие ответа на COMMIT ещё не означает откат. Дождаться блокировки и сверить id операции.
+      const exists = await deps.atomic({ kind: 'item', id: d.id }, async (tx) =>
+        (await tx.dossiers.get(d.id))?.items.some((i) => i.type === 'link' && i.archives?.some((a) => a.id === archiveId)));
+      if (exists) return archiveId;
+    }
+    await undo().catch((err) => console.warn('archive: cleanup failed', err));
     throw e;
   }
   // Вытесненные записи. Файлы в хранилище сервера убираются всегда (иначе занимали бы квоту без записи в досье);

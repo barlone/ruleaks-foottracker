@@ -1,3 +1,4 @@
+import { assertPublic } from '../pages/outbound.ts';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, type ArchiveChannelView, type DriveStatusView } from '@ft/shared';
@@ -34,6 +35,17 @@ const enabled = <T>(fn: () => T): T => {
   if (!sa.enabled) throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_DISABLED' });
   return fn();
 };
+
+// Предварительный фильтр. DNS и каждый переход обязан проверять также сам исполнитель захвата.
+export function checkCaptureUrl(url: string) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.username || parsed.password) throw new Error();
+    assertPublic(parsed);
+  } catch {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_QUERY' });
+  }
+}
 
 export const siteArchiveRouter = router({
   /** null — службы нет (кнопок архивации не видно). */
@@ -90,6 +102,7 @@ export const siteArchiveRouter = router({
       if (!can(ctx.user.id, 'edit', d)) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
       const item = d.items.find((i) => i.id === input.itemId);
       if (!item || item.type !== 'link' || !/^https?:\/\//i.test(item.url)) throw new TRPCError({ code: 'NOT_FOUND' });
+      checkCaptureUrl(item.url);
       // Отказ хранилища виден сразу, а не после захвата; поместится ли архив в квоту, станет ясно по его размеру.
       if (input.target === 'server') {
         const st = await storeView(ctx.deps, ctx.user.id);
@@ -116,6 +129,7 @@ export const siteArchiveRouter = router({
       if (!d || !can(ctx.user.id, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
       const item = d.items.find((i) => i.id === input.itemId);
       if (!item || item.type !== 'link' || !/^https?:\/\//i.test(item.url)) throw new TRPCError({ code: 'NOT_FOUND' });
+      checkCaptureUrl(item.url);
       try {
         const channel = await resolveChannel(input.channel);
         return startArchive(ctx.user.id, { dossierId: d.id, itemId: item.id, url: item.url, formats: ['wacz'], preview: true, channel });
@@ -169,13 +183,16 @@ export const siteArchiveRouter = router({
   removeSaved: activeProcedure
     .input(z.object({ dossierId: Id, itemId: Id, archiveId: Id }))
     .mutation(({ ctx, input }) => enabled(async () => {
-      const d = await ctx.deps.dossiers.get(input.dossierId);
-      if (!d || !can(ctx.user.id, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
-      if (!can(ctx.user.id, 'edit', d)) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
-      const item = d.items.find((i) => i.id === input.itemId);
-      const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
-      if (!item || item.type !== 'link' || !record) throw new TRPCError({ code: 'NOT_FOUND' });
-      await ctx.deps.dossiers.updateItem(d.id, { ...item, archives: item.archives!.filter((a) => a.id !== record.id) });
+      const record = await ctx.deps.atomic({ kind: 'item', id: input.dossierId }, async (tx) => {
+        const d = await tx.dossiers.get(input.dossierId);
+        if (!d || !can(ctx.user.id, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
+        if (!can(ctx.user.id, 'edit', d)) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
+        const item = d.items.find((i) => i.id === input.itemId);
+        const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
+        if (!item || item.type !== 'link' || !record) throw new TRPCError({ code: 'NOT_FOUND' });
+        await tx.dossiers.updateItem(d.id, { ...item, archives: item.archives!.filter((a) => a.id !== record.id) });
+        return record;
+      });
       const stored = storeIdsOf(record);
       await dropStored(ctx.deps, stored);
       const onDrive = driveIdsOf(record);

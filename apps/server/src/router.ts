@@ -1,3 +1,4 @@
+import { resolveRecipient } from './notify/share.ts';
 import { router } from './trpc.ts';
 import { authRouter } from './routers/auth.ts';
 import { searchRouter } from './routers/search.ts';
@@ -22,6 +23,7 @@ import { adminRouter } from './routers/admin.ts';
 
 export const appRouter = router({
   auth: authRouter,
+  resolveRecipient,
   settings: settingsRouter,
   search: searchRouter,
   dossiers: dossiersRouter,

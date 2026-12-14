@@ -31,7 +31,7 @@ function App() {
     return client;
   });
   const [trpcClient] = useState(() =>
-    trpc.createClient({ links: [httpBatchLink({ url: '/trpc', fetch: (u, o) => fetch(u, { ...o, credentials: 'include' }) })] }),
+    trpc.createClient({ links: [httpBatchLink({ url: '/trpc', maxItems: 16, maxURLLength: 7600, fetch: (u, o) => fetch(u, { ...o, credentials: 'include' }) })] }),
   );
   return (
     <trpc.Provider client={trpcClient} queryClient={queryClient}>

@@ -58,15 +58,15 @@ export interface FoundScans {
  */
 const META_CHUNK = 100;
 
-export function useFoundScans(leaks: LeakCard[] | null): FoundScans {
+export function useFoundScans(jobId: string | undefined, leaks: LeakCard[] | null): FoundScans {
   const cfg = trpc.scans.config.useQuery(undefined, { staleTime: Infinity });
-  const path = cfg.data?.imagePath ?? null;
+  const path = cfg.data?.imagePath && jobId ? `${cfg.data.imagePath}/${jobId}` : null;
   const raw = useMemo(() => (path && leaks ? scanGroups(leaks) : []), [path, leaks]);
   const ids = useMemo(() => raw.flatMap((g) => g.ids), [raw]);
   // Запрос — GET с id в адресе: частями по META_CHUNK, иначе сотни сканов дали бы слишком длинный адрес (414) или
   // превысили предел процедуры.
   const chunks = useMemo(() => Array.from({ length: Math.ceil(ids.length / META_CHUNK) }, (_, i) => ids.slice(i * META_CHUNK, (i + 1) * META_CHUNK)), [ids]);
-  const parts = trpc.useQueries((q) => chunks.map((part) => q.scans.meta({ ids: part }, { staleTime: Infinity, retry: 1 })));
+  const parts = trpc.useQueries((q) => chunks.map((part) => q.scans.meta({ jobId: jobId!, ids: part }, { staleTime: 0, retry: false })));
   const ready = parts.length > 0 && parts.every((p) => p.data);
   const stamp = parts.map((p) => p.dataUpdatedAt).join(',');
   // eslint-disable-next-line react-hooks/exhaustive-deps

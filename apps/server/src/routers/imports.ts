@@ -1,12 +1,11 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { applyPackage, previewPackage } from '../export/import.ts';
-import { ImportError, readPackage } from '../export/read.ts';
-import { appendChunk, dropUpload, getUpload, uploadBytes } from '../export/uploads.ts';
-import { activeProcedure, router } from '../trpc.ts';
+import { ImportError } from '../export/read.ts';
+import { appendChunk, commitUpload, inspectUpload } from '../export/uploads.ts';
+import { activeProcedure, importsInFlight, router } from '../trpc.ts';
 
 // Импорт файла экспорта: upload (частями) → inspect (пароль, что внутри, что будет перезаписано) → commit.
-// Файл между шагами лежит в памяти сервера (export/uploads.ts).
+// В демо пакеты живут в памяти, с PostgreSQL между запросами храним исходный файл.
 
 /** Ошибки разбора файла — BAD_REQUEST с кодом (BAD_FILE: подробность — после двоеточия). */
 const importProcedure = activeProcedure.use(async ({ next }) => {
@@ -19,33 +18,30 @@ const importProcedure = activeProcedure.use(async ({ next }) => {
   return r;
 });
 
+const importWork = importProcedure.use(({ ctx, next }) => importsInFlight.run(ctx.user.id, () => next()));
+
 const UploadId = z.string().min(1).max(64);
 
 export const importsRouter = router({
   /** Часть файла в base64; первая — без uploadId. Части меньше bodyLimit сервера. */
   upload: importProcedure
     .input(z.object({ uploadId: UploadId.optional(), chunk: z.string().min(1).max(8_000_000) }))
-    .mutation(({ ctx, input }) => ({ uploadId: appendChunk(ctx.user.id, input.uploadId, Buffer.from(input.chunk, 'base64')) })),
-
-  /** Расшифровать и проверить; можно повторять с другим паролем. */
-  inspect: importProcedure
-    .input(z.object({ uploadId: UploadId, password: z.string().max(256) }))
     .mutation(async ({ ctx, input }) => {
-      const u = getUpload(ctx.user.id, input.uploadId);
-      if (!u.pkg) {
-        u.pkg = await readPackage(uploadBytes(u), input.password);
-        u.chunks = [];
-        // В учёте памяти теперь распакованный пакет: его картинки бывают больше сжатого файла.
-        u.size = Math.max(u.size, [...u.pkg.media.values()].reduce((n, m) => n + m.bytes.length, 0));
-      }
-      return previewPackage(ctx.deps, ctx.user.id, u.pkg);
+      const chunk = Buffer.from(input.chunk, 'base64');
+      const uploadId = ctx.deps.uploads
+        ? await ctx.deps.uploads.append(ctx.user.id, input.uploadId, chunk)
+        : appendChunk(ctx.user.id, input.uploadId, chunk);
+      return { uploadId };
     }),
 
-  commit: importProcedure.input(z.object({ uploadId: UploadId })).mutation(async ({ ctx, input }) => {
-    const { pkg } = getUpload(ctx.user.id, input.uploadId);
-    if (!pkg) throw new ImportError('UPLOAD_EXPIRED');
-    // Повторное нажатие не импортирует второй раз.
-    dropUpload(input.uploadId);
-    return applyPackage(ctx.deps, ctx.user.id, pkg);
-  }),
+  /** Расшифровать и проверить; можно повторять с другим паролем. */
+  inspect: importWork
+    .input(z.object({ uploadId: UploadId, password: z.string().max(256) }))
+    .mutation(({ ctx, input }) => ctx.deps.uploads
+      ? ctx.deps.uploads.inspect(ctx.deps, ctx.user.id, input.uploadId, input.password)
+      : inspectUpload(ctx.deps, ctx.user.id, input.uploadId, input.password)),
+
+  commit: importWork.input(z.object({ uploadId: UploadId, password: z.string().max(256).default('') })).mutation(({ ctx, input }) =>
+    ctx.deps.uploads ? ctx.deps.uploads.commit(ctx.deps, ctx.user.id, input.uploadId, input.password)
+      : commitUpload(ctx.deps, ctx.user.id, input.uploadId)),
 });

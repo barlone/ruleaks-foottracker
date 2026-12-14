@@ -342,7 +342,7 @@ export function JobView({
   });
   // Сканы — до ранних return: хуки. Ссылка на leaks стабильна между опросами (structural sharing react-query).
   const scanLeaks = job?.state === 'done' && !job.deep ? ((job.result as { job?: { leaks?: LeakCard[] } } | null)?.job?.leaks ?? null) : null;
-  const scans = useFoundScans(scanLeaks);
+  const scans = useFoundScans(job?.id, scanLeaks);
   // Фильтр по найденным атрибутам: пусто — показывать всё.
   const [fields, setFields] = useState<Set<string>>(new Set());
   // Свёрнутые карточки утечек — по индексу в leaks.

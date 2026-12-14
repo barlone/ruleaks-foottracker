@@ -11,7 +11,7 @@ import { SaveScanDialog } from './SaveScanDialog.tsx';
 import type { FoundScans, Meta } from './foundScans.ts';
 
 // Сканы документов из результатов поиска ([scanstore-api]): в записи утечки ключ scans — uuid сканов,
-// картинку сервер отдаёт по /scans/<uuid> (scans.config.imagePath), подписи — из scans.meta.
+// картинку сервер отдаёт по /scans/<jobId>/<uuid> (scans.config.imagePath), подписи — из scans.meta.
 
 /** Подпись типа документа на текущем языке (вызывать при отрисовке). */
 const doctypeLabel = (type: string | undefined) => t(scanDoctypeLabel(type));

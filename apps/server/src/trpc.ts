@@ -1,9 +1,11 @@
+import { TtlCache } from './ttl-cache.ts';
 import type {} from '@fastify/cookie'; // аугментация типов req.cookies / res.setCookie
 import { initTRPC, TRPCError } from '@trpc/server';
 import type { CreateFastifyContextOptions } from '@trpc/server/adapters/fastify';
 import type { Access, User } from '@ft/shared';
 import { isPollPath, noteActivity } from './activity.ts';
 import { diagLog } from './diag.ts';
+import { Slots } from './limits.ts';
 import { config } from './config.ts';
 import type { Deps } from './ports.ts';
 import { Conflict, VersionConflict } from './ports.ts';
@@ -17,14 +19,17 @@ export interface Ctx {
 }
 
 // Доступ пользователя кэшируется: каждый запрос сайта не должен читать его из базы.
-const accessCache = new Map<string, { access: Access; at: number }>();
+const accessCache = new TtlCache<{ bot: Deps['bot']; access?: Access }>(config.accessCacheMs);
+setInterval(() => accessCache.sweep(), 60_000).unref();
 
 export async function loadAccess(deps: Deps, tgId: string, fresh = false): Promise<Access> {
   const hit = accessCache.get(tgId);
-  if (!fresh && hit && Date.now() - hit.at < config.accessCacheMs) return hit.access;
-  const access = await deps.bot.getAccess(tgId);
-  accessCache.set(tgId, { access, at: Date.now() });
-  return access;
+  if (!fresh && hit?.bot === deps.bot && hit.access) return hit.access;
+  // Запоздалый ответ не должен перезаписать более свежую проверку или вернуть вытесненный ключ.
+  const entry: { bot: Deps['bot']; access?: Access } = { bot: deps.bot };
+  accessCache.set(tgId, entry);
+  entry.access = await deps.bot.getAccess(tgId);
+  return entry.access;
 }
 
 /** Сессия запроса по cookie: sid и пользователь (или null). Нужна и вне tRPC — например, для раздачи тайлов карты. */
@@ -102,6 +107,14 @@ export const authedProcedure = publicProcedure.use(({ ctx, path, next }) => {
     return r;
   });
 });
+
+const exportsInFlight = new Slots(2, 1);
+const packageExports = new Slots(1, 1);
+export const importsInFlight = new Slots(1, 1);
+const scanQueries = new Slots(24, 16);
+export const exportProcedure = authedProcedure.use(({ ctx, next }) => exportsInFlight.run(ctx.user.id, () => next()));
+export const packageProcedure = exportProcedure.use(({ ctx, next }) => packageExports.run(ctx.user.id, () => next()));
+export const scanProcedure = authedProcedure.use(({ ctx, next }) => scanQueries.run(ctx.user.id, () => next()));
 
 /** Нужна активная подписка: поиск и любые изменения. */
 export const activeProcedure = authedProcedure.use(({ ctx, next }) => {

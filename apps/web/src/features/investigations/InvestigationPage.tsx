@@ -173,13 +173,14 @@ export function InvestigationPage() {
       </div>
 
       <ShareDialog
+        key={id} id={id} kind="investigation"
         open={sharing}
         onOpenChange={setSharing}
         visibility={inv.visibility}
         shares={inv.shares}
         allowPublic
         onVisibility={(v) => setVisibility.mutate({ id, version: inv.version, visibility: v })}
-        onShare={(target, role) => share.mutate({ id, target, role })}
+        onShare={(target, recipientId, role) => share.mutate({ id, target, recipientId, role })}
         onUnshare={(userId) => unshare.mutate({ id, userId })}
         error={share.error ? errorText(share.error) : null}
       />

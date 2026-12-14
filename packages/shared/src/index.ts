@@ -1,3 +1,4 @@
+export { GLYPHS, glyphOf, type GlyphId } from './glyphs.ts';
 export * from './domain.ts';
 export * from './settings.ts';
 export * from './itemIdentity.ts';

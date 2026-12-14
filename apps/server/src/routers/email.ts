@@ -8,7 +8,7 @@ import { googleSession } from '../google/account.ts';
 import { allEmailSites } from '../pages/email-sites.ts';
 import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 
-// «Поиск по Email» — GHunt + MOSINT (apps/server/src/email). Запросы делает сервер; задание живёт в памяти
+// «Поиск по Email» — GHunt + MOSINT (apps/server/src/email). Запросы делает сервер; прогресс хранится в памяти
 // (email/jobs.ts), браузер его опрашивает. Раздел выключается флагом [config] email-search: config → null,
 // остальное — EMAIL_DISABLED. Ключи сервисов ([email-search] *-key) в браузер не уходят — только какие части есть.
 
@@ -48,22 +48,26 @@ export const emailRouter = router({
       }
     : null)),
 
-  start: enabledProcedure.input(Start).mutation(({ ctx, input }) => {
+  start: enabledProcedure.input(Start).mutation(async ({ ctx, input }) => {
     try {
-      return startJob(ctx.user.id, parseEmail(input.query)!, opts);
+      return await startJob(ctx.user.id, parseEmail(input.query)!, opts, ctx.deps.transientSearches);
     } catch (e) {
       if (e instanceof EmailBusy) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'EMAIL_BUSY', cause: e });
       throw e;
     }
   }),
 
-  job: authedProcedure.input(z.object({ id: JobId })).query(({ ctx, input }) => {
-    const j = getJob(ctx.user.id, input.id);
+  job: authedProcedure.input(z.object({ id: JobId })).query(async ({ ctx, input }) => {
+    const j = getJob(ctx.user.id, input.id)
+      ?? await ctx.deps.transientSearches?.get<NonNullable<ReturnType<typeof getJob>>>(ctx.user.id, 'email', input.id);
     if (!j) throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
     return j;
   }),
 
   cancel: authedProcedure.input(z.object({ id: JobId })).mutation(({ ctx, input }) => cancelJob(ctx.user.id, input.id)),
 
-  recent: authedProcedure.query(({ ctx }) => recentJobs(ctx.user.id)),
+  recent: authedProcedure.query(({ ctx }) => {
+    const local = recentJobs(ctx.user.id);
+    return ctx.deps.transientSearches?.recent(ctx.user.id, 'email', local) ?? local;
+  }),
 });

@@ -64,6 +64,15 @@ export class PgRelations implements RelationRepo {
     return r.rows.map(toRel);
   }
 
+  async within(ids: string[]) {
+    const lock = 'release' in this.db ? ' FOR UPDATE OF r' : '';
+    const r = await this.db.query<RelRow>(
+      `${REL_SELECT} WHERE r.from_id = ANY($1::uuid[]) AND r.to_id = ANY($1::uuid[]) ORDER BY r.id${lock}`,
+      [ids],
+    );
+    return r.rows.map(toRel);
+  }
+
   async get(id: string) {
     if (!isUuid(id)) return null;
     const r = await this.db.query<RelRow>(`${REL_SELECT} WHERE r.id = $1`, [id]);

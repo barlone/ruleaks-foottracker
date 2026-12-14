@@ -59,8 +59,17 @@ export const isDataUrl = (url: string) => /^data:/i.test(url);
  * без пробелов и управляющих символов. Браузер выбрасывает их из адреса, так что « data:…» или «da\tta:…» он открыл
  * бы как встроенный файл, а в лимиты медиа (mediaBytes) такой адрес не попал бы.
  */
-export const mediaUrlOk = (url: string) =>
-  isDataUrl(url) ? MEDIA_DATA_URL_RE.test(url) : url.length <= MEDIA_URL_MAX && !/[\s\u0000-\u001f\u007f]/.test(url);
+export function mediaUrlOk(url: string): boolean {
+  if (isDataUrl(url)) return MEDIA_DATA_URL_RE.test(url) && url.includes(',');
+  if (serverMediaRef(url)) return true;
+  if (url.length > MEDIA_URL_MAX || !/^https:\/\//i.test(url) || /[\s\\\u0000-\u001f\u007f]/.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return !!parsed.hostname && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
 
 /** Размер встроенного изображения (data URL) в байтах; внешняя ссылка — 0. */
 export function mediaBytes(url: string): number {
@@ -68,9 +77,9 @@ export function mediaBytes(url: string): number {
   const comma = url.indexOf(',');
   if (comma < 0) return 0;
   const body = url.slice(comma + 1);
-  if (!/;base64$/i.test(url.slice(0, comma))) return body.length;
+  if (!/;base64$/i.test(url.slice(0, comma))) return new TextEncoder().encode(body).length;
   const pad = body.endsWith('==') ? 2 : body.endsWith('=') ? 1 : 0;
-  return Math.floor((body.length * 3) / 4) - pad;
+  return Math.max(0, Math.floor((body.length * 3) / 4) - pad);
 }
 
 type WithImages = { type: string; url?: string; thumbUrl?: string; shots?: readonly { url: string }[] };

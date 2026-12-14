@@ -5,15 +5,15 @@ import {
   SnapshotItem, DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, findDuplicate, itemIdentity, itemImages, markDuplicates, mediaBytes, newId, serverMediaRef,
   pairAllowed, type Dossier,
 } from '@ft/shared';
-import { dropDossierStore } from '../archive/store.ts';
+import { dropDossierStore, finishDeletes } from '../archive/store.ts';
 import type { Deps } from '../ports.ts';
 import { can, roleOf, type Action } from '../authz.ts';
 import { exportDossier } from '../export/build.ts';
 import { dossierPdf } from '../pdf/report.ts';
-import { Conflict } from '../ports.ts';
-import { activeProcedure, authedProcedure, router, type Ctx } from '../trpc.ts';
+import { Conflict, VersionConflict } from '../ports.ts';
+import { activeProcedure, authedProcedure, exportProcedure, packageProcedure, router, type Ctx } from '../trpc.ts';
 import { TagIds, checkTagIds } from './tags.ts';
-import { findRecipient, notifyShared } from '../notify/share.ts';
+import { confirmedRecipient, notifyShared } from '../notify/share.ts';
 import { ShareTargetInput } from '@ft/shared';
 
 const omitBase = { id: true, position: true, createdAt: true } as const;
@@ -126,6 +126,25 @@ function checkAttrParent(d: Dossier, item: DossierItem, selfId?: string) {
   if (bad) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_PARENT' });
 }
 
+/** Снимок для проверки прав, лимитов и дубликатов должен совпасть с заблокированной версией. */
+export async function saveItems(deps: Deps, d: Dossier, actor: string, items: DossierItem[], before?: DossierItem) {
+  const result = await deps.atomic({ kind: 'item', id: d.id }, async (tx) => {
+    const current = await tx.dossiers.get(d.id);
+    if (!current || !can(actor, 'edit', current)) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
+    if (current.version !== d.version) throw new VersionConflict(current.version);
+    const media = await checkServerMedia(tx, current, items);
+    const saved = before ? await tx.dossiers.updateItem(d.id, media.items[0]!) : await tx.dossiers.addItems(d.id, media.items, actor);
+    for (const a of media.attach) await tx.archiveStore.attach(a.fileId, a.itemId, d.id);
+    const old = before?.type === 'media' ? serverMediaRef(before.url) : null;
+    const replacement = media.items[0];
+    const retired = old && old.dossierId === d.id && replacement?.type === 'media' && serverMediaRef(replacement.url)?.fileId !== old.fileId
+      ? (await tx.archiveStore.byDossier(d.id, before!.id)).filter((f) => f.id === old.fileId) : [];
+    return { saved, gone: retired.length ? await tx.archiveStore.markDeleting(retired.map((f) => f.id)) : [] };
+  });
+  await finishDeletes(deps, result.gone);
+  return result.saved;
+}
+
 export const dossiersRouter = router({
   list: authedProcedure
     .input(z.object({
@@ -206,9 +225,7 @@ export const dossiersRouter = router({
     if (!items.length) throw new Conflict('DUPLICATE_ITEM');
     checkMediaLimits(d, items);
     for (const i of items) checkAttrParent(d, i);
-    const media = await checkServerMedia(ctx.deps, d, items);
-    const saved = await ctx.deps.dossiers.addItems(input.id, media.items, ctx.user.id);
-    for (const a of media.attach) await ctx.deps.archiveStore.attach(a.fileId, a.itemId);
+    const saved = items.length ? await saveItems(ctx.deps, d, ctx.user.id, items) : d;
     return withRole(ctx, saved);
   }),
 
@@ -221,15 +238,14 @@ export const dossiersRouter = router({
     const { items, skipped } = prepareItems(d, input.items);
     checkMediaLimits(d, items);
     for (const i of items) checkAttrParent(d, i);
-    const media = await checkServerMedia(ctx.deps, d, items);
-    const saved = items.length ? await ctx.deps.dossiers.addItems(input.id, media.items, ctx.user.id) : d;
-    for (const a of media.attach) await ctx.deps.archiveStore.attach(a.fileId, a.itemId);
+    const saved = items.length ? await saveItems(ctx.deps, d, ctx.user.id, items) : d;
     return { ...withRole(ctx, saved), skipped };
   }),
 
   updateItem: activeProcedure.input(z.object({ id: z.string(), item: DossierItem })).mutation(async ({ ctx, input }) => {
     const d = await load(ctx, input.id, 'edit');
     const before = d.items.find((i) => i.id === input.item.id);
+    if (!before || before.type !== input.item.type) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_ID' });
     // Значение не менялось — не дубликат: старые повторы, появившиеся до этой проверки, можно править.
     if (before && itemIdentity(before) !== itemIdentity(input.item) && findDuplicate(d.items, input.item)) {
       throw new Conflict('DUPLICATE_ITEM');
@@ -238,16 +254,7 @@ export const dossiersRouter = router({
     checkAttrParent(d, input.item, input.item.id);
     // Архивы ссылки остаются те, что записал сервер.
     const linked = input.item.type === 'link' ? { ...withoutArchives(input.item), archives: before?.type === 'link' ? before.archives : undefined } : input.item;
-    const media = await checkServerMedia(ctx.deps, d, [linked]);
-    const item = media.items[0]!;
-    const saved = await ctx.deps.dossiers.updateItem(input.id, item);
-    for (const a of media.attach) await ctx.deps.archiveStore.attach(a.fileId, a.itemId);
-    // Медиафайл заменён: прежний файл этого элемента в хранилище сервера больше не нужен.
-    if (before?.type === 'media' && item.type === 'media' && before.url !== item.url && serverMediaRef(before.url)) {
-      const now = serverMediaRef(item.url);
-      await dropDossierStore(ctx.deps, input.id, item.id, new Set(now ? [now.fileId] : []));
-    }
-    return withRole(ctx, saved);
+    return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, [linked], before));
   }),
 
   removeItem: activeProcedure.input(z.object({ id: z.string(), itemId: z.string() })).mutation(async ({ ctx, input }) => {
@@ -279,32 +286,32 @@ export const dossiersRouter = router({
 
   /** Поделиться с исследователем по @username или Telegram ID (parseShareTarget). */
   share: activeProcedure
-    .input(z.object({ id: z.string(), target: ShareTargetInput, role: ShareRole }))
+    .input(z.object({ id: z.string(), target: ShareTargetInput, recipientId: z.string().min(1).max(64), role: ShareRole }))
     .mutation(async ({ ctx, input }) => {
       const d = await load(ctx, input.id, 'manage');
-      const u = await findRecipient(ctx.deps, input.target);
+      const u = await confirmedRecipient(ctx.deps, input.target, input.recipientId);
       if (u.id === d.ownerId) throw new TRPCError({ code: 'BAD_REQUEST', message: 'SELF_SHARE' });
       const prevRole = d.shares.find((s) => s.userId === u.id)?.role ?? null;
       const shares = [...d.shares.filter((s) => s.userId !== u.id), { userId: u.id, displayName: u.displayName, role: input.role }];
-      const next = await ctx.deps.dossiers.setShares(input.id, shares, ctx.user.id);
-      const out = withRole(ctx, d.visibility === 'private' ? await ctx.deps.dossiers.update(input.id, next.version, { visibility: 'shared' }) : next);
+      const next = await ctx.deps.dossiers.setShares(input.id, shares, ctx.user.id, d.version, true);
+      const out = withRole(ctx, next);
       await notifyShared(ctx, 'dossier', input.id, u.id, input.role, prevRole);
       return out;
     }),
 
   unshare: activeProcedure.input(z.object({ id: z.string(), userId: z.string() })).mutation(async ({ ctx, input }) => {
     const d = await load(ctx, input.id, 'manage');
-    return withRole(ctx, await ctx.deps.dossiers.setShares(input.id, d.shares.filter((s) => s.userId !== input.userId), ctx.user.id));
+    return withRole(ctx, await ctx.deps.dossiers.setShares(input.id, d.shares.filter((s) => s.userId !== input.userId), ctx.user.id, d.version, false));
   }),
 
   /** Файл экспорта (ZIP, base64) — всем, кто может читать досье; мутация, чтобы пароль не попал в URL. */
-  exportFile: authedProcedure.input(ExportRequest).mutation(async ({ ctx, input }) => {
+  exportFile: packageProcedure.input(ExportRequest).mutation(async ({ ctx, input }) => {
     const d = await load(ctx, input.id, 'read');
     return exportDossier(ctx.deps, ctx.user.id, d, input);
   }),
 
   /** PDF-отчёт (base64); пароль — шифрование самого PDF. */
-  exportPdf: authedProcedure.input(PdfRequest).mutation(async ({ ctx, input }) => {
+  exportPdf: exportProcedure.input(PdfRequest).mutation(async ({ ctx, input }) => {
     const d = await load(ctx, input.id, 'read');
     return dossierPdf(ctx.deps, ctx.user.id, d, input);
   }),

@@ -8,9 +8,9 @@ import { badParentNodes, sameLevelEdges } from '@ft/shared';
 import { can, roleOf, type Action } from '../authz.ts';
 import { exportInvestigation } from '../export/build.ts';
 import { investigationPdf } from '../pdf/report.ts';
-import { activeProcedure, authedProcedure, publicProcedure, router, type Ctx } from '../trpc.ts';
+import { activeProcedure, authedProcedure, exportProcedure, packageProcedure, publicProcedure, router, type Ctx } from '../trpc.ts';
 import { TagIds, checkTagIds } from './tags.ts';
-import { findRecipient, notifyShared } from '../notify/share.ts';
+import { confirmedRecipient, notifyShared } from '../notify/share.ts';
 import { ShareTargetInput } from '@ft/shared';
 
 async function load(ctx: Ctx, id: string, action: Action): Promise<Investigation> {
@@ -142,32 +142,32 @@ export const investigationsRouter = router({
     }),
 
   share: activeProcedure
-    .input(z.object({ id: z.string(), target: ShareTargetInput, role: ShareRole }))
+    .input(z.object({ id: z.string(), target: ShareTargetInput, recipientId: z.string().min(1).max(64), role: ShareRole }))
     .mutation(async ({ ctx, input }) => {
       const inv = await load(ctx, input.id, 'manage');
-      const u = await findRecipient(ctx.deps, input.target);
+      const u = await confirmedRecipient(ctx.deps, input.target, input.recipientId);
       if (u.id === inv.ownerId) throw new TRPCError({ code: 'BAD_REQUEST', message: 'SELF_SHARE' });
       const prevRole = inv.shares.find((s) => s.userId === u.id)?.role ?? null;
       const shares = [...inv.shares.filter((s) => s.userId !== u.id), { userId: u.id, displayName: u.displayName, role: input.role }];
-      const next = await ctx.deps.investigations.setShares(input.id, shares, ctx.user.id);
-      const out = present(ctx, inv.visibility === 'private' ? await ctx.deps.investigations.update(input.id, next.version, { visibility: 'shared' }) : next);
+      const next = await ctx.deps.investigations.setShares(input.id, shares, ctx.user.id, inv.version, true);
+      const out = present(ctx, next);
       await notifyShared(ctx, 'investigation', input.id, u.id, input.role, prevRole);
       return out;
     }),
 
   unshare: activeProcedure.input(z.object({ id: z.string(), userId: z.string() })).mutation(async ({ ctx, input }) => {
     const inv = await load(ctx, input.id, 'manage');
-    return present(ctx, await ctx.deps.investigations.setShares(input.id, inv.shares.filter((s) => s.userId !== input.userId), ctx.user.id));
+    return present(ctx, await ctx.deps.investigations.setShares(input.id, inv.shares.filter((s) => s.userId !== input.userId), ctx.user.id, inv.version, false));
   }),
 
   /** Файл экспорта (ZIP, base64): досье узлов — только те, что экспортирующий может читать. */
-  exportFile: authedProcedure.input(ExportRequest).mutation(async ({ ctx, input }) => {
+  exportFile: packageProcedure.input(ExportRequest).mutation(async ({ ctx, input }) => {
     const inv = await load(ctx, input.id, 'read');
     return exportInvestigation(ctx.deps, ctx.user.id, inv, input);
   }),
 
   /** PDF-отчёт (base64): досье узлов — только те, что пользователь может читать. */
-  exportPdf: authedProcedure.input(PdfRequest).mutation(async ({ ctx, input }) => {
+  exportPdf: exportProcedure.input(PdfRequest).mutation(async ({ ctx, input }) => {
     const inv = await load(ctx, input.id, 'read');
     return investigationPdf(ctx.deps, ctx.user.id, inv, input);
   }),

@@ -7,6 +7,7 @@ import type { Deps, ScanMeta } from '../ports.ts';
 import { withEmoji } from './emoji.ts';
 import { pdfImageKind } from './images.ts';
 import { clean } from './markdown.ts';
+import { DocumentBudget } from '../limits.ts';
 import { Report } from './report.ts';
 import { MINT } from './theme.ts';
 
@@ -146,12 +147,13 @@ async function eachLimited(ids: string[], fn: (id: string) => Promise<void>) {
   }));
 }
 
-async function scansSection(deps: Deps, leaks: LeakCard[]): Promise<Content[]> {
+async function scansSection(deps: Deps, userId: string, jobId: string, leaks: LeakCard[]): Promise<Content[]> {
   const store = deps.scans;
   const all = [...new Set(leaks.flatMap((c) => (c.tuples ?? []).flatMap((t) => (t.scans ?? []).map((s) => s.toLowerCase()))))].filter(isUuid);
-  if (!store || !all.length) return [];
+  if (!store || !all.length || !(await deps.searches.permitsScans(jobId, userId, all))) return [];
   const meta = new Map<string, ScanMeta | null>();
   const images = new Map<string, string>();
+  const budget = new DocumentBudget();
   let failed = 0;
   try {
     await eachLimited(all, async (id) => void meta.set(id, await store.meta(id)));
@@ -168,7 +170,22 @@ async function scansSection(deps: Deps, leaks: LeakCard[]): Promise<Content[]> {
         failed++;
         return;
       }
-      const buf = Buffer.from(await new Response(img.body).arrayBuffer());
+      const reader = img.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let bytes = 0;
+      try {
+        for (;;) {
+          const part = await reader.read();
+          if (part.done) break;
+          bytes += part.value.length;
+          if (bytes > SCAN_MAX_BYTES) throw new Error('SCAN_SIZE');
+          budget.take(part.value.length);
+          chunks.push(part.value);
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      const buf = Buffer.concat(chunks);
       // pdfkit понимает только JPEG и PNG; битая картинка не должна сорвать весь отчёт.
       const kind = pdfImageKind(buf);
       if (buf.length > SCAN_MAX_BYTES || !kind) {
@@ -224,7 +241,7 @@ export async function attrSearchPdf(deps: Deps, userId: string, job: SearchJob, 
   const title = `${sectionTitle(job)}: ${job.query}`;
 
   const body: Content[] = [{ text: clean(title), style: 'h1', margin: [0, 0, 0, 8] }];
-  if (o.scans) body.push(...(await scansSection(deps, p.scanLeaks)));
+  if (o.scans) body.push(...(await scansSection(deps, userId, job.id, p.scanLeaks)));
   if (p.deep) body.push(...deepCards(p.rows, p.byId));
   else body.push(...p.leaks.map((c) => leakCard(c, o.landscape)));
   if (p.deep ? !p.rows.length : !p.leaks.length) body.push({ text: job.result ? 'Нет значений для выгрузки' : 'Ничего не найдено', style: 'muted' });

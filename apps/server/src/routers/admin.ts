@@ -162,8 +162,8 @@ export const adminRouter = router({
   config: authedProcedure.query(async ({ ctx }) => {
     if (!(await isAdmin(ctx.deps, ctx.user.id))) return null;
     // messaging — есть ли очередь бота-компаньона (в соло-режимах бота нет).
-    // archiveStore — есть ли служба архивации (вкладка «Хранилище архивов» в настройках).
-    return { activity: ctx.deps.activity !== null, messaging: ctx.deps.notifier !== null, archiveStore: ctx.deps.siteArchive !== null };
+    // Управление квотами доступно и без службы захвата страниц.
+    return { activity: ctx.deps.activity !== null, messaging: ctx.deps.notifier !== null, archiveStore: storeEnabled() };
   }),
 
   /** Последняя активность пользователей (user_activity), недавние первыми. Только имена процедур, без входа запросов. */

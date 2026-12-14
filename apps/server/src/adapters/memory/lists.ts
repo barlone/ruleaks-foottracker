@@ -125,10 +125,12 @@ export class MemoryLists implements DataListRepo {
     return touch(l);
   }
 
-  async setShares(id: string, shares: Share[]) {
+  async setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean) {
     const l = this.must(id);
+    if (l.ownerId !== actorId) throw new Error('NOT_FOUND');
+    bump(l, expected);
     l.shares = clone(shares);
-    bump(l);
+    if (publish && l.visibility === 'private') l.visibility = 'shared';
     return this.out(l);
   }
 

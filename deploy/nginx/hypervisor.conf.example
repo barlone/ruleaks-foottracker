@@ -10,13 +10,16 @@
 # ===================================================================================================================
 
 server {
+    # В http {} подключить foottracker-logging.conf. Стандартный error_log содержит адрес запроса.
+    access_log /var/log/nginx/dsstalker.access.log ft_safe;
+    error_log /dev/null crit;
         listen                      <внешний IP>:443 ssl;
         server_name                 dsstalker.online;
         http2                       on;
         server_tokens               off;
         keepalive_timeout           60;
 
-        # nginx в LXC сам ограничивает тело запроса 16 МБ (импорт, воркеры); больше здесь пропускать незачем.
+        # Отдельный предел для медиазагрузок ниже.
         client_max_body_size        16m;
 
         # --- Адрес клиента -----------------------------------------------------------------------------------------
@@ -58,11 +61,16 @@ server {
         # Ответы потоком, без временных файлов: PDF/WACZ из досье не оседают на диске гипервизора.
         proxy_buffering             off;
 
-        # Ввод query-процедур tRPC — в строке запроса (что искали, id досье): в журнал гипервизора не писать,
-        # как и в LXC (README, «Журнал доступа»).
+        location /user-files/ {
+            proxy_pass              http://<IP LXC>:8080;
+            client_max_body_size    26m;
+            proxy_request_buffering off;
+            proxy_read_timeout      300s;
+        }
+
         location /trpc/ {
             proxy_pass              http://<IP LXC>:8080;
-            access_log              off;
+            client_max_body_size    16m;
         }
 
         # Архивы страниц (PDF, WACZ — десятки МБ) и подключение Google Диска.
@@ -82,8 +90,6 @@ server {
             proxy_pass              http://<IP LXC>:8080;
         }
 
-        access_log                  /var/log/nginx/dsstalker.access.log;
-        error_log                   /var/log/nginx/dsstalker.error.log;
 
         ssl_certificate             /etc/letsencrypt/live/dsstalker.online/fullchain.pem;
         ssl_certificate_key         /etc/letsencrypt/live/dsstalker.online/privkey.pem;
@@ -99,6 +105,9 @@ server {
 # ===================================================================================================================
 
 server {
+    # В http {} подключить foottracker-logging.conf. Стандартный error_log содержит адрес запроса.
+    access_log /var/log/nginx/dsstalker.access.log ft_safe;
+    error_log /dev/null crit;
     listen                      <внешний IP>:443 ssl default_server;
     server_name                 _;
     ssl_reject_handshake        on;

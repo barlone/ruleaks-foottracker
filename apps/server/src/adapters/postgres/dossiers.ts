@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Dossier, DossierItem, DossierSummary, Share, Tag } from '@ft/shared';
 import { isUuid } from '@ft/shared';
 import type { DossierContent, DossierHead, DossierPatch, DossierRepo, ListFilter, Scope, UidMatch } from '../../ports.ts';
-import { json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, mustUuid, newObjectId, notFound, tx, type Db, type Tx } from './db.ts';
+import { json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, mustUuid, newObjectId, notFound, reads, tx, type Db, type Tx } from './db.ts';
 
 // Досье в PostgreSQL: dossiers + dossier_items (тело элемента — jsonb data по типу), dossier_members,
 // dossier_shares, media. Удаление мягкое (deleted_at).
@@ -158,18 +158,18 @@ export class PgDossiers implements DossierRepo {
       )
     ).rows[0];
     if (!d) return null;
-    const [items, shares, members] = await Promise.all([
-      this.db.query<ItemRow>(
+    const [items, shares, members] = await reads(this.db, [
+      () => this.db.query<ItemRow>(
         `SELECT id, type, data, source, position, media_id, created_at FROM dossier_items
          WHERE dossier_id = $1 ORDER BY position, created_at`,
         [id],
       ),
-      this.db.query<{ user_id: string; display_name: string; role: Share['role'] }>(
+      () => this.db.query<{ user_id: string; display_name: string; role: Share['role'] }>(
         `SELECT s.user_id, u.display_name, s.role FROM dossier_shares s JOIN users u ON u.id = s.user_id
          WHERE s.dossier_id = $1 ORDER BY s.created_at`,
         [id],
       ),
-      this.db.query<{ member_id: string }>(
+      () => this.db.query<{ member_id: string }>(
         `SELECT m.member_id FROM dossier_members m JOIN dossiers x ON x.id = m.member_id AND x.deleted_at IS NULL
          WHERE m.group_id = $1 ORDER BY m.position, x.title`,
         [id],
@@ -208,7 +208,7 @@ export class PgDossiers implements DossierRepo {
 
   async findByUid(ownerId: string, uids: string[]): Promise<UidMatch[]> {
     const r = await this.db.query<UidMatch>(
-      `SELECT id, uid, title FROM dossiers WHERE owner_id = $1 AND uid = ANY($2::uuid[]) AND deleted_at IS NULL`,
+      `SELECT id, uid, title, version FROM dossiers WHERE owner_id = $1 AND uid = ANY($2::uuid[]) AND deleted_at IS NULL`,
       [ownerId, uids.filter(isUuid)],
     );
     return r.rows;
@@ -331,9 +331,11 @@ export class PgDossiers implements DossierRepo {
     return this.reload(id);
   }
 
-  async setShares(id: string, shares: Share[], actorId: string) {
+  async setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean) {
     await tx(this.db, async (c) => {
-      await lockAndBump(c, 'dossiers', id);
+      const { ownerId } = await lockAndBump(c, 'dossiers', id, expected);
+      if (ownerId !== actorId) notFound();
+      if (publish) await c.query(`UPDATE dossiers SET visibility = 'shared' WHERE id = $1 AND visibility = 'private'`, [id]);
       await c.query(`DELETE FROM dossier_shares WHERE dossier_id = $1`, [id]);
       const valid = shares.filter((s) => isUuid(s.userId));
       if (valid.length) {

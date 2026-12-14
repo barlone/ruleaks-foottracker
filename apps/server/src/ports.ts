@@ -233,6 +233,7 @@ export interface DriveStorage {
  * reserved — место занято, файл ещё пишется; stored — записан.
  */
 export interface StoredArchiveFile {
+  tempOwner?: string | null;
   id: string;
   ownerId: string;
   kind: 'archive' | 'media';
@@ -279,14 +280,17 @@ export interface ArchiveStoreRepo {
    * Занять место под файлы одного архива: проверка квоты владельца и общего предела и вставка строк reserved — под
    * одной блокировкой, чтобы два сохранения разом не превысили квоту. Места нет — StoreRefused.
    */
-  reserve(files: Array<Omit<StoredArchiveFile, 'state' | 'createdAt'>>): Promise<void>;
+  reserve(files: Array<Omit<StoredArchiveFile, 'state' | 'createdAt'>>, diskFree?: () => Promise<number>): Promise<void>;
+  describeMedia(id: string, file: Pick<StoredArchiveFile, 'format' | 'mime' | 'sha256'>): Promise<void>;
   /** Файлы записаны: reserved → stored. */
   commit(ids: string[]): Promise<void>;
   get(id: string): Promise<StoredArchiveFile | null>;
   /** Убрать строки (место освобождается); ответ — убранные строки. */
   remove(ids: string[]): Promise<StoredArchiveFile[]>;
   /** Медиафайл привязан к элементу досье (элемент создан или сохранён с адресом этого файла). */
-  attach(id: string, itemId: string): Promise<void>;
+  attach(id: string, itemId: string, dossierId: string): Promise<void>;
+  markDeleting(ids: string[], before?: Date, reserved?: boolean): Promise<StoredArchiveFile[]>;
+  pendingDeletes(): Promise<StoredArchiveFile[]>;
   /** Медиафайлы, так и не привязанные к элементу досье (окно закрыли после загрузки), созданные раньше before. */
   unattached(before: Date): Promise<StoredArchiveFile[]>;
   /** Файлы досье (всего или одного элемента) — чтобы убрать их вместе с досье или элементом. */
@@ -301,8 +305,8 @@ export interface ArchiveStoreRepo {
 export const DEFAULT_DISPLAY_NAME = 'Пользователь бота';
 
 export interface UserRepo {
-  /** null в displayName / username — не менять то, что уже записано (новому пользователю — имя-заглушка). */
-  upsertByTgId(u: { tgId: string; displayName: string | null; username: string | null }): Promise<{ id: string }>;
+  /** username не передан — оставить, null — удалить. displayName = null оставляет прежнее имя. */
+  upsertByTgId(u: { tgId: string; displayName: string | null; username?: string | null }): Promise<{ id: string }>;
   get(id: string): Promise<Omit<User, 'access'> | null>;
   findByUsername(username: string): Promise<Omit<User, 'access' | 'settings'> | null>;
   findByTgId(tgId: string): Promise<Omit<User, 'access' | 'settings'> | null>;
@@ -366,6 +370,8 @@ export interface SearchJobInternals {
 }
 
 export interface SearchRepo {
+  /** Только снимок ответа шлюза в собственной видимой истории. Импорт и правленая копия не выдают прав. */
+  permitsScans(jobId: string, userId: string, ids: string[]): Promise<boolean>;
   create(job: Omit<SearchJob, 'id'> & SearchJobInternals): Promise<SearchJob>;
   /** savedResult — сохранённые для редактирования данные (правленая копия result); null — их нет. */
   get(id: string, userId: string): Promise<(SearchJob & SearchJobInternals & { savedResult: unknown }) | null>;
@@ -419,6 +425,8 @@ export interface RelationRepo {
   removeType(userId: string, id: string): Promise<void>;
   /** Связи, где досье — любая из сторон. */
   list(dossierId: string): Promise<DossierRelation[]>;
+  /** Связи внутри заменяемого набора. При подтверждении импорта блокируются до фиксации. */
+  within(ids: string[]): Promise<DossierRelation[]>;
   get(id: string): Promise<DossierRelation | null>;
   /**
    * Связь типа typeId между досье dossierId и otherId. Пояснения — с точки зрения каждой стороны:
@@ -438,6 +446,7 @@ export type InvestigationPatch = Partial<Pick<Investigation, 'title' | 'descript
 
 /** Объект по сквозному uid среди живых объектов владельца (импорт: есть ли уже копия). */
 export interface UidMatch {
+  version: number;
   id: string;
   uid: string;
   title: string;
@@ -473,7 +482,7 @@ export interface DossierRepo {
   updateItem(id: string, item: DossierItem): Promise<Dossier>;
   removeItem(id: string, itemId: string): Promise<Dossier>;
   reorderItems(id: string, orderedIds: string[]): Promise<Dossier>;
-  setShares(id: string, shares: Share[], actorId: string): Promise<Dossier>;
+  setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean): Promise<Dossier>;
   remove(id: string): Promise<void>;
 }
 
@@ -491,7 +500,7 @@ export interface InvestigationRepo {
   removeFact(id: string, factId: string): Promise<Investigation>;
   upsertHypothesis(id: string, h: Hypothesis, actorId: string): Promise<Investigation>;
   removeHypothesis(id: string, hId: string): Promise<Investigation>;
-  setShares(id: string, shares: Share[], actorId: string): Promise<Investigation>;
+  setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean): Promise<Investigation>;
   remove(id: string): Promise<void>;
 }
 
@@ -526,7 +535,7 @@ export interface DataListRepo {
   /** Правка ячеек; несуществующие строки и колонки пропускаются. */
   setCells(id: string, edits: ListCellEdit[]): Promise<DataListStamp>;
   removeRows(id: string, rowIds: string[]): Promise<DataListStamp>;
-  setShares(id: string, shares: Share[], actorId: string): Promise<DataList>;
+  setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean): Promise<DataList>;
   remove(id: string): Promise<void>;
 }
 
@@ -692,7 +701,19 @@ export interface WorkerRepo {
   online(ownerId: string, capability: string, withinMs: number): Promise<boolean>;
 }
 
+export type WriteScope =
+  | { kind: 'import'; ownerId: string; dossiers: string[]; investigations: string[] }
+  | { kind: 'item'; id: string }
+  | { kind: 'lists'; ids: string[]; userId: string; enqueue?: boolean };
+
 export interface Deps {
+  transientSearches?: import('./adapters/postgres/transient-searches.ts').TransientSearches;
+  uploads?: import('./adapters/postgres/uploads.ts').PgUploads;
+  pairings: import('./adapters/worker-pairings.ts').WorkerPairings | import('./adapters/worker-pairings.ts').PgWorkerPairings;
+  authGuard: import('./auth-guard.ts').AuthGuard;
+  close?: () => Promise<void>;
+  /** Репозитории внутри callback используют одну транзакцию. */
+  atomic<T>(scope: WriteScope, work: (d: Deps) => Promise<T>): Promise<T>;
   /** При [config] auth = none | password-sha256 — SoloBridge (без бота, подписка не проверяется). */
   bot: BotBridge;
   /** Уведомления через бота; в соло-режимах бота нет — null. */

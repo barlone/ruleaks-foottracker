@@ -26,7 +26,7 @@ const SECTIONS = [
 
 const SETTINGS_TABS = [
   { id: 'vk-tokens', label: 'Нативные токены API VK', icon: KeyRound },
-  // Только при включённой службе архивации ([config] site-archive).
+  // При включённом файловом хранилище ([userstorage] store-dir).
   { id: 'archive-store', label: 'Хранилище файлов', icon: HardDrive },
 ] as const;
 

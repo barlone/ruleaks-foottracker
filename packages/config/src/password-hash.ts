@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { hashPassword } from './password.ts';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface, type Interface } from 'node:readline';
@@ -7,7 +7,7 @@ import { parse } from 'ini';
 import { findConfig } from './index.ts';
 import { setIniValue } from './ini-edit.ts';
 
-// npm run password-hash — sha256 пароля записывается в config.ini: [config] password-sha256.
+// npm run password-hash — scrypt-хеш пароля записывается в config.ini: [config] password-sha256.
 // В терминале пароль вводится без эха (дважды), затем можно сразу включить auth = password-sha256;
 // без терминала пароль — первая строка stdin. Нет config.ini — он создаётся из config.example.ini.
 // --print — только вывести строку для конфига, файл не трогать.
@@ -48,7 +48,8 @@ async function readPassword(): Promise<string> {
 
 const password = await readPassword();
 if (!password) fail('Пустой пароль');
-const hash = createHash('sha256').update(password, 'utf8').digest('hex');
+if (password.length > 1024) fail('Пароль длиннее 1024 символов');
+const hash = await hashPassword(password);
 
 if (printOnly) {
   rl?.close();

@@ -2,7 +2,6 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { isUuid, newId } from '@ft/shared';
-import { workerPairings } from './adapters/worker-pairings.ts';
 import { appConfig } from './config.ts';
 import type { Deps, WorkerRecord } from './ports.ts';
 import { RemoteTasks } from './tasks/remote.ts';
@@ -30,9 +29,6 @@ export const WORKER_API_PATH = '/worker/v1';
 const BEAT_MS = 20_000;
 /** Отметка «на связи» пишется в базу не чаще этого (воркер обращается каждые секунды). */
 const SEEN_EVERY_MS = 15_000;
-/** Неудачные привязки: с одного адреса и всего по серверу — в минуту. Код — 59 бит, подбор не светит и так. */
-const PAIR_FAILS_PER_IP = 5;
-const PAIR_FAILS_TOTAL = 30;
 
 const Boot = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const Info = z.object({
@@ -58,9 +54,6 @@ export function registerWorkerApi(app: FastifyInstance, deps: Deps, steps: reado
   const log = (m: string) => app.log.info(m);
   const remote = new RemoteTasks(deps, steps, log);
 
-  // Неудачные привязки за последнюю минуту: адрес → число; '' — по всему серверу.
-  let pairFails = new Map<string, number>();
-  setInterval(() => (pairFails = new Map()), 60_000).unref();
   const seenAt = new Map<string, number>();
 
   const refuse = (reply: FastifyReply, status: number, error: string) =>
@@ -101,17 +94,16 @@ export function registerWorkerApi(app: FastifyInstance, deps: Deps, steps: reado
 
   app.post(`${WORKER_API_PATH}/pair`, async (req, reply) => {
     if (fromBrowser(req)) return refuse(reply, 403, 'NOT_A_WORKER');
-    if ((pairFails.get(req.ip) ?? 0) >= PAIR_FAILS_PER_IP || (pairFails.get('') ?? 0) >= PAIR_FAILS_TOTAL) {
-      return refuse(reply, 429, 'TOO_MANY_ATTEMPTS');
-    }
     const b = body(PairBody, req, reply);
     if (!b) return;
-    const pairing = workerPairings.consume(b.code);
+    const attempt = await deps.authGuard.reserve('pair', req.ip);
+    if (!attempt) return refuse(reply, 429, 'TOO_MANY_ATTEMPTS');
+    const pairing = await deps.pairings.consume(b.code);
     if (!pairing) {
-      for (const k of [req.ip, '']) pairFails.set(k, (pairFails.get(k) ?? 0) + 1);
       req.log.warn(`воркер: привязка с ${req.ip} отклонена — код не найден или истёк`);
       return refuse(reply, 403, 'BAD_CODE');
     }
+    await deps.authGuard.release('pair', attempt);
     const secret = randomBytes(32).toString('base64url');
     const worker = await deps.workers.create({
       id: newId(), ownerId: pairing.ownerId, name: b.name, secretHash: sha256(secret).toString('hex'), createdBy: pairing.createdBy,

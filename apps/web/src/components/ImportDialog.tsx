@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { AlertTriangle, FileUp } from 'lucide-react';
-import { EXPORT_EXTENSION } from '@ft/shared';
+import { EXPORT_EXTENSION, fmtBytes } from '@ft/shared';
 import { trpc, type RouterOutputs } from '../lib/trpc.ts';
 import { errorCode, errorText } from '../lib/errors.ts';
 import { fmtDate } from '../lib/format.ts';
@@ -118,10 +118,10 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
     if (!uploadId) return;
     setBusy(true);
     try {
-      // Запись в базу не прерывается: сервер уже мог создать часть объектов.
+      // Подтверждение запускает единую транзакцию. Закрытие окна её не отменяет.
       const r = await process.run(t('Импорт'), async (p) => {
         p.set({ status: t('Сервер записывает объекты в базу…'), detail: preview?.root.title });
-        return client.imports.commit.mutate({ uploadId });
+        return client.imports.commit.mutate({ uploadId, password });
       });
       await Promise.all([utils.dossiers.invalidate(), utils.investigations.invalidate(), utils.tags.invalidate(), utils.relations.invalidate()]);
       toast(t('Импортировано: {title}', { title: preview?.root.title ?? '' }));
@@ -224,6 +224,15 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
             </ul>
           </div>
 
+          <p className="text-sm">{t('Объём вложений')} {fmtBytes(preview.mediaBytes)}</p>
+          {preview.removedArchives.length > 0 && (
+            <div className="text-sm text-danger">
+              <strong>{t('При замене будут удалены архивы с сервера')}</strong>
+              <ul className="max-h-40 overflow-auto break-words">
+                {preview.removedArchives.map((a, i) => <li key={i}>{a.title} · {a.url} · {fmtDate(a.at, true)} · {a.files.join(', ')}</li>)}
+              </ul>
+            </div>
+          )}
           {overwrites.length > 0 && (
             <div className="rounded-xl border border-danger/40 bg-danger/10 p-3 text-sm">
               <div className="mb-1.5 flex items-center gap-2 font-semibold text-danger"><AlertTriangle size={15} /> {t('Полная перезапись')}</div>

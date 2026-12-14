@@ -1,5 +1,5 @@
 import { isUuid, type ArchiveStoreSettings, type ArchiveStoreUserRow } from '@ft/shared';
-import { StoreRefused, type ArchiveStoreRepo, type StoredArchiveFile } from '../../ports.ts';
+import { Conflict, StoreRefused, type ArchiveStoreRepo, type StoredArchiveFile } from '../../ports.ts';
 import { iso, tx, type Db, type Q } from './db.ts';
 
 // Учёт хранилища файлов пользователей на сервере (миграции 20261211120000_archive-store, 20261212120000_user-store-media):
@@ -7,6 +7,7 @@ import { iso, tx, type Db, type Q } from './db.ts';
 // bigint приходит строкой — размеры далеко в пределах Number.
 
 interface FileRow {
+  temp_owner: string | null;
   id: string;
   owner_id: string;
   kind: 'archive' | 'media';
@@ -21,10 +22,10 @@ interface FileRow {
   created_at: Date;
 }
 
-const COLS = 'id, owner_id, kind, dossier_id, item_id, archive_id, format, mime, size, sha256, state, created_at';
+const COLS = 'temp_owner, id, owner_id, kind, dossier_id, item_id, archive_id, format, mime, size, sha256, state, created_at';
 
 const file = (r: FileRow): StoredArchiveFile => ({
-  id: r.id, ownerId: r.owner_id, kind: r.kind, dossierId: r.dossier_id, itemId: r.item_id, archiveId: r.archive_id, format: r.format, mime: r.mime,
+  tempOwner: r.temp_owner, id: r.id, ownerId: r.owner_id, kind: r.kind, dossierId: r.dossier_id, itemId: r.item_id, archiveId: r.archive_id, format: r.format, mime: r.mime,
   size: Number(r.size), sha256: r.sha256, state: r.state, createdAt: r.created_at.toISOString(),
 });
 
@@ -113,7 +114,7 @@ export class PgArchiveStore implements ArchiveStoreRepo {
     }));
   }
 
-  async reserve(files: Array<Omit<StoredArchiveFile, 'state' | 'createdAt'>>) {
+  async reserve(files: Array<Omit<StoredArchiveFile, 'state' | 'createdAt'>>, diskFree?: () => Promise<number>) {
     const owner = files[0]?.ownerId;
     if (!owner) return;
     const need = files.reduce((n, f) => n + f.size, 0);
@@ -123,28 +124,41 @@ export class PgArchiveStore implements ArchiveStoreRepo {
       const { quota, used } = await usageOf(c, owner);
       if (quota <= 0) throw new StoreRefused('DENIED');
       if (used + need > quota) throw new StoreRefused('QUOTA');
-      const limit = settings((await c.query<SettingsRow>(SETTINGS)).rows[0]!).totalLimit;
+      const { totalLimit: limit, minFree } = settings((await c.query<SettingsRow>(SETTINGS)).rows[0]!);
+      if (diskFree) {
+        // Считаем весь резерв, в том числе частично записанные файлы. Это консервативная оценка.
+        const r = await c.query("SELECT coalesce(sum(size),0) AS pending FROM archive_store_files WHERE state='reserved'");
+        if (await diskFree() < minFree + Number(r.rows[0].pending) + need) throw new StoreRefused('FULL');
+      }
       if (limit > 0) {
         const all = await c.query<{ used: string }>(`SELECT coalesce(sum(size), 0) AS used FROM archive_store_files`);
         if (Number(all.rows[0]!.used) + need > limit) throw new StoreRefused('FULL');
       }
       for (const f of files) {
         await c.query(
-          `INSERT INTO archive_store_files (id, owner_id, kind, dossier_id, item_id, archive_id, format, mime, size, sha256)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-          [f.id, f.ownerId, f.kind, f.dossierId, f.itemId, f.archiveId, f.format, f.mime, f.size, f.sha256],
+          `INSERT INTO archive_store_files (id, owner_id, kind, dossier_id, item_id, archive_id, format, mime, size, sha256, temp_owner)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          [f.id, f.ownerId, f.kind, f.dossierId, f.itemId, f.archiveId, f.format, f.mime, f.size, f.sha256, f.tempOwner ?? null],
         );
       }
     });
   }
 
+  async describeMedia(id: string, file: Pick<StoredArchiveFile, 'format' | 'mime' | 'sha256'>) {
+    const r = await this.db.query(`UPDATE archive_store_files SET format=$2, mime=$3, sha256=$4
+      WHERE id=$1 AND state='reserved' AND kind='media' AND NOT pending_delete`, [id, file.format, file.mime, file.sha256]);
+    if (r.rowCount !== 1) throw new Conflict('MEDIA_FILE_GONE');
+  }
+
   async commit(ids: string[]) {
-    await this.db.query(`UPDATE archive_store_files SET state = 'stored', stored_at = now() WHERE id = ANY($1::uuid[])`, [ids.filter(isUuid)]);
+    const r = await this.db.query(`UPDATE archive_store_files SET state = 'stored', stored_at = now()
+      WHERE id = ANY($1::uuid[]) AND state='reserved' AND NOT pending_delete`, [ids.filter(isUuid)]);
+    if (r.rowCount !== ids.length) throw new Conflict('MEDIA_FILE_GONE');
   }
 
   async get(id: string) {
     if (!isUuid(id)) return null;
-    const r = await this.db.query<FileRow>(`SELECT ${COLS} FROM archive_store_files WHERE id = $1`, [id]);
+    const r = await this.db.query<FileRow>(`SELECT ${COLS} FROM archive_store_files WHERE id = $1 AND NOT pending_delete`, [id]);
     return r.rows[0] ? file(r.rows[0]) : null;
   }
 
@@ -153,14 +167,35 @@ export class PgArchiveStore implements ArchiveStoreRepo {
     return r.rows.map(file);
   }
 
-  async attach(id: string, itemId: string) {
-    if (!isUuid(id) || !isUuid(itemId)) return;
-    await this.db.query(`UPDATE archive_store_files SET item_id = $2 WHERE id = $1 AND kind = 'media'`, [id, itemId]);
+  async attach(id: string, itemId: string, dossierId: string) {
+    const r = await this.db.query(
+      `UPDATE archive_store_files SET item_id = $2
+       WHERE id = $1 AND dossier_id = $3 AND kind = 'media' AND state = 'stored'
+         AND item_id IS NULL AND NOT pending_delete
+         AND EXISTS (SELECT 1 FROM dossier_items WHERE id = $2 AND dossier_id = $3 AND type = 'media')`,
+      [id, itemId, dossierId],
+    );
+    if (r.rowCount !== 1) throw new Conflict('MEDIA_FILE_GONE');
+  }
+
+  async markDeleting(ids: string[], before?: Date, reserved = false) {
+    const r = await this.db.query<FileRow>(
+      `UPDATE archive_store_files SET pending_delete = true WHERE id = ANY($1::uuid[])
+       AND ($2::timestamptz IS NULL OR (created_at < $2 AND CASE WHEN $3 THEN state = 'reserved'
+         ELSE state = 'stored' AND kind = 'media' AND item_id IS NULL END))
+       RETURNING ${COLS}`,
+      [ids.filter(isUuid), before ?? null, reserved],
+    );
+    return r.rows.map(file);
+  }
+
+  async pendingDeletes() {
+    return (await this.db.query<FileRow>(`SELECT ${COLS} FROM archive_store_files WHERE pending_delete LIMIT 500`)).rows.map(file);
   }
 
   async unattached(before: Date) {
     const r = await this.db.query<FileRow>(
-      `SELECT ${COLS} FROM archive_store_files WHERE kind = 'media' AND item_id IS NULL AND created_at < $1`,
+      `SELECT ${COLS} FROM archive_store_files WHERE state = 'stored' AND kind = 'media' AND item_id IS NULL AND created_at < $1`,
       [before],
     );
     return r.rows.map(file);

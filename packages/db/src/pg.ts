@@ -1,15 +1,24 @@
 import pg from 'pg';
-import type { DbConfig } from '@ft/config';
+import { readFileSync } from 'node:fs';
+import { checkServerIdentity } from 'node:tls';
+import { localDb, type DbConfig } from '@ft/config';
 
 // Подключение node-postgres по секции config.ini. Общий для сервера (пулы) и миграций (клиент).
 // sslmode — как у libpq:
 //   disable — без TLS; allow/prefer — TLS, а если сервер его не поддерживает, без TLS;
 //   require — TLS без проверки сертификата; verify-ca/verify-full — с проверкой.
 
-function sslOption(mode: DbConfig['sslmode'], tls: boolean): pg.ClientConfig['ssl'] {
+function sslOption(d: DbConfig, tls: boolean): pg.ClientConfig['ssl'] {
+  const mode = d.sslmode;
+  if (!localDb(d.host) && mode !== 'verify-full') throw new Error('Remote PostgreSQL requires verify-full');
+  if (!tls && !['allow', 'prefer', 'disable'].includes(mode)) throw new Error('PostgreSQL TLS required');
   if (!tls || mode === 'disable') return false;
-  if (mode === 'verify-ca' || mode === 'verify-full') return { rejectUnauthorized: true };
-  return { rejectUnauthorized: false };
+  if (mode !== 'verify-full' && mode !== 'verify-ca') return { rejectUnauthorized: false };
+  return {
+    rejectUnauthorized: true,
+    ...(d.sslrootcert ? { ca: readFileSync(d.sslrootcert, 'utf8') } : {}),
+    checkServerIdentity: (_host, cert) => mode === 'verify-ca' ? undefined : checkServerIdentity(d.host, cert),
+  };
 }
 
 export function clientConfig(d: DbConfig, tls: boolean, opts: { readOnly?: boolean; appName?: string } = {}): pg.ClientConfig {
@@ -19,7 +28,7 @@ export function clientConfig(d: DbConfig, tls: boolean, opts: { readOnly?: boole
     database: d.database,
     user: d.user,
     password: d.password,
-    ssl: sslOption(d.sslmode, tls),
+    ssl: sslOption(d, tls),
     connectionTimeoutMillis: d.connectTimeoutSec * 1000,
     application_name: opts.appName ?? 'ruleaks-foottracker',
     // Чужую базу (бота) открываем только на чтение — защита от случайной записи.

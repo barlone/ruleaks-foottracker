@@ -9,7 +9,7 @@ import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 
 // «Поиск личных страниц» — по нику или e-mail. По нику сайты берутся из манифеста Sherlock (pages/sites.ts),
 // по e-mail — из blackbird + holehe (pages/email-sites.ts); e-mail ищется ещё и по нику из части до @.
-// Запросы к сайтам делает сервер (из браузера мешает CORS), задание живёт в памяти (pages/jobs.ts).
+// Запросы к сайтам делает сервер (из браузера мешает CORS), прогресс хранится в памяти (pages/jobs.ts).
 // Раздел выключается флагом [config] pages-search: тогда config → null, остальное — PAGES_DISABLED.
 
 const pages = appConfig.pages;
@@ -28,22 +28,26 @@ export const pagesRouter = router({
     pages.enabled ? { sites: allSites().length, emailSites: allEmailSites(pages.sideEffectProbes).length, timeoutSec: pages.timeoutMs / 1000 } : null,
   ),
 
-  start: enabledProcedure.input(z.object({ username: Query })).mutation(({ ctx, input }) => {
+  start: enabledProcedure.input(z.object({ username: Query })).mutation(async ({ ctx, input }) => {
     try {
-      return startJob(ctx.user.id, input.username, { timeoutMs: pages.timeoutMs, concurrency: pages.concurrency, sideEffectProbes: pages.sideEffectProbes });
+      return await startJob(ctx.user.id, input.username, { timeoutMs: pages.timeoutMs, concurrency: pages.concurrency, sideEffectProbes: pages.sideEffectProbes }, ctx.deps.transientSearches);
     } catch (e) {
       if (e instanceof PagesBusy) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'PAGES_BUSY', cause: e });
       throw e;
     }
   }),
 
-  job: authedProcedure.input(z.object({ id: JobId })).query(({ ctx, input }) => {
-    const j = getJob(ctx.user.id, input.id);
+  job: authedProcedure.input(z.object({ id: JobId })).query(async ({ ctx, input }) => {
+    const j = getJob(ctx.user.id, input.id)
+      ?? await ctx.deps.transientSearches?.get<NonNullable<ReturnType<typeof getJob>>>(ctx.user.id, 'pages', input.id);
     if (!j) throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
     return j;
   }),
 
   cancel: authedProcedure.input(z.object({ id: JobId })).mutation(({ ctx, input }) => cancelJob(ctx.user.id, input.id)),
 
-  recent: authedProcedure.query(({ ctx }) => recentJobs(ctx.user.id)),
+  recent: authedProcedure.query(({ ctx }) => {
+    const local = recentJobs(ctx.user.id);
+    return ctx.deps.transientSearches?.recent(ctx.user.id, 'pages', local) ?? local;
+  }),
 });

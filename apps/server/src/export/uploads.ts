@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { ImportError, type ExportPackage } from './read.ts';
+import { applyPackage, previewPackage, type ImportPlan } from './import.ts';
+import type { Deps } from '../ports.ts';
+import { ImportError, MAX_IMPORT_BYTES, MAX_TOTAL_BYTES, MAX_UNPACKED, readPackage, type ExportPackage } from './read.ts';
 
 // Загруженные для импорта файлы — в памяти сервера, пока пользователь смотрит, что внутри, и подтверждает импорт.
 // Файл приходит частями (каждая меньше bodyLimit сервера), разобранный пакет хранится до импорта.
@@ -11,10 +13,7 @@ import { ImportError, type ExportPackage } from './read.ts';
 // экспорта маленькие (фото при загрузке ужимаются до 1600 px, сканы — до 2400 px): единицы-десятки МБ.
 
 const TTL_MS = 30 * 60_000;
-/** Предел размера файла импорта. */
-export const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
-/** Сколько байт загруженных файлов (во всех видах) может одновременно ждать импорта во всём процессе. */
-export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+export { MAX_IMPORT_BYTES, MAX_TOTAL_BYTES };
 /** Незавершённых импортов у одного пользователя: новая загрузка вытесняет прежнюю. */
 const PER_USER = 1;
 /** Забытые загрузки убираются и без обращений к хранилищу. */
@@ -23,34 +22,41 @@ const SWEEP_MS = 60_000;
 interface Upload {
   userId: string;
   chunks: Buffer[];
-  /** Размер файла — он же оценка занятой памяти (после inspect вместо частей живут картинки пакета того же объёма). */
+  /** До проверки — сжатый файл, во время проверки — с резервом, затем — оценка распакованного пакета. */
   size: number;
   touched: number;
   pkg: ExportPackage | null;
+  busy?: boolean;
+  plan?: ImportPlan;
+  result?: Awaited<ReturnType<typeof applyPackage>>;
 }
 
 const uploads = new Map<string, Upload>();
 
 function sweep() {
   const now = Date.now();
-  for (const [id, u] of uploads) if (now - u.touched > TTL_MS) uploads.delete(id);
+  for (const [id, u] of uploads) if (!u.busy && now - u.touched > TTL_MS) uploads.delete(id);
 }
 
 setInterval(sweep, SWEEP_MS).unref();
 
+// Оставляем место для распаковки хотя бы одной загрузки, даже когда все ждут проверки.
+const canAppend = (bytes: number) => totalBytes() + bytes <= MAX_TOTAL_BYTES - MAX_UNPACKED;
 const totalBytes = () => [...uploads.values()].reduce((n, u) => n + u.size, 0);
 
 /** Добавить часть файла; без uploadId — начать новую загрузку. */
 export function appendChunk(userId: string, uploadId: string | undefined, chunk: Buffer): string {
   sweep();
+  if (!chunk.length || chunk.length > MAX_IMPORT_BYTES) throw new ImportError('BAD_FILE');
   if (uploadId) {
     const u = getUpload(userId, uploadId);
-    if (u.pkg) throw new ImportError('UPLOAD_EXPIRED');
+    if (u.busy || u.chunks.length >= 1024) throw new ImportError('IMPORT_BUSY');
+    if (u.pkg || u.result) throw new ImportError('UPLOAD_EXPIRED');
     if (u.size + chunk.length > MAX_IMPORT_BYTES) {
       uploads.delete(uploadId);
       throw new ImportError('FILE_TOO_LARGE');
     }
-    if (totalBytes() + chunk.length > MAX_TOTAL_BYTES) {
+    if (!canAppend(chunk.length)) {
       uploads.delete(uploadId);
       throw new ImportError('IMPORT_BUSY');
     }
@@ -61,8 +67,9 @@ export function appendChunk(userId: string, uploadId: string | undefined, chunk:
   }
   // Прежние загрузки этого пользователя (сверх PER_USER - 1) освобождаются: он начал заново.
   const mine = [...uploads.entries()].filter(([, u]) => u.userId === userId).sort((a, b) => a[1].touched - b[1].touched);
+  if (mine.some(([, u]) => u.busy)) throw new ImportError('IMPORT_BUSY');
   for (const [id] of mine.slice(0, Math.max(0, mine.length - PER_USER + 1))) uploads.delete(id);
-  if (totalBytes() + chunk.length > MAX_TOTAL_BYTES) throw new ImportError('IMPORT_BUSY');
+  if (!canAppend(chunk.length)) throw new ImportError('IMPORT_BUSY');
   const id = randomBytes(16).toString('base64url');
   uploads.set(id, { userId, chunks: [chunk], size: chunk.length, touched: Date.now(), pkg: null });
   return id;
@@ -84,4 +91,55 @@ export function uploadBytes(u: Upload): Uint8Array {
 
 export function dropUpload(uploadId: string) {
   uploads.delete(uploadId);
+}
+
+export async function inspectUpload(deps: Deps, userId: string, id: string, password: string) {
+  const u = getUpload(userId, id);
+  if (u.busy) throw new ImportError('IMPORT_BUSY');
+  if (u.result) throw new ImportError('UPLOAD_EXPIRED');
+  if (u.plan) return u.plan.preview;
+  const original = u.size;
+  if (totalBytes() + MAX_UNPACKED > MAX_TOTAL_BYTES) throw new ImportError('IMPORT_BUSY');
+  u.busy = true;
+  u.size += MAX_UNPACKED;
+  try {
+    const pkg = await readPackage(uploadBytes(u), password);
+    const media = [...pkg.media.values()].reduce((n, m) => n + m.bytes.length, 0);
+    // Резерв для строк и объектов JSON, кроме самих бинарных вложений.
+    const retained = Math.max(original, media + 3 * (pkg.unpackedBytes - media));
+    if (totalBytes() - u.size + retained > MAX_TOTAL_BYTES) throw new ImportError('IMPORT_BUSY');
+    u.size = Math.max(u.size, retained);
+    const plan = await previewPackage(deps, userId, pkg);
+    u.chunks = [];
+    u.size = retained;
+    u.pkg = pkg;
+    u.plan = plan;
+    return plan.preview;
+  } finally {
+    if (!u.pkg) u.size = original;
+    u.touched = Date.now();
+    u.busy = false;
+  }
+}
+
+export async function commitUpload(deps: Deps, userId: string, id: string) {
+  const u = getUpload(userId, id);
+  if (u.result) return u.result;
+  if (u.busy) throw new ImportError('IMPORT_BUSY');
+  if (!u.pkg || !u.plan) throw new ImportError('UPLOAD_EXPIRED');
+  u.busy = true;
+  try {
+    u.result = await applyPackage(deps, userId, u.pkg, u.plan);
+    u.pkg = null;
+    u.plan = undefined;
+    u.size = 0;
+    return u.result;
+  } catch (err) {
+    // Новый план всегда требует нового подтверждения.
+    dropUpload(id);
+    throw err;
+  } finally {
+    u.busy = false;
+    u.touched = Date.now();
+  }
 }

@@ -1,9 +1,9 @@
+import type { TransientSearches } from '../adapters/postgres/transient-searches.ts';
 import { randomBytes } from 'node:crypto';
 import { EMAIL_PARTS, type EmailPartId, type EmailPartState, type EmailReport, type ParsedEmail } from '@ft/shared';
 import { emptyReport, hitsOf, huntEmail, skipReasons, type HuntOptions } from './report.ts';
 
-// Задания «Поиска по Email» — в памяти сервера, как у поиска личных страниц и по Google: отчёт нужен тому, кто искал,
-// перезапуск сервера всё забывает. У пользователя — один незавершённый поиск (новый снимает прежний), во всём
+// У пользователя один незавершённый поиск, новый снимает прежний. Во всём
 // процессе — не больше MAX_RUNNING (каждый — десятки исходящих запросов). Часть «аккаунт Google» встаёт в общую
 // очередь служебного аккаунта (google/account.ts), остальные идут сразу.
 
@@ -26,6 +26,7 @@ interface Job {
   error: string | null;
   report: EmailReport;
   parts: Part[];
+  onFinish?: () => void;
   ctrl: AbortController;
   touched: number;
 }
@@ -82,6 +83,7 @@ function finish(job: Job, state: Exclude<EmailJobState, 'running'>) {
   job.state = state;
   job.finishedAt = new Date().toISOString();
   job.touched = Date.now();
+  job.onFinish?.();
 }
 
 async function run(job: Job, opts: HuntOptions) {
@@ -106,7 +108,7 @@ async function run(job: Job, opts: HuntOptions) {
 }
 
 /** Запускает поиск; прежний незавершённый поиск пользователя останавливается. */
-export function startJob(userId: string, parsed: ParsedEmail, opts: HuntOptions): EmailJobView {
+export async function startJob(userId: string, parsed: ParsedEmail, opts: HuntOptions, history?: TransientSearches): Promise<EmailJobView> {
   sweep();
   for (const j of mine(userId)) if (j.state === 'running') cancelJob(userId, j.id);
   if ([...jobs.values()].filter((j) => j.state === 'running').length >= MAX_RUNNING) throw new EmailBusy();
@@ -128,6 +130,8 @@ export function startJob(userId: string, parsed: ParsedEmail, opts: HuntOptions)
     touched: Date.now(),
   };
   jobs.set(job.id, job);
+  if (history) await history.track('email', jobs, job, view, summary);
+  if (job.state !== 'running') return view(job);
   void run(job, opts).catch(() => finish(job, 'failed'));
   return view(job);
 }
@@ -150,7 +154,11 @@ export function cancelJob(userId: string, id: string): boolean {
 
 export function recentJobs(userId: string): EmailJobSummary[] {
   sweep();
-  return mine(userId).map((j) => ({ id: j.id, email: j.email, state: j.state, startedAt: j.startedAt, hits: j.state === 'done' ? hitsOf(j.report) : null }));
+  return mine(userId).map(summary);
+}
+
+function summary(j: Job): EmailJobSummary {
+  return { id: j.id, email: j.email, state: j.state, startedAt: j.startedAt, hits: j.state === 'done' ? hitsOf(j.report) : null };
 }
 
 function view(j: Job): EmailJobView {

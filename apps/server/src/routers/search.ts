@@ -6,7 +6,7 @@ import {
   AttrPdfRequest, AttrXlsxRequest, TgPdfRequest, type LeakCard, type SearchJob, type SearchSection,
 } from '@ft/shared';
 import { appConfig } from '../config.ts';
-import { activeProcedure, authedProcedure, router, type Ctx } from '../trpc.ts';
+import { activeProcedure, authedProcedure, exportProcedure, router, type Ctx } from '../trpc.ts';
 import { tgSearchPdf } from '../pdf/tgReport.ts';
 import { attrSearchPdf } from '../pdf/attrReport.ts';
 import { loadAttrJob } from '../export/attrPick.ts';
@@ -361,7 +361,7 @@ export const searchRouter = router({
       })),
 
   /** PDF-отчёт по своему завершённому поиску в Telegram (из сохранённого снимка — шлюз не вызывается). */
-  exportTgPdf: authedProcedure.input(TgPdfRequest).mutation(async ({ ctx, input }) => {
+  exportTgPdf: exportProcedure.input(TgPdfRequest).mutation(async ({ ctx, input }) => {
     const job = await ctx.deps.searches.get(input.jobId, ctx.user.id);
     if (!job || job.section !== 'tg') throw new TRPCError({ code: 'NOT_FOUND' });
     if (job.state !== 'done') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Поиск ещё не завершён' });
@@ -369,10 +369,10 @@ export const searchRouter = router({
   }),
 
   /** PDF по своему завершённому поиску по атрибутам / геоданным — как страница результата (из снимка). */
-  exportAttrPdf: authedProcedure.input(AttrPdfRequest).mutation(async ({ ctx, input }) =>
+  exportAttrPdf: exportProcedure.input(AttrPdfRequest).mutation(async ({ ctx, input }) =>
     attrSearchPdf(ctx.deps, ctx.user.id, await loadAttrJob(ctx.deps, ctx.user.id, input.jobId), input)),
 
   /** Excel по своему завершённому поиску по атрибутам / геоданным: построчно (как страница) или поколоночно. */
-  exportAttrXlsx: authedProcedure.input(AttrXlsxRequest).mutation(async ({ ctx, input }) =>
+  exportAttrXlsx: exportProcedure.input(AttrXlsxRequest).mutation(async ({ ctx, input }) =>
     attrSearchXlsx(await loadAttrJob(ctx.deps, ctx.user.id, input.jobId), input)),
 });

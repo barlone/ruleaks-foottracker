@@ -37,7 +37,7 @@ const BLOCKED = 'адрес во внутренней сети';
 /** Отказ, если адрес не http(s) или его хост — localhost / непубличный IP. Имена проверяет lookup агента. */
 export function assertPublic(u: URL): void {
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new OutboundBlocked(`схема ${u.protocol} не разрешена`);
-  const host = u.hostname.replace(/^\[|\]$/g, '');
+  const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (host === 'localhost' || host.endsWith('.localhost')) throw new OutboundBlocked(BLOCKED);
   if (isIP(host) && !isPublicIp(host)) throw new OutboundBlocked(BLOCKED);
 }

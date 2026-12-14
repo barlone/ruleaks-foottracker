@@ -91,6 +91,11 @@ export class RemoteTasks {
       return null;
     }
     const e: Entry = { runner, task, handler, run, touched: Date.now() };
+    const denied = await run.authorize();
+    if (denied) {
+      await this.settle(e, denied);
+      return null;
+    }
     const unit = run.next();
     if (!unit) {
       await this.settle(e, { state: 'done', progress: run.progress() });
@@ -161,6 +166,11 @@ export class RemoteTasks {
     return this.serial(taskId, async (): Promise<WorkerReply> => {
       const e = await this.entry(taskId, runner);
       if (!e) return { state: 'lost' };
+      const denied = await e.run.authorize();
+      if (denied) {
+        await this.settle(e, denied);
+        return { state: 'done' };
+      }
       const expected = e.run.next();
       if (!expected) {
         await this.settle(e, { state: 'done', progress: e.run.progress() });
@@ -193,6 +203,11 @@ export class RemoteTasks {
       if (beat === 'cancel') {
         await this.settle(e, { state: 'cancelled', progress: e.run.progress() });
         return { state: 'cancel' };
+      }
+      const revoked = await e.run.authorize();
+      if (revoked) {
+        await this.settle(e, revoked);
+        return { state: 'done' };
       }
       const unit = e.run.next();
       if (!unit) {

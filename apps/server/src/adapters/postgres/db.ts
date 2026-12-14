@@ -4,17 +4,26 @@ import { VersionConflict } from '../../ports.ts';
 
 // Общие помощники PostgreSQL-хранилища (база ruleaksfoottracker, схема — packages/db/migrations).
 
-export type Db = pg.Pool;
+export type Db = pg.Pool | pg.PoolClient;
+
+/** Связь оборвалась в момент COMMIT. До сверки нельзя удалять загруженные файлы. */
+export class CommitUnknown extends Error {}
 export type Tx = pg.PoolClient;
 export type Q = Pick<pg.Pool, 'query'>;
 
 /** Транзакция: BEGIN … COMMIT, при ошибке — ROLLBACK. */
 export async function tx<T>(pool: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
+  if ('release' in pool) return fn(pool);
   const c = await pool.connect();
   try {
     await c.query('BEGIN');
     const r = await fn(c);
-    await c.query('COMMIT');
+    try {
+      await c.query('COMMIT');
+    } catch (error) {
+      if (error instanceof Error && 'severity' in error) throw error;
+      throw new CommitUnknown('COMMIT_UNKNOWN', { cause: error });
+    }
     return r;
   } catch (e) {
     await c.query('ROLLBACK').catch(() => {});
@@ -100,4 +109,12 @@ export async function replaceTags(c: Tx, kind: TaggedKind, id: string, tagIds: s
      ON CONFLICT DO NOTHING`,
     [id, ids],
   );
+}
+
+/** У пула запросы независимы. На одном клиенте pg требует дождаться предыдущего. */
+export async function reads<T extends unknown[]>(db: Db, queries: { [K in keyof T]: () => Promise<T[K]> }): Promise<T> {
+  if (!('release' in db)) return Promise.all(queries.map((run) => run())) as Promise<T>;
+  const results = [];
+  for (const run of queries) results.push(await run());
+  return results as T;
 }

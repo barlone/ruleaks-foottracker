@@ -1,6 +1,5 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { workerPairings } from '../adapters/worker-pairings.ts';
 import { appConfig } from '../config.ts';
 import type { WorkerRecord } from '../ports.ts';
 import { WORKER_ONLINE_MS } from '../tasks/remote.ts';
@@ -50,7 +49,7 @@ export const workersRouter = router({
   pair: activeProcedure.input(z.object({ shared: z.boolean() })).mutation(async ({ ctx, input }) => {
     if (!appConfig.workers.enabled) throw notFound();
     if (input.shared && !(await isAdmin(ctx.deps, ctx.user.id))) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
-    return workerPairings.create({ ownerId: input.shared ? null : ctx.user.id, createdBy: ctx.user.id });
+    return ctx.deps.pairings.create({ ownerId: input.shared ? null : ctx.user.id, createdBy: ctx.user.id });
   }),
 
   /** Отзыв привязки: воркеру с этого момента отвечают 401, его задания подхватит сайт или другой воркер. */

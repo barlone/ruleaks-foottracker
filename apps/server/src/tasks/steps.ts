@@ -31,6 +31,7 @@ export interface StepRun {
   progress(): unknown;
   /** Следующий шаг; null — работа кончилась, задание done. */
   next(): StepUnit | null;
+  authorize(): Promise<StepFailed | null>;
   /**
    * Применяет результат шага seq (того, что вернул next). null — идём дальше; итог — задание заканчивается.
    * Результат приходит и от воркера, поэтому проверяется как чужие данные.
@@ -63,6 +64,8 @@ export function stepTaskHandler(h: StepHandler): TaskHandler {
       if (!isStepRun(run)) return run;
       for (;;) {
         if (ctl.signal.aborted) return { state: 'stopped', progress: run.progress() };
+        const denied = await run.authorize();
+        if (denied) return denied;
         const unit = run.next();
         if (!unit) return { state: 'done', progress: run.progress() };
         const result = await h.exec(run, unit, ctl.signal);

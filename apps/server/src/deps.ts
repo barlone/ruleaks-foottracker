@@ -1,6 +1,14 @@
+import { openClient } from '@ft/db/pg';
+import { localInstance, projectInstance } from './instance.ts';
+import { TransientSearches } from './adapters/postgres/transient-searches.ts';
+import { PgUploads } from './adapters/postgres/uploads.ts';
+import { PgWorkerPairings, WorkerPairings } from './adapters/worker-pairings.ts';
+import { localGuard, pgGuard, standaloneGuard, standalonePath } from './auth-guard.ts';
 import type { AppConfig } from '@ft/config';
+import { tx, type Db } from './adapters/postgres/db.ts';
+import { memoryAtomic } from './adapters/memory/atomic.ts';
 import { alert } from './alerting.ts';
-import type { Deps, UserAccessRepo } from './ports.ts';
+import type { Deps, UserAccessRepo, WriteScope } from './ports.ts';
 import { MemoryBotBridge } from './adapters/memory/bot.ts';
 import { MemoryGateway } from './adapters/memory/gateway.ts';
 import {
@@ -55,11 +63,11 @@ import { LogNotifier } from './adapters/memory/notifier.ts';
 //                         иначе — память с демо-данными (сбрасывается при перезапуске).
 export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Promise<Deps> {
   const project = cfg.projectDb.enabled ? await openProjectStore(cfg, log) : null;
-  const store = project?.store ?? memoryStore(cfg.auth.mode === 'internal' ? new LogNotifier(log) : null);
+  const store = project?.store ?? standaloneStore(cfg, log);
 
   if (cfg.auth.mode !== 'internal') {
     const { tgId, displayName } = cfg.auth.user;
-    const { id } = await store.users.upsertByTgId({ tgId, displayName, username: null });
+    const { id } = await store.users.upsertByTgId({ tgId, displayName });
     return { bot: new SoloBridge(soloApiToken(cfg.api)), notifier: null, soloUserId: id, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), ...store };
   }
 
@@ -82,13 +90,15 @@ const drive = (cfg: AppConfig, store: Store) =>
   !cfg.siteArchive.enabled ? null
     : cfg.drive.clientId ? new HttpDriveStorage(cfg.drive, store.driveAccounts) : new DemoDriveStorage(store.driveAccounts, cfg.drive.folderName, DRIVE_CALLBACK_PATH);
 
-type Store = Pick<Deps, 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'archiveStore' | 'lists' | 'tasks' | 'workers' | 'activity' | 'vkTokens'>;
+type Store = Pick<Deps, 'transientSearches' | 'uploads' | 'pairings' | 'authGuard' | 'close' | 'atomic' | 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'archiveStore' | 'lists' | 'tasks' | 'workers' | 'activity' | 'vkTokens'>;
 
 /** notifier — куда задания в памяти шлют уведомление об итоге (в базе оно пишется вместе с итогом). */
-function memoryStore(notifier: Deps['notifier']): Store {
+export function memoryStore(notifier: Deps['notifier'], authGuard = localGuard()): Store {
   const tags = new MemoryTags();
   const users = new MemoryUsers();
   return {
+    pairings: new WorkerPairings(), authGuard, close: async () => authGuard.close?.(),
+    atomic: memoryAtomic,
     tags,
     relations: new MemoryRelations(),
     users,
@@ -104,6 +114,19 @@ function memoryStore(notifier: Deps['notifier']): Store {
     activity: null,
     vkTokens: new MemoryVkTokens(),
   };
+}
+
+function standaloneStore(cfg: AppConfig, log: (msg: string) => void): Store {
+  const release = localInstance(standalonePath(cfg.file) + '.instance');
+  try {
+    const store = memoryStore(cfg.auth.mode === 'internal' ? new LogNotifier(log) : null, standaloneGuard(cfg.file));
+    const close = store.close;
+    store.close = async () => { try { await close?.(); } finally { release(); } };
+    return store;
+  } catch (err) {
+    release();
+    throw err;
+  }
 }
 
 async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Promise<{ store: Store; userAccess: UserAccessRepo; notifier: PgNotifier }> {
@@ -122,7 +145,34 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     throw new Error(`[project-db] не применены миграции: ${st.pending.join(', ')} — npm run db -- up (или вручную, см. packages/db/README.md)`);
   }
   log(`[project-db] подключено${tls ? ' (TLS)' : ' (без TLS)'}, миграций: ${st.applied.size}`);
+  const transientSearches = new TransientSearches(pool);
+  const sweep = async () => {
+    await pool.query('DELETE FROM worker_pairings WHERE expires_at <= now()');
+    await pool.query('DELETE FROM import_uploads WHERE expires_at <= now()');
+    await transientSearches.sweep();
+  };
+  let release: (() => Promise<void>) | undefined;
+  try {
+    const { client } = await openClient(d, 'foottracker-instance');
+    release = await projectInstance(client, () => {
+      log('[project-db] Потеряна блокировка экземпляра, сервер остановлен');
+      process.exit(1);
+    });
+    await transientSearches.recover();
+    await sweep();
+  } catch (err) {
+    await release?.();
+    await pool.end();
+    throw err;
+  }
+  const timer = setInterval(() => void sweep().catch(e => log('Ошибка очистки временных данных: ' + e.message)), 60_000).unref();
   const store: Store = {
+    transientSearches, uploads: new PgUploads(pool), pairings: new PgWorkerPairings(pool), authGuard: pgGuard(pool),
+    close: async () => {
+      clearInterval(timer);
+      try { await pool.end(); } finally { await release(); }
+    },
+    atomic: pgAtomic(pool),
     users: new PgUsers(pool),
     sessions: new PgSessions(pool),
     searches: new PgSearches(pool),
@@ -139,4 +189,40 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     vkTokens: new PgVkTokens(pool),
   };
   return { store, userAccess: new PgUserAccess(pool), notifier: new PgNotifier(pool) };
+}
+
+/** Блокировки в одном порядке. Повторное чтение и запись используют тот же клиент. */
+export function pgAtomic(pool: Db): Deps['atomic'] {
+  return function <T>(this: Deps, scope: WriteScope, work: (d: Deps) => Promise<T>) {
+    return tx(pool, async (c) => {
+      const d = { ...this };
+      if (scope.kind === 'lists') {
+        await c.query('SELECT id FROM lists WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [scope.ids]);
+        d.lists = new PgLists(c);
+        d.tasks = new PgTasks(c);
+        d.users = new PgUsers(c);
+        if (!d.soloUserId) {
+          await c.query('SELECT id FROM users WHERE id = $1 FOR SHARE', [scope.userId]);
+          await c.query('SELECT row_id FROM tokens WHERE row_id = (SELECT token_id FROM users WHERE id = $1) FOR SHARE', [scope.userId]);
+          d.bot = new InternalBridge(new PgUserAccess(c), { devLogin: false });
+        }
+      } else {
+        d.dossiers = new PgDossiers(c);
+        d.archiveStore = new PgArchiveStore(c);
+        if (scope.kind === 'item') {
+          await c.query('SELECT id FROM dossiers WHERE id = $1 FOR UPDATE', [scope.id]);
+        } else {
+          await c.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [scope.ownerId]);
+          await c.query('SELECT id FROM dossiers WHERE owner_id = $1 AND uid = ANY($2::uuid[]) ORDER BY id FOR UPDATE', [scope.ownerId, scope.dossiers]);
+          await c.query('SELECT id FROM investigations WHERE owner_id = $1 AND uid = ANY($2::uuid[]) ORDER BY id FOR UPDATE', [scope.ownerId, scope.investigations]);
+          d.uploads = new PgUploads(c);
+          d.investigations = new PgInvestigations(c);
+          d.tags = new PgTags(c);
+          d.searches = new PgSearches(c);
+          d.relations = new PgRelations(c);
+        }
+      }
+      return work(d);
+    });
+  };
 }

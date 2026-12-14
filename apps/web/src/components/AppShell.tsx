@@ -40,7 +40,28 @@ const NAV = [
  * который тут же сменится.
  */
 export function Root() {
-  const me = trpc.auth.me.useQuery();
+  const me = trpc.auth.me.useQuery(undefined, { refetchOnWindowFocus: 'always' });
+  const client = useQueryClient();
+  const previous = useRef<string | null>(null);
+  const identity = me.data?.id ?? null;
+  const changed = !!previous.current && identity !== previous.current;
+  useEffect(() => {
+    if (changed) {
+      client.clear();
+      window.location.reload();
+    } else previous.current = identity;
+  }, [changed, client, identity]);
+  useEffect(() => {
+    const reset = () => {
+      client.clear();
+      window.location.reload();
+    };
+    const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('ft-session');
+    if (channel) channel.onmessage = reset;
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) reset(); };
+    window.addEventListener('pageshow', restore);
+    return () => { channel?.close(); window.removeEventListener('pageshow', restore); };
+  }, [client]);
   const wanted: Lang = me.data?.settings.lang ?? storedLang();
   // Словарь не загрузился (сеть) — остаётся русский; новая попытка — после перезагрузки страницы.
   const [failed, setFailed] = useState<Lang | null>(null);
@@ -56,7 +77,7 @@ export function Root() {
     document.title = 'd.s. Stalker';
   }, [lang, ready]);
 
-  if (!ready) {
+  if (!ready || changed) {
     return (
       <div className="grid h-full place-items-center">
         <Spinner className="size-6" />
@@ -228,8 +249,16 @@ function Sidebar() {
   const collapsed = useStore(sidebarCollapsed);
   // Только иконки: пользователь свернул панель или окно узкое.
   const compact = collapsed || narrow;
-  const utils = trpc.useUtils();
-  const logout = trpc.auth.logout.useMutation({ onSuccess: () => utils.invalidate() });
+  const client = useQueryClient();
+  const logout = trpc.auth.logout.useMutation({ onSuccess: () => {
+    client.clear();
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel('ft-session');
+      channel.postMessage('logout');
+      channel.close();
+    }
+    window.location.replace('/login');
+  } });
   // Без бота (auth = none | password-sha256) пользователь один и подписки нет.
   const mode = trpc.auth.mode.useQuery();
   const solo = mode.data !== undefined && mode.data !== 'internal';

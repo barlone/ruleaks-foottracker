@@ -232,7 +232,22 @@ async function autoTarget(j: Job): Promise<SaveTarget | null> {
 }
 
 /** Сохранение готовых файлов (Диск или хранилище сервера) и запись в досье; итог — в j.drive. После записи файлы в службе не нужны. */
-async function upload(j: Job, to: SaveTarget) {
+const saving = new Set<Promise<void>>();
+let closing = false;
+
+export async function drainArchives() {
+  closing = true;
+  await Promise.allSettled([...saving]);
+}
+
+function upload(j: Job, to: SaveTarget) {
+  if (closing) return Promise.resolve();
+  const work = save(j, to).finally(() => saving.delete(work));
+  saving.add(work);
+  return work;
+}
+
+async function save(j: Job, to: SaveTarget) {
   j.savedTo = to;
   const files = [...j.parts.entries()].filter(([, p]) => p.status === 'ok' && p.file && p.sha256).map(([format, p]) => ({ format, file: p.file!, sha256: p.sha256! }));
   j.drive = { status: 'uploading', error: null, archiveId: null };

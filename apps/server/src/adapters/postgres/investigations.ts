@@ -1,7 +1,7 @@
 import type { Fact, GraphEdge, GraphNode, Hypothesis, Investigation, InvestigationSummary, Share, Tag } from '@ft/shared';
 import { isUuid } from '@ft/shared';
 import type { InvestigationContent, InvestigationPatch, InvestigationRepo, ListFilter, Scope, UidMatch } from '../../ports.ts';
-import { iso, json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, newObjectId, notFound, tx, type Db, type Tx } from './db.ts';
+import { iso, json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, newObjectId, notFound, reads, tx, type Db, type Tx } from './db.ts';
 
 // Расследования в PostgreSQL: investigations, investigation_shares, graph_nodes, graph_edges (+ edge_facts),
 // facts (+ fact_nodes), hypotheses (+ hypothesis_evidence). Любая правка повышает investigations.version —
@@ -57,33 +57,33 @@ export class PgInvestigations implements InvestigationRepo {
     ).rows[0];
     if (!inv) return null;
 
-    const [shares, nodes, edges, facts, hyps] = await Promise.all([
-      this.db.query<{ user_id: string; display_name: string; role: Share['role'] }>(
+    const [shares, nodes, edges, facts, hyps] = await reads(this.db, [
+      () => this.db.query<{ user_id: string; display_name: string; role: Share['role'] }>(
         `SELECT s.user_id, u.display_name, s.role FROM investigation_shares s JOIN users u ON u.id = s.user_id
          WHERE s.investigation_id = $1 ORDER BY s.created_at`,
         [id],
       ),
-      this.db.query<{ id: string; type: GraphNode['type']; label: string; dossier_id: string | null; parent_id: string | null; props: Record<string, string>; x: number; y: number }>(
+      () => this.db.query<{ id: string; type: GraphNode['type']; label: string; dossier_id: string | null; parent_id: string | null; props: Record<string, string>; x: number; y: number }>(
         `SELECT n.id, n.type, n.label, d.id AS dossier_id, n.parent_id, n.props, n.x, n.y
          FROM graph_nodes n LEFT JOIN dossiers d ON d.id = n.dossier_id AND d.deleted_at IS NULL
          WHERE n.investigation_id = $1 ORDER BY n.created_at, n.id`,
         [id],
       ),
-      this.db.query<{ id: string; source: string; target: string; relation: string; label: string | null; credibility: GraphEdge['credibility']; source_side: GraphEdge['sourceSide'] | null; target_side: GraphEdge['targetSide'] | null; fact_ids: string[] }>(
+      () => this.db.query<{ id: string; source: string; target: string; relation: string; label: string | null; credibility: GraphEdge['credibility']; source_side: GraphEdge['sourceSide'] | null; target_side: GraphEdge['targetSide'] | null; fact_ids: string[] }>(
         `SELECT e.id, e.source_node_id AS source, e.target_node_id AS target, e.relation, e.label, e.credibility, e.source_side, e.target_side,
                 coalesce(array_agg(ef.fact_id ORDER BY ef.fact_id) FILTER (WHERE ef.fact_id IS NOT NULL), '{}') AS fact_ids
          FROM graph_edges e LEFT JOIN edge_facts ef ON ef.edge_id = e.id
          WHERE e.investigation_id = $1 GROUP BY e.id ORDER BY e.created_at, e.id`,
         [id],
       ),
-      this.db.query<{ id: string; text_md: string; occurred_at: Date | null; sources: Fact['sources']; created_at: Date; node_ids: string[] }>(
+      () => this.db.query<{ id: string; text_md: string; occurred_at: Date | null; sources: Fact['sources']; created_at: Date; node_ids: string[] }>(
         `SELECT f.id, f.text_md, f.occurred_at, f.sources, f.created_at,
                 coalesce(array_agg(fn.node_id ORDER BY fn.node_id) FILTER (WHERE fn.node_id IS NOT NULL), '{}') AS node_ids
          FROM facts f LEFT JOIN fact_nodes fn ON fn.fact_id = f.id
          WHERE f.investigation_id = $1 GROUP BY f.id ORDER BY f.created_at, f.id`,
         [id],
       ),
-      this.db.query<{ id: string; title: string; text_md: string; status: Hypothesis['status']; created_at: Date; arguments: Hypothesis['args'] | null; evidence: Hypothesis['evidence'] | null }>(
+      () => this.db.query<{ id: string; title: string; text_md: string; status: Hypothesis['status']; created_at: Date; arguments: Hypothesis['args'] | null; evidence: Hypothesis['evidence'] | null }>(
         `SELECT h.id, h.title, h.text_md, h.status, h.created_at, h.arguments,
                 jsonb_agg(jsonb_build_object('factId', ev.fact_id, 'stance', ev.stance) ORDER BY ev.fact_id)
                   FILTER (WHERE ev.fact_id IS NOT NULL) AS evidence
@@ -136,7 +136,7 @@ export class PgInvestigations implements InvestigationRepo {
 
   async findByUid(ownerId: string, uids: string[]): Promise<UidMatch[]> {
     const r = await this.db.query<UidMatch>(
-      `SELECT id, uid, title FROM investigations WHERE owner_id = $1 AND uid = ANY($2::uuid[]) AND deleted_at IS NULL`,
+      `SELECT id, uid, title, version FROM investigations WHERE owner_id = $1 AND uid = ANY($2::uuid[]) AND deleted_at IS NULL`,
       [ownerId, uids.filter(isUuid)],
     );
     return r.rows;
@@ -219,9 +219,11 @@ export class PgInvestigations implements InvestigationRepo {
     return this.reload(id);
   }
 
-  async setShares(id: string, shares: Share[], actorId: string) {
+  async setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean) {
     await tx(this.db, async (c) => {
-      await lockAndBump(c, 'investigations', id);
+      const { ownerId } = await lockAndBump(c, 'investigations', id, expected);
+      if (ownerId !== actorId) notFound();
+      if (publish) await c.query(`UPDATE investigations SET visibility = 'shared' WHERE id = $1 AND visibility = 'private'`, [id]);
       await c.query(`DELETE FROM investigation_shares WHERE investigation_id = $1`, [id]);
       const valid = shares.filter((s) => isUuid(s.userId));
       if (valid.length) {

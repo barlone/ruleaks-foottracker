@@ -18,6 +18,7 @@ export class ImportError extends Error {
 }
 
 export interface ExportPackage {
+  unpackedBytes: number;
   meta: ExportMeta;
   dossiers: ExportDossier[];
   investigation: ExportInvestigation | null;
@@ -27,13 +28,14 @@ export interface ExportPackage {
   media: Map<string, { mime: string; bytes: Uint8Array }>;
 }
 
-const MAX_ENTRIES = 20_000;
+export const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
+export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+export const MAX_ENTRIES = 20_000;
 /**
  * Предел распакованного объёма — защита от «zip-бомбы». Картинки в файле экспорта лежат без сжатия, так что настоящий
- * файл распаковывается примерно в свой размер: предел — 2 × MAX_IMPORT_BYTES (uploads.ts; не импортируется оттуда —
- * модули ссылаются друг на друга).
+ * файл распаковывается примерно в свой размер: предел — 2 × MAX_IMPORT_BYTES.
  */
-const MAX_UNPACKED = 128 * 1024 * 1024;
+export const MAX_UNPACKED = 128 * 1024 * 1024;
 
 const isFile = (e: Entry): e is FileEntry => !e.directory;
 
@@ -60,15 +62,21 @@ class LimitedWriter extends Writer<Uint8Array> {
 }
 
 export async function readPackage(bytes: Uint8Array, password: string): Promise<ExportPackage> {
+  if (bytes.byteLength > MAX_IMPORT_BYTES) throw tooLarge();
   const zip = new ZipReader(new Uint8ArrayReader(bytes));
   try {
     let entries: FileEntry[];
     try {
-      entries = (await zip.getEntries()).filter(isFile);
-    } catch {
+      entries = [];
+      let count = 0;
+      for await (const entry of zip.getEntriesGenerator()) {
+        if (++count > MAX_ENTRIES) throw new ImportError('FILE_TOO_LARGE');
+        if (isFile(entry)) entries.push(entry);
+      }
+    } catch (e) {
+      if (e instanceof ImportError) throw e;
       throw new ImportError('BAD_FILE', 'не ZIP-архив');
     }
-    if (entries.length > MAX_ENTRIES) throw new ImportError('FILE_TOO_LARGE');
     // Заявленный объём — быстрый отказ до распаковки; фактический считает LimitedWriter.
     if (entries.reduce((n, e) => n + e.uncompressedSize, 0) > MAX_UNPACKED) throw tooLarge();
     const budget = { left: MAX_UNPACKED };
@@ -119,6 +127,7 @@ export async function readPackage(bytes: Uint8Array, password: string): Promise<
     const meta = await json('meta.info', ExportMeta);
     const c = meta.contents;
     const pkg: ExportPackage = {
+      unpackedBytes: 0,
       meta,
       dossiers: [],
       investigation: null,
@@ -140,6 +149,7 @@ export async function readPackage(bytes: Uint8Array, password: string): Promise<
       }
       pkg.media.set(m.file, { mime: m.mime, bytes });
     }
+    pkg.unpackedBytes = MAX_UNPACKED - budget.left;
     checkRefs(pkg);
     return pkg;
   } finally {
@@ -154,6 +164,9 @@ function checkRefs(pkg: ExportPackage) {
   };
   const keys = pkg.dossiers.map((d) => d.key);
   if (new Set(keys).size !== keys.length) bad('повторяются ключи досье');
+  // UUID в PostgreSQL приводятся к нижнему регистру. Совпадения и дубликаты должны определяться одинаково.
+  for (const d of pkg.dossiers) if (d.uid) d.uid = d.uid.toLowerCase();
+  if (pkg.investigation?.uid) pkg.investigation.uid = pkg.investigation.uid.toLowerCase();
   const uids = pkg.dossiers.flatMap((d) => d.uid ?? []);
   if (new Set(uids).size !== uids.length) bad('повторяются uid досье');
   const skeys = pkg.searches.map((s) => s.key);

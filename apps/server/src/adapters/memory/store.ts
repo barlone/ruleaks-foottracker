@@ -25,20 +25,20 @@ export class MemoryUsers implements UserRepo {
   /** Как users.settings: только ключи не по умолчанию. */
   private settings = new Map<string, Record<string, unknown>>();
 
-  async upsertByTgId(u: { tgId: string; displayName: string | null; username: string | null }) {
+  async upsertByTgId(u: { tgId: string; displayName: string | null; username?: string | null }) {
     // Как в PostgreSQL: @username уникален — «переехавший» ник у прежнего владельца снимается.
     if (u.username) {
       for (const x of this.byId.values()) if (x.tgId !== u.tgId && x.username?.toLowerCase() === u.username.toLowerCase()) x.username = null;
     }
     const existing = [...this.byId.values()].find((x) => x.tgId === u.tgId);
     if (existing) {
-      // null — бот не сообщил имя/ник: прежние значения остаются.
+      // Ник без значения снимается только при явном null.
       if (u.displayName !== null) existing.displayName = u.displayName;
-      if (u.username !== null) existing.username = u.username;
+      if (u.username !== undefined) existing.username = u.username;
       return { id: existing.id };
     }
     const id = newId();
-    this.byId.set(id, { id, tgId: u.tgId, displayName: u.displayName ?? DEFAULT_DISPLAY_NAME, username: u.username });
+    this.byId.set(id, { id, tgId: u.tgId, displayName: u.displayName ?? DEFAULT_DISPLAY_NAME, username: u.username ?? null });
     return { id };
   }
   async get(id: string) {
@@ -114,6 +114,14 @@ export class MemorySearches implements SearchRepo {
     const s = this.map.get(id);
     return s && s.userId === userId ? clone({ ...s, savedResult: s.savedResult ?? null, saved: s.savedResult != null || undefined }) : null;
   }
+  async permitsScans(jobId: string, userId: string, ids: string[]) {
+    const job = this.map.get(jobId);
+    if (!job || job.userId !== userId || job.hidden || job.state !== 'done' || job.deep || !['attr', 'geo'].includes(job.section)) return false;
+    const leaks = (job.result as { job?: { leaks?: import('@ft/shared').LeakCard[] } } | null)?.job?.leaks ?? [];
+    const allowed = new Set(leaks.flatMap((c) => (c.tuples ?? []).flatMap((t) => (t.scans ?? []).map((s) => s.toLowerCase()))));
+    return ids.length > 0 && ids.every((id) => allowed.has(id));
+  }
+
   async setSaved(id: string, userId: string, data: unknown) {
     const s = this.map.get(id);
     if (s && s.userId === userId) s.savedResult = data === null || data === undefined ? undefined : clone(data);
@@ -262,7 +270,7 @@ export class MemoryDossiers implements DossierRepo {
     return this.out(d);
   }
   async findByUid(ownerId: string, uids: string[]): Promise<UidMatch[]> {
-    return [...this.map.values()].filter((d) => d.ownerId === ownerId && uids.includes(d.uid)).map((d) => ({ id: d.id, uid: d.uid, title: d.title }));
+    return [...this.map.values()].filter((d) => d.ownerId === ownerId && uids.includes(d.uid)).map((d) => ({ id: d.id, uid: d.uid, title: d.title, version: d.version }));
   }
   async replaceContent(id: string, { tagIds, ...content }: DossierContent) {
     const d = this.must(id);
@@ -315,10 +323,12 @@ export class MemoryDossiers implements DossierRepo {
     bump(d);
     return this.out(d);
   }
-  async setShares(id: string, shares: Share[]) {
+  async setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean) {
     const d = this.must(id);
-    d.shares = shares;
-    bump(d);
+    if (d.ownerId !== actorId) throw new Error('NOT_FOUND');
+    bump(d, expected);
+    d.shares = clone(shares);
+    if (publish && d.visibility === 'private') d.visibility = 'shared';
     return this.out(d);
   }
   async remove(id: string) {
@@ -373,7 +383,7 @@ export class MemoryInvestigations implements InvestigationRepo {
     return this.out(i);
   }
   async findByUid(ownerId: string, uids: string[]): Promise<UidMatch[]> {
-    return [...this.map.values()].filter((i) => i.ownerId === ownerId && uids.includes(i.uid)).map((i) => ({ id: i.id, uid: i.uid, title: i.title }));
+    return [...this.map.values()].filter((i) => i.ownerId === ownerId && uids.includes(i.uid)).map((i) => ({ id: i.id, uid: i.uid, title: i.title, version: i.version }));
   }
   async replaceContent(id: string, { tagIds, ...content }: InvestigationContent) {
     const i = this.must(id);
@@ -426,10 +436,12 @@ export class MemoryInvestigations implements InvestigationRepo {
     bump(i);
     return this.out(i);
   }
-  async setShares(id: string, shares: Share[]) {
+  async setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean) {
     const i = this.must(id);
-    i.shares = shares;
-    bump(i);
+    if (i.ownerId !== actorId) throw new Error('NOT_FOUND');
+    bump(i, expected);
+    i.shares = clone(shares);
+    if (publish && i.visibility === 'private') i.visibility = 'shared';
     return this.out(i);
   }
   async remove(id: string) {
@@ -482,6 +494,11 @@ export class MemoryRelations implements RelationRepo {
   }
   async list(dossierId: string) {
     return [...this.rels.values()].filter((r) => r.fromId === dossierId || r.toId === dossierId).map((r) => this.out(r));
+  }
+  async within(ids: string[]) {
+    const set = new Set(ids);
+    return [...this.rels.values()].filter(r => set.has(r.fromId) && set.has(r.toId))
+      .sort((a, b) => a.id.localeCompare(b.id)).map(r => this.out(r));
   }
   async get(id: string) {
     const r = this.rels.get(id);

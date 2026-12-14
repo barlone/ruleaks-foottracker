@@ -1,10 +1,10 @@
+import type { TransientSearches } from '../adapters/postgres/transient-searches.ts';
 import { randomBytes } from 'node:crypto';
 import { GOOGLE_STEPS, type GoogleModeId, type GoogleReport, type GoogleStepId } from '@ft/shared';
 import { googleSlot } from './account.ts';
 import { alertGoogleAccount, googleErrorText, type GoogleHunter } from './hunter.ts';
 
-// Задания «Поиска по Google» — в памяти сервера, как у поиска личных страниц: результат нужен тому, кто искал,
-// перезапуск сервера всё забывает. Все запросы идут от одного служебного аккаунта Google, поэтому поиски
+// Служебный аккаунт один. Поиски
 // выполняются строго по очереди, с паузой между ними (googleSlot — общая с «Поиском по Email» очередь): частые
 // запросы Google карает блокировкой аккаунта и адреса сервера. У пользователя — один незавершённый поиск (новый
 // снимает прежний).
@@ -23,6 +23,7 @@ interface Job {
   finishedAt: string | null;
   error: string | null;
   report: GoogleReport | null;
+  onFinish?: () => void;
   ctrl: AbortController;
   touched: number;
 }
@@ -88,6 +89,7 @@ function finish(job: Job, state: Exclude<GoogleJobState, 'running'>) {
   job.state = state;
   job.finishedAt = new Date().toISOString();
   job.touched = Date.now();
+  job.onFinish?.();
 }
 
 async function run(job: Job, hunter: GoogleHunter, opts: GoogleJobsOptions) {
@@ -108,7 +110,7 @@ async function run(job: Job, hunter: GoogleHunter, opts: GoogleJobsOptions) {
 }
 
 /** Ставит поиск в очередь; прежний незавершённый поиск пользователя снимается. */
-export function startJob(userId: string, mode: GoogleModeId, query: string, hunter: GoogleHunter, opts: GoogleJobsOptions): GoogleJobView {
+export async function startJob(userId: string, mode: GoogleModeId, query: string, hunter: GoogleHunter, opts: GoogleJobsOptions, history?: TransientSearches): Promise<GoogleJobView> {
   sweep();
   for (const j of mine(userId)) if (j.state === 'running') cancelJob(userId, j.id);
   if ([...jobs.values()].filter((j) => j.state === 'running').length >= MAX_PENDING) throw new GoogleBusy();
@@ -127,6 +129,8 @@ export function startJob(userId: string, mode: GoogleModeId, query: string, hunt
     touched: Date.now(),
   };
   jobs.set(job.id, job);
+  if (history) await history.track('google', jobs, job, view, summary);
+  if (job.state !== 'running') return view(job);
   void run(job, hunter, opts).catch(() => finish(job, 'failed'));
   return view(job);
 }
@@ -149,7 +153,11 @@ export function cancelJob(userId: string, id: string): boolean {
 
 export function recentJobs(userId: string): GoogleJobSummary[] {
   sweep();
-  return mine(userId).map((j) => ({ id: j.id, mode: j.mode, query: j.query, state: j.state, startedAt: j.startedAt, found: j.report ? j.report.found : null }));
+  return mine(userId).map(summary);
+}
+
+function summary(j: Job): GoogleJobSummary {
+  return { id: j.id, mode: j.mode, query: j.query, state: j.state, startedAt: j.startedAt, found: j.report ? j.report.found : null };
 }
 
 function view(j: Job): GoogleJobView {

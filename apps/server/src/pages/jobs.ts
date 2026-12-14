@@ -1,11 +1,10 @@
+import type { TransientSearches } from '../adapters/postgres/transient-searches.ts';
 import { randomBytes } from 'node:crypto';
 import { parsePagesQuery, type PagesQueryKind } from '@ft/shared';
 import { checkEmailSite, checkSite, type SiteResult } from './check.ts';
 import { allEmailSites } from './email-sites.ts';
 import { allSites } from './sites.ts';
 
-// Задания поиска личных страниц — в памяти сервера (как загрузки импорта): результат нужен только
-// тому, кто искал, и пока он смотрит страницу. Перезапуск сервера всё забывает.
 // У пользователя идёт не больше одного поиска (новый останавливает прежний), во всём процессе —
 // не больше MAX_RUNNING: каждый поиск — это сотни исходящих запросов параллельно.
 
@@ -23,6 +22,7 @@ export interface PagesJob {
   total: number;
   /** Результаты в порядке получения ответов. */
   results: SiteResult[];
+  onFinish?: () => void;
   ctrl: AbortController;
   touched: number;
 }
@@ -99,6 +99,7 @@ function finish(job: PagesJob, state: Exclude<JobState, 'running'>) {
   job.state = state;
   job.finishedAt = new Date().toISOString();
   job.touched = Date.now();
+  job.onFinish?.();
 }
 
 async function run(job: PagesJob, opts: JobsOptions) {
@@ -126,7 +127,7 @@ async function run(job: PagesJob, opts: JobsOptions) {
 }
 
 /** Запускает поиск; прежний незавершённый поиск пользователя останавливается. */
-export function startJob(userId: string, query: string, opts: JobsOptions): PagesJobView {
+export async function startJob(userId: string, query: string, opts: JobsOptions, history?: TransientSearches): Promise<PagesJobView> {
   sweep();
   for (const j of mine(userId)) if (j.state === 'running') cancelJob(userId, j.id);
   if ([...jobs.values()].filter((j) => j.state === 'running').length >= MAX_RUNNING) throw new PagesBusy();
@@ -148,6 +149,8 @@ export function startJob(userId: string, query: string, opts: JobsOptions): Page
     touched: Date.now(),
   };
   jobs.set(job.id, job);
+  if (history) await history.track('pages', jobs, job, view, summary);
+  if (job.state !== 'running') return view(job);
   void run(job, opts).catch(() => finish(job, 'done'));
   return view(job);
 }
@@ -170,10 +173,14 @@ export function cancelJob(userId: string, id: string): boolean {
 
 export function recentJobs(userId: string): PagesJobSummary[] {
   sweep();
-  return mine(userId).map((j) => ({
+  return mine(userId).map(summary);
+}
+
+function summary(j: PagesJob): PagesJobSummary {
+  return {
     id: j.id, username: j.query, kind: j.kind, state: j.state, startedAt: j.startedAt, done: j.results.length, total: j.total,
     found: j.results.filter((r) => r.status === 'claimed').length,
-  }));
+  };
 }
 
 function view(j: PagesJob): PagesJobView {

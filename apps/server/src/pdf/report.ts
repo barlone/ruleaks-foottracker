@@ -1,9 +1,11 @@
+import { GLYPHS } from '@ft/shared';
 import type { Content } from 'pdfmake/interfaces';
 import {
   CREDIBILITY_LABELS, attrDisplayValue, NODE_TYPE_LABELS, POST_KIND_LABELS,
   type Dossier, type DossierItem, type Investigation, type PdfRequest, type Source,
 } from '@ft/shared';
 import { isPdfMedia } from '@ft/shared';
+import { DocumentBudget } from '../limits.ts';
 import { inlineServerMedia } from '../archive/store.ts';
 import { nodeTitles } from '@ft/shared';
 import { can } from '../authz.ts';
@@ -28,13 +30,11 @@ const PLATFORM: Record<string, string> = {
 const SOURCE_KIND: Record<Source['kind'], string> = { search: 'поиск', url: 'веб', manual: 'вручную', humint: 'HUMINT', document: 'документ' };
 const HYPOTHESIS_STATUS = { open: 'открыта', supported: 'подкреплена', confirmed: 'подтверждена', refuted: 'опровергнута' } as const;
 
-/**
- * SVG из медиа досье рисует svg-to-pdfkit внутри pdfmake, и его <image href="…"> pdfkit открывает сам: не data-адрес
- * читается с диска сервера (fs.readFileSync) в обход запретов pdfmake — редактор досье получил бы в отчёте чужой файл.
- * Поэтому SVG с вложенной картинкой (в том числе с префиксом пространства имён) или с объявлениями DOCTYPE / ENTITY,
- * которыми тег можно собрать по частям, в отчёт не идёт. Свои значки персон (glyphs.ts) таких элементов не содержат.
- */
-const safeSvg = (svg: string) => !/<(?:[\w.-]+:)?image[\s/>]|<!DOCTYPE|<!ENTITY/i.test(svg);
+// В svg-to-pdfkit передаём только неизменённые встроенные пиктограммы проекта.
+export function pdfGlyph(url: string) {
+  const known = GLYPHS.find(g => g.url === url);
+  return known ? Buffer.from(known.url.split(',')[1]!, 'base64').toString('utf8') : null;
+}
 
 /** headlineLevel — заголовок не остаётся один внизу страницы (см. pageBreakBefore). */
 const h2 = (text: string): Content => ({ text, style: 'h2', headlineLevel: 1 });
@@ -54,6 +54,7 @@ const tableSection = (title: string, widths: (string | number)[], header: string
 
 /** Отчёт в работе: что можно читать, какие досье стали разделами, форматирование дат. */
 export class Report {
+  readonly budget = new DocumentBudget();
   /** Досье, вошедшие в отчёт отдельными разделами (на них ведут ссылки). */
   sections = new Set<string>();
   /** Досье, которые пользователь может читать: название для ссылок и списков. */
@@ -62,7 +63,7 @@ export class Report {
   private dateFmt: Intl.DateTimeFormat;
   private dateTimeFmt: Intl.DateTimeFormat;
 
-  constructor(private deps: Deps, private userId: string, readonly req: PdfRequest) {
+  constructor(private deps: Deps, readonly userId: string, readonly req: PdfRequest) {
     let tz = 'UTC';
     try {
       new Intl.DateTimeFormat('ru-RU', { timeZone: req.timeZone });
@@ -102,8 +103,8 @@ export class Report {
     const body = url.slice(m[0].length);
     try {
       if (mime === 'image/svg+xml') {
-        const svg = base64 ? Buffer.from(body, 'base64').toString('utf8') : decodeURIComponent(body);
-        return safeSvg(svg) ? { svg, fit } : null;
+        const svg = pdfGlyph(url);
+        return svg ? { svg, fit } : null;
       }
       if (!base64) return null;
       // pdfkit понимает только JPEG и PNG: битая картинка не должна сорвать весь отчёт, а PNG с огромным заявленным
@@ -155,7 +156,7 @@ export class Report {
 
   async dossier(stored: Dossier, first: boolean): Promise<Content[]> {
     // Картинки из хранилища сервера отчёт читает как встроенные (image() понимает только data URL).
-    const d = this.req.options.photos ? await inlineServerMedia(this.deps, stored, { imagesOnly: true }) : stored;
+    const d = this.req.options.photos ? await inlineServerMedia(this.deps, stored, { imagesOnly: true, budget: this.budget }) : stored;
     const items = <T extends DossierItem['type']>(t: T) =>
       d.items.filter((i): i is Extract<DossierItem, { type: T }> => i.type === t).sort((a, b) => a.position - b.position);
     const out: Content[] = [];
@@ -407,7 +408,8 @@ async function relatedDossiers(r: Report, deps: Deps, ids: Iterable<string>, exc
   const out: Dossier[] = [];
   for (const id of await r.readableIds([...ids].filter((id) => !exclude.has(id)))) {
     const d = await deps.dossiers.get(id);
-    if (d) {
+    if (d && can(r.userId, 'read', d)) {
+      r.budget.include(d);
       out.push(d);
       r.sections.add(d.id);
     }
@@ -417,6 +419,7 @@ async function relatedDossiers(r: Report, deps: Deps, ids: Iterable<string>, exc
 
 export async function dossierPdf(deps: Deps, userId: string, d: Dossier, req: PdfRequest) {
   const r = new Report(deps, userId, req);
+  r.budget.include(d);
   r.titles.set(d.id, d.title);
   r.sections.add(d.id);
   let related: Dossier[] = [];
@@ -431,6 +434,7 @@ export async function dossierPdf(deps: Deps, userId: string, d: Dossier, req: Pd
 
 export async function investigationPdf(deps: Deps, userId: string, inv: Investigation, req: PdfRequest) {
   const r = new Report(deps, userId, req);
+  r.budget.include(inv);
   r.investigationId = inv.id;
   // Названия досье узлов нужны в таблице объектов всегда (шапки), разделами — по опции (тогда полные досье).
   const nodeDossiers = inv.nodes.flatMap((n) => (n.dossierId ? [n.dossierId] : []));

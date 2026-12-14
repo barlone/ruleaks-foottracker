@@ -145,6 +145,15 @@ function callOf(q: PlannedListRow['queries'][number]): GatewayCall | null {
 /** Сколько id строк результата прошлой попытки убирается перед повтором строки (см. applyStep). */
 const RETRY_SWEEP_ROWS = 5000;
 
+async function permitted(deps: Deps, userId: string, req: ListSearchRequest, token: string) {
+  const user = await deps.users.get(userId);
+  if (!user || !(await deps.bot.getAccess(user.tgId)).active || await deps.bot.getApiToken(user.tgId) !== token) return false;
+  const source = await deps.lists.head(req.sourceId);
+  if (!source || !can(userId, req.markColumnId ? 'edit' : 'read', source)) return false;
+  const target = await deps.lists.head(req.targetId);
+  return !!target && can(userId, 'edit', target);
+}
+
 /** Идущее задание: строки плана, ход и запись найденного. Шаг seq — строка плана с этим номером. */
 class ListSearchRun implements StepRun {
   readonly context: GatewayContext;
@@ -180,12 +189,12 @@ class ListSearchRun implements StepRun {
    * её номера после свёртки, и если шлюз на повторе ответил иначе, вставка по занятым id оставила бы старые (возможно,
    * неполные) строки вместо новых.
    */
-  private async sweepRetry(pos: number): Promise<void> {
+  private async sweepRetry(deps: Deps, pos: number): Promise<void> {
     if (!this.firstStep) return;
     this.firstStep = false;
     const { req } = this.task.params as Params;
-    await this.deps.lists.removeRows(req.targetId, Array.from({ length: RETRY_SWEEP_ROWS }, (_, n) => resultRowId(this.task, pos, n)));
-    this.targetRows = (await this.deps.lists.head(req.targetId))?.rowCount ?? this.targetRows;
+    await deps.lists.removeRows(req.targetId, Array.from({ length: RETRY_SWEEP_ROWS }, (_, n) => resultRowId(this.task, pos, n)));
+    this.targetRows = (await deps.lists.head(req.targetId))?.rowCount ?? this.targetRows;
   }
 
   next(): StepUnit | null {
@@ -245,16 +254,24 @@ class ListSearchRun implements StepRun {
     this.gatewayWas = g;
   }
 
+  async authorize(deps = this.deps): Promise<StepFailed | null> {
+    const { req } = this.task.params as Params;
+    if (await permitted(deps, this.task.ownerId, req, this.context.token)) return null;
+    return { state: 'failed', error: 'Доступ изменился — поиск списком остановлен', progress: this.progress() };
+  }
+
   async apply(seq: number, result: unknown): Promise<StepEnd | null> {
-    const end = await this.applyStep(seq, result);
+    const { req } = this.task.params as Params;
+    const end = await this.deps.atomic({ kind: 'lists', ids: [req.sourceId, req.targetId], userId: this.task.ownerId }, async (tx) =>
+      (await this.authorize(tx)) ?? this.applyStep(tx, seq, result));
     this.diag = await diagOn(this.deps, this.task.ownerId);
     this.report(end !== null || this.v.done >= this.rows.length);
     this.stepEndedAt = Date.now();
     return end;
   }
 
-  private async applyStep(seq: number, result: unknown): Promise<StepEnd | null> {
-    const { deps, task, v } = this;
+  private async applyStep(deps: Deps, seq: number, result: unknown): Promise<StepEnd | null> {
+    const { task, v } = this;
     const t = this.spent;
     let at = Date.now();
     /** Время с прошлой отметки — в счётчик этапа. */
@@ -307,7 +324,7 @@ class ListSearchRun implements StepRun {
     const found = folded.filter((cells) => listRowPasses(cells, req.checks, cols, now));
     v.rejected += folded.length - found.length;
     lap('filter');
-    await this.sweepRetry(row.pos);
+    await this.sweepRetry(deps, row.pos);
     if (found.length) {
       const fit = found.slice(0, Math.max(0, LIST_MAX_ROWS - this.targetRows));
       if (fit.length) {
@@ -355,7 +372,7 @@ export function listSearchSteps(deps: Deps): StepHandler {
       const failed = (error: string): StepFailed => ({ state: 'failed', error, progress: v });
       // Задание могло пролежать в очереди или пережить перезапуск: токен и права на списки берутся заново.
       const owner = await deps.users.get(task.ownerId);
-      const token = owner ? await deps.bot.getApiToken(owner.tgId) : null;
+      const token = owner && (await deps.bot.getAccess(owner.tgId)).active ? await deps.bot.getApiToken(owner.tgId) : null;
       if (!token) return failed('У аккаунта нет токена API — поиск списком остановлен');
       const [source, target] = await Promise.all([deps.lists.head(req.sourceId), deps.lists.head(req.targetId)]);
       if (!source || !can(task.ownerId, req.markColumnId ? 'edit' : 'read', source)) return failed('Исходный список больше недоступен — поиск списком остановлен');
@@ -422,20 +439,17 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   const progress: Progress = { ...ZERO, total: rows.length, skipped };
   // На связи воркер владельца (или общий) — сайт даёт ему фору; не взял никто — исполнит сам.
   const headStart = appConfig.workers.enabled && appConfig.api.enabled && (await deps.workers.online(user.id, CAPABILITY, WORKER_ONLINE_MS));
-  const task = await deps.tasks.create({ id: newId(), kind: LIST_SEARCH_KIND, ownerId: user.id, params, plan: rows, progress, siteDelayMs: headStart ? WORKER_HEAD_START_MS : 0 }).catch((e: unknown) => {
+  const task = await deps.atomic({ kind: 'lists', ids: [source.id, target.id], userId: user.id, enqueue: true }, async (tx) => {
+    if (!(await permitted(tx, user.id, req, token))) throw bad('доступ изменился');
+    const queued = await tx.tasks.create({
+      id: newId(), kind: LIST_SEARCH_KIND, ownerId: user.id, params, plan: rows, progress,
+      siteDelayMs: headStart ? WORKER_HEAD_START_MS : 0,
+    });
+    if (target.rows.length && req.targetMode === 'clear') await tx.lists.removeRows(target.id, target.rows.map((r) => r.id));
+    return queued;
+  }).catch((e: unknown) => {
     throw e instanceof TaskBusy ? busy() : e;
   });
-  // Очистка списка результатов — после постановки задания: отказ очереди (уже идёт другой поиск) или сбой до неё
-  // не оставляют пользователя с пустым списком и без задания. Удаляются строки, бывшие в списке до запуска, — свои
-  // строки задание пишет под другими id. Очистка не удалась — задание снимается.
-  if (target.rows.length && req.targetMode === 'clear') {
-    try {
-      await deps.lists.removeRows(target.id, target.rows.map((r) => r.id));
-    } catch (e) {
-      if ((await deps.tasks.cancel(task.id, user.id).catch(() => null)) === 'requested') abortTask(task.id);
-      throw e;
-    }
-  }
   console.log(`list-search ${task.id}: в очереди — строк ${rows.length} (пропущено отбором ${skipped}), вариантов ${variants.length}, колонок ${cols.length}${headStart ? '; фора воркеру' : ''}`);
   wakeTasks();
   if (headStart) setTimeout(wakeTasks, WORKER_HEAD_START_MS + 500).unref();

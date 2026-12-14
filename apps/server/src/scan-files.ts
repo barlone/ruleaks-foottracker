@@ -7,7 +7,7 @@ import { ScanStoreError, type Deps } from './ports.ts';
 import { sessionOf } from './trpc.ts';
 import { alert } from './alerting.ts';
 
-// Картинки сканов документов ([scanstore-api]): браузер берёт их по /scans/<uuid>, сервер проксирует запрос
+// Картинки сканов документов ([scanstore-api]): браузер берёт их по /scans/<jobId>/<uuid>, сервер проксирует запрос
 // в scanstore со своим токеном. Только вошедшим пользователям — как и сохранённые результаты поиска, откуда
 // берутся uuid (подписка не проверяется: при истёкшей сайт доступен на чтение).
 // Каждый запрос пишется в лог одной строкой «scans <uuid> → <ответ> …»: по ней видно, дошёл ли запрос
@@ -26,17 +26,19 @@ export function registerScanFiles(app: FastifyInstance, deps: Deps) {
   const store = deps.scans;
   if (!store) return;
 
-  app.get<{ Params: { id: string } }>(`${SCANS_PATH}/:id`, async (req, reply) => {
+  app.get<{ Params: { jobId: string; id: string } }>(`${SCANS_PATH}/:jobId/:id`, async (req, reply) => {
     const t0 = Date.now();
     const id = req.params.id.toLowerCase();
     const log = (level: 'info' | 'warn', msg: string) => req.log[level](`scans ${id} → ${msg} · ${Date.now() - t0} мс`);
 
-    if ((await sessionOf(deps, req)).userId === null) {
+    const { userId } = await sessionOf(deps, req);
+    reply.header('Cache-Control', 'private, no-store');
+    if (!userId) {
       log('warn', `401: ${noSessionReason(req)}`);
       return reply.code(401).send();
     }
-    if (!isUuid(id)) {
-      log('warn', '404: не uuid');
+    if (!isUuid(id) || !(await deps.searches.permitsScans(req.params.jobId, userId, [id]))) {
+      log('warn', '404');
       return reply.code(404).send();
     }
 
@@ -50,8 +52,6 @@ export function registerScanFiles(app: FastifyInstance, deps: Deps) {
       alert('scanstore', `Хранилище сканов недоступно: ${e.message}`);
       return reply.code(502).send();
     }
-    // Скан неизменяем: браузер держит его в кэше сутки и потом перепроверяет по ETag (sha256).
-    reply.header('Cache-Control', 'private, max-age=86400');
     if (img.status === 'not-found') {
       log('warn', '404: хранилище не знает этот скан');
       return reply.code(404).header('Cache-Control', 'no-store').send();

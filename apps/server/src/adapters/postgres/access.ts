@@ -50,7 +50,7 @@ export class PgUserAccess implements UserAccessRepo {
   /** Отключённый токен не отдаём — шлюз всё равно откажет. */
   async getApiToken(tgId: string) {
     const r = await this.row(tgId);
-    return r?.token && !r.disabled ? r.token : null;
+    return r?.token && !r.disabled && (!r.valid_to || r.valid_to >= r.today) ? r.token : null;
   }
 
   async hasUser(tgId: string) {

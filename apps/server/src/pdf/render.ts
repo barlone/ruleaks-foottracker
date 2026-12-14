@@ -1,3 +1,4 @@
+import { Slots } from '../limits.ts';
 import { Worker } from 'node:worker_threads';
 import type { Content } from 'pdfmake/interfaces';
 
@@ -28,7 +29,7 @@ export interface PdfJob {
 export type WorkerRequest = { id: number; job: PdfJob };
 export type WorkerResponse = { id: number; data: Uint8Array } | { id: number; error: string };
 
-/** Отчёт дольше этого считается зависшим: воркер убивается, все ожидающие получают ошибку. */
+/** Отчёт дольше этого считается зависшим: воркер заменяется до запуска следующего задания. */
 const JOB_TIMEOUT_MS = 10 * 60_000;
 /** Простой, после которого воркер останавливается (следующий отчёт поднимет его заново, ~1 с). */
 const IDLE_MS = 5 * 60_000;
@@ -91,8 +92,27 @@ function ensureWorker(): Worker {
   return w;
 }
 
-/** Собирает PDF в воркере и возвращает его байты. */
-export function renderPdf(job: PdfJob): Promise<Buffer> {
+/** В воркере всегда одно задание. Таймер начинается с передачи задания, не со входа в очередь. */
+export class PdfQueue {
+  private slots = new Slots(2, 2);
+  private tail: Promise<void> = Promise.resolve();
+
+  run(render: () => Promise<Buffer>) {
+    return this.slots.run('pdf', () => {
+      const next = this.tail.then(render);
+      this.tail = next.then(() => {}, () => {});
+      return next;
+    });
+  }
+}
+
+const queue = new PdfQueue();
+
+export function renderPdf(job: PdfJob) {
+  return queue.run(() => dispatch(job));
+}
+
+function dispatch(job: PdfJob): Promise<Buffer> {
   const w = ensureWorker();
   if (idle) clearTimeout(idle);
   idle = null;
@@ -104,6 +124,10 @@ export function renderPdf(job: PdfJob): Promise<Buffer> {
       reject(new Error('Сборка PDF не уложилась в отведённое время'));
     }, JOB_TIMEOUT_MS);
     pending.set(id, { resolve, reject, timer });
-    w.postMessage({ id, job } satisfies WorkerRequest);
+    try {
+      w.postMessage({ id, job } satisfies WorkerRequest);
+    } catch (err) {
+      fail(err instanceof Error ? err : new Error(String(err)));
+    }
   });
 }

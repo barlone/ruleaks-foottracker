@@ -1,3 +1,4 @@
+import { TtlCache } from './ttl-cache.ts';
 import type { Deps } from './ports.ts';
 
 // Подробная диагностика в журнал — только для пользователей, которым её включил администратор (раздел «Система»,
@@ -12,19 +13,20 @@ import type { Deps } from './ports.ts';
 
 /** Как долго верить прочитанному признаку: фоновые задания спрашивают его на каждом шаге. */
 const TTL_MS = 30_000;
-const cache = new Map<string, { on: boolean; at: number }>();
+const cache = new TtlCache<boolean>(TTL_MS);
+setInterval(() => cache.sweep(), TTL_MS).unref();
 
 /** Включена ли диагностика у пользователя — для фоновой работы (в запросе tRPC признак уже есть в ctx.user.settings). */
 export async function diagOn(deps: Deps, userId: string): Promise<boolean> {
   const hit = cache.get(userId);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.on;
+  if (hit !== undefined) return hit;
   let on = false;
   try {
     on = (await deps.users.get(userId))?.settings.diag === true;
   } catch {
     // База недоступна — диагностики нет; основной работе это не мешает.
   }
-  cache.set(userId, { on, at: Date.now() });
+  cache.set(userId, on);
   return on;
 }
 

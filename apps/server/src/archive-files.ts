@@ -32,29 +32,22 @@ export const takeConnectError = (userId: string) => {
 
 // --- state OAuth: подписан секретом cookie, одноразовый, 10 минут, привязан к пользователю ---
 const STATE_TTL_MS = 10 * 60_000;
-const usedNonces = new Map<string, number>();
-setInterval(() => {
-  const now = Date.now();
-  for (const [n, exp] of usedNonces) if (exp < now) usedNonces.delete(n);
-}, 60_000).unref();
-
 const sign = (payload: string) => createHmac('sha256', `drive-state:${config.cookieSecret}`).update(payload).digest('base64url');
 
-function makeState(userId: string, back: string): string {
+export function makeState(userId: string, back: string): string {
   const payload = Buffer.from(JSON.stringify({ u: userId, n: randomBytes(12).toString('base64url'), e: Date.now() + STATE_TTL_MS, b: back })).toString('base64url');
   return `${payload}.${sign(payload)}`;
 }
 
-function readState(state: string): { u: string; n: string; e: number; b: string } | null {
-  const [payload, sig] = state.split('.');
-  if (!payload || !sig) return null;
+export async function readState(guard: Deps['authGuard'], userId: string, state: string) {
+  const [payload, sig, tail] = state.split('.');
+  if (!payload || !sig || tail !== undefined) return null;
   const want = Buffer.from(sign(payload));
   const got = Buffer.from(sig);
   if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
   try {
     const s = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { u: string; n: string; e: number; b: string };
-    if (s.e < Date.now() || usedNonces.has(s.n)) return null;
-    usedNonces.set(s.n, s.e);
+    if (s.u !== userId || !(await guard.consume('drive', s.n, s.e))) return null;
     return s;
   } catch {
     return null;
@@ -181,7 +174,7 @@ export function registerArchiveFiles(app: FastifyInstance, deps: Deps) {
   // Cookie сессии (SameSite=Lax) приходит при переходе верхнего уровня — пользователь должен совпасть с тем, кто начал.
   app.get<{ Querystring: { code?: string; state?: string; error?: string } }>(DRIVE_CALLBACK_PATH, async (req, reply) => {
     const { userId } = await sessionOf(deps, req);
-    const s = typeof req.query.state === 'string' ? readState(req.query.state) : null;
+    const s = userId && typeof req.query.state === 'string' ? await readState(deps.authGuard, userId, req.query.state) : null;
     if (!userId || !s || s.u !== userId) return plain(reply, 400, 'Ссылка подключения Google Диска устарела — начните подключение заново со страницы досье');
     reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
     if (req.query.error || typeof req.query.code !== 'string') {

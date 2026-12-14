@@ -437,13 +437,14 @@ export function DossierPage() {
       <ExportDialog kind="dossier" format={exporting ?? 'file'} id={id} open={!!exporting} onOpenChange={(v) => !v && setExporting(null)} />
 
       <ShareDialog
+        key={id} id={id} kind="dossier"
         open={sharing}
         onOpenChange={setSharing}
         visibility={d.visibility}
         shares={d.shares}
         allowPublic={false}
         onVisibility={(v) => v !== 'public' && setVisibility.mutate({ id, version: d.version, visibility: v })}
-        onShare={(target, role) => share.mutate({ id, target, role })}
+        onShare={(target, recipientId, role) => share.mutate({ id, target, recipientId, role })}
         onUnshare={(userId) => unshare.mutate({ id, userId })}
         error={share.error ? errorText(share.error) : null}
       />

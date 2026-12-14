@@ -25,6 +25,9 @@
 # ===================================================================================================================
 
 server {
+    # В http {} подключить foottracker-logging.conf. Стандартный error_log содержит адрес запроса.
+    access_log /var/log/nginx/waczplayer.access.log ft_safe;
+    error_log /dev/null crit;
     listen                      <внешний IP>:443 ssl;
     server_name                 waczplayer.dsstalker.online;
     http2                       on;
@@ -53,8 +56,6 @@ server {
         proxy_read_timeout      300s;
     }
 
-    access_log                  /var/log/nginx/waczplayer.access.log;
-    error_log                   /var/log/nginx/waczplayer.error.log;
 
     ssl_certificate             /etc/letsencrypt/live/waczplayer.dsstalker.online/fullchain.pem;
     ssl_certificate_key         /etc/letsencrypt/live/waczplayer.dsstalker.online/privkey.pem;
@@ -72,6 +73,9 @@ server {
 # ===================================================================================================================
 
 server {
+    # В http {} подключить foottracker-logging.conf. Стандартный error_log содержит адрес запроса.
+    access_log /var/log/nginx/waczplayer.access.log ft_safe;
+    error_log /dev/null crit;
     listen 8081;
     server_name waczplayer.dsstalker.online;
     server_tokens off;

@@ -1,3 +1,4 @@
+import { TempFiles } from './temp.ts';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { access, constants, mkdir, readFile, rename, rm, stat, statfs } from 'node:fs/promises';
@@ -5,20 +6,21 @@ import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import {
-  ARCHIVE_FORMAT_EXT, MEDIA_FILE_MAX_BYTES, SERVER_MEDIA_MAX_BYTES, SERVER_MEDIA_TYPES, isDataUrl, mediaBytes, newId, serverMediaRef, serverMediaUrl,
+  ARCHIVE_FORMAT_EXT, DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, itemImages, SERVER_MEDIA_MAX_BYTES, SERVER_MEDIA_TYPES, isDataUrl, mediaBytes, newId, serverMediaRef, serverMediaUrl,
   type ArchiveFormat, type ArchiveStoreView, type Dossier, type DossierItem, type ServerMediaExt,
 } from '@ft/shared';
-import { StoreRefused, type ByteRange, type Deps, type StoredArchiveFile } from '../ports.ts';
+import type { DocumentBudget } from '../limits.ts';
+import { Conflict, StoreRefused, type ByteRange, type Deps, type StoredArchiveFile } from '../ports.ts';
 
 // Хранилище файлов пользователей на диске сервера ([userstorage] store-dir): архивы страниц и медиафайлы досье
 // больше лимита встраивания. Файл — <каталог>/<владелец>/<id>.<расширение>.
 // Учёт (чьи файлы, сколько занято, квоты) — deps.archiveStore; здесь только диск. Имя файла строится из id строки
 // учёта и id владельца, из запроса в путь ничего не попадает.
 // Медиафайл приходит потоком без известной заранее контрольной суммы: он пишется во временный файл (<каталог>/tmp),
-// тип определяется по сигнатуре, и только потом место занимается в учёте, а файл переносится на место.
+// после резерва объявленного размера. До переноса уточняются тип по сигнатуре и контрольная сумма.
 // Порядок сохранения: занять место (reserve — проверка квоты) → записать во временное имя, сверяя размер и sha256 →
 // переименовать → commit. Сбой на любом шаге убирает и файлы, и строки; оставшееся после падения сервера (строки
-// reserved старше часа) убирается при старте.
+// reserved старше часа) убирается после истечения аренды.
 
 /** Хранилище на сервере не настроено (каталог не задан). */
 export class StoreOff extends Error {
@@ -39,15 +41,28 @@ function pathOf(f: { ownerId: string; id: string; format: string }) {
 }
 
 /** Временные файлы загрузок; каталог владельца так называться не может (id — UUID). */
-const tmpDir = () => join(dir, 'tmp');
+let temp: TempFiles;
+let sweepTimer: NodeJS.Timeout | undefined;
+
+export function stopArchiveStore() {
+  clearInterval(sweepTimer);
+  temp?.stop();
+}
 
 /** Не привязанные к элементу досье медиафайлы (загрузили и закрыли окно) убираются через час. */
 const UNATTACHED_MS = 3600_000;
 
 async function sweepUnattached(deps: Deps) {
   try {
-    const lost = await deps.archiveStore.unattached(new Date(Date.now() - UNATTACHED_MS));
-    await dropStored(deps, lost.map((f) => f.id));
+    await finishDeletes(deps, await deps.archiveStore.pendingDeletes());
+    const before = new Date(Date.now() - UNATTACHED_MS);
+    const stale = await deps.archiveStore.stale(before);
+    const abandoned: string[] = [];
+    for (const f of stale) if (await temp.abandoned(f.id, f.tempOwner, before)) abandoned.push(f.id);
+    if (abandoned.length) await finishDeletes(deps, await deps.archiveStore.markDeleting(abandoned, before, true));
+    await temp.sweep(before);
+    const lost = await deps.archiveStore.unattached(before);
+    if (lost.length) await finishDeletes(deps, await deps.archiveStore.markDeleting(lost.map((f) => f.id), before));
   } catch (e) {
     console.warn(`хранилище: непривязанные медиафайлы не убраны: ${(e as Error).message}`);
   }
@@ -62,17 +77,13 @@ export async function initArchiveStore(deps: Deps, storeDir: string, log: (msg: 
   } catch (e) {
     throw new Error(`[userstorage] store-dir: каталог ${storeDir} недоступен для записи: ${(e as Error).message}`);
   }
+  stopArchiveStore();
   dir = storeDir;
-  // Недописанные загрузки прошлого запуска.
-  await rm(tmpDir(), { recursive: true, force: true }).catch(() => {});
-  await mkdir(tmpDir(), { recursive: true });
+  temp = new TempFiles(join(dir, 'tmp'));
+  await temp.start();
   await sweepUnattached(deps);
-  setInterval(() => void sweepUnattached(deps), UNATTACHED_MS / 4).unref();
-  const stale = await deps.archiveStore.stale(new Date(Date.now() - 3600_000));
-  if (stale.length) {
-    await dropStored(deps, stale.map((f) => f.id));
-    log(`хранилище архивов: убрано незавершённых сохранений — ${stale.length}`);
-  }
+  sweepTimer = setInterval(() => void sweepUnattached(deps), UNATTACHED_MS / 4).unref();
+  log('Хранилище и временный каталог готовы');
 }
 
 /** Свободное и общее место тома каталога; null — узнать не удалось. */
@@ -93,6 +104,12 @@ export async function storeView(deps: Deps, userId: string): Promise<ArchiveStor
   return { state: u.quota > 0 ? 'ok' : 'denied', used: u.used, quota: u.quota };
 }
 
+async function freeBytes() {
+  const disk = await storeDisk();
+  if (!disk) throw new StoreRefused('FULL');
+  return disk.free;
+}
+
 export interface StoreInput {
   format: ArchiveFormat;
   size: number;
@@ -108,21 +125,15 @@ export async function storeFiles(
   deps: Deps, ownerId: string, place: { dossierId: string; itemId: string; archiveId: string }, files: StoreInput[], signal: AbortSignal,
 ): Promise<string[]> {
   if (!dir) throw new StoreOff();
-  const need = files.reduce((n, f) => n + f.size, 0);
-  const disk = await storeDisk();
-  if (disk && disk.free - need < (await deps.archiveStore.settings()).minFree) throw new StoreRefused('FULL');
-
   const rows = files.map((f) => ({
-    id: newId(), ownerId, kind: 'archive' as const, ...place, format: ARCHIVE_FORMAT_EXT[f.format], mime: null, size: f.size, sha256: f.sha256,
+    id: newId(), tempOwner: temp.owner, ownerId, kind: 'archive' as const, ...place, format: ARCHIVE_FORMAT_EXT[f.format], mime: null, size: f.size, sha256: f.sha256,
   }));
-  await deps.archiveStore.reserve(rows);
-  const written: string[] = [];
+  await deps.archiveStore.reserve(rows, freeBytes);
   try {
     await mkdir(join(dir, ownerId), { recursive: true });
     for (const [i, f] of files.entries()) {
       const path = pathOf(rows[i]!);
-      const part = `${path}.part`;
-      written.push(part, path);
+      const part = temp.part(rows[i]!.id);
       const hash = createHash('sha256');
       let bytes = 0;
       const count = new Transform({
@@ -139,8 +150,7 @@ export async function storeFiles(
     }
     await deps.archiveStore.commit(rows.map((r) => r.id));
   } catch (e) {
-    await Promise.all(written.map((p) => rm(p, { force: true }).catch(() => {})));
-    await deps.archiveStore.remove(rows.map((r) => r.id)).catch(() => {});
+    await dropStored(deps, rows.map((r) => r.id)).catch((err) => console.warn('archive: cleanup failed', err));
     throw e;
   }
   return rows.map((r) => r.id);
@@ -195,7 +205,7 @@ export interface StoredMedia {
 
 /**
  * Принять медиафайл досье в хранилище в счёт квоты владельца. declared — заявленный размер (Content-Length): по нему
- * отказ выдаётся до приёма тела; окончательно место занимается по принятому размеру. Файл остаётся непривязанным
+ * отказ выдаётся до приёма тела; размер резерва сверяется с принятым. Файл остаётся непривязанным
  * (itemId = null), пока не сохранён элемент досье с его адресом; itemId задан — привязан сразу (импорт).
  */
 export async function storeMedia(
@@ -203,16 +213,13 @@ export async function storeMedia(
 ): Promise<StoredMedia> {
   if (!dir) throw new StoreOff();
   if (!(declared > 0) || declared > SERVER_MEDIA_MAX_BYTES) throw new MediaRefused('SIZE');
-  const usage = await deps.archiveStore.usage(ownerId);
-  if (usage.quota <= 0) throw new StoreRefused('DENIED');
-  if (usage.used + declared > usage.quota) throw new StoreRefused('QUOTA');
-  const disk = await storeDisk();
-  if (disk && disk.free - declared < (await deps.archiveStore.settings()).minFree) throw new StoreRefused('FULL');
-
   const id = newId();
-  const part = join(tmpDir(), `${id}.part`);
-  let final: string | null = null;
-  let reserved = false;
+  const part = temp.part(id);
+  const row = {
+    id, tempOwner: temp.owner, ownerId, kind: 'media' as const, dossierId: place.dossierId, itemId: place.itemId ?? null, archiveId: null,
+    format: 'upload', mime: null, size: declared, sha256: '0'.repeat(64),
+  };
+  await deps.archiveStore.reserve([row], freeBytes);
   try {
     const hash = createHash('sha256');
     let bytes = 0;
@@ -226,25 +233,18 @@ export async function storeMedia(
       },
     });
     await pipeline(body, count, createWriteStream(part, { flags: 'wx' }), { signal });
-    if (bytes === 0) throw new MediaRefused('SIZE');
+    if (bytes !== declared) throw new MediaRefused('SIZE');
     const ext = sniffMedia(head);
     if (!ext) throw new MediaRefused('TYPE');
     const mime = SERVER_MEDIA_TYPES[ext];
-    const row = {
-      id, ownerId, kind: 'media' as const, dossierId: place.dossierId, itemId: place.itemId ?? null, archiveId: null,
-      format: ext, mime, size: bytes, sha256: hash.digest('hex'),
-    };
-    await deps.archiveStore.reserve([row]);
-    reserved = true;
+    const info = { format: ext, mime, sha256: hash.digest('hex') };
+    await deps.archiveStore.describeMedia(id, info);
     await mkdir(join(dir, ownerId), { recursive: true });
-    final = pathOf(row);
-    await rename(part, final);
+    await rename(part, pathOf({ ...row, ...info }));
     await deps.archiveStore.commit([id]);
     return { id, url: serverMediaUrl(place.dossierId, id), size: bytes, mime, ext };
   } catch (e) {
-    await rm(part, { force: true }).catch(() => {});
-    if (final) await rm(final, { force: true }).catch(() => {});
-    if (reserved) await deps.archiveStore.remove([id]).catch(() => {});
+    await dropStored(deps, [id]).catch((err) => console.warn('media: cleanup failed', err));
     throw e;
   }
 }
@@ -267,15 +267,16 @@ export async function openStoredMedia(deps: Deps, dossierId: string, fileId: str
  * они читают картинки из самого элемента. Файл, которого нет (или чужого досье), остаётся адресом. imagesOnly —
  * PDF-документы не трогать (в отчёте они только перечисляются).
  */
-export async function inlineServerMedia(deps: Deps, d: Dossier, opts: { imagesOnly?: boolean } = {}): Promise<Dossier> {
+export async function inlineServerMedia(deps: Deps, d: Dossier, opts: { imagesOnly?: boolean; budget: DocumentBudget }): Promise<Dossier> {
   if (!dir || !d.items.some((i) => i.type === 'media' && serverMediaRef(i.url))) return d;
   const inlined = new Map<string, string>();
-  const items = await Promise.all(d.items.map(async (i) => {
+  const inline = async (i: DossierItem) => {
     if (i.type !== 'media') return i;
     const ref = serverMediaRef(i.url);
     if (!ref || ref.dossierId !== d.id) return i;
     const got = await openStoredMedia(deps, d.id, ref.fileId);
     if (!got || (opts.imagesOnly && got.mime === 'application/pdf')) return i;
+    opts.budget.take(got.file.size);
     try {
       const url = `data:${got.mime};base64,${(await readFile(got.path)).toString('base64')}`;
       inlined.set(i.url, url);
@@ -283,24 +284,29 @@ export async function inlineServerMedia(deps: Deps, d: Dossier, opts: { imagesOn
     } catch {
       return i;
     }
-  }));
+  };
+  const items: DossierItem[] = [];
+  for (const i of d.items) items.push(await inline(i));
   return { ...d, items, coverMediaUrl: (d.coverMediaUrl && inlined.get(d.coverMediaUrl)) || d.coverMediaUrl };
 }
 
 /**
  * Импорт: встроенные медиафайлы больше лимита встраивания (в файле экспорта они лежат целиком) переносятся в
- * хранилище сервера в счёт квоты импортирующего. Нет квоты, места или тип не подходит — файл остаётся встроенным,
- * как и было до появления хранилища. stored — id принятых файлов (убрать, если досье сохранить не удалось).
+ * хранилище сервера. Если квоты нет, весь импорт откатывается.
  */
 export async function offloadDossierMedia<T extends { items: DossierItem[]; coverMediaUrl: string | null }>(
-  deps: Deps, ownerId: string, dossierId: string, content: T,
-): Promise<{ content: T; stored: string[] }> {
-  const stored: string[] = [];
-  if (!dir) return { content, stored };
+  deps: Deps, ownerId: string, dossierId: string, content: T, staged: StoredMedia[],
+): Promise<T> {
+  // Снимки и миниатюры вне хранилища. Бюджет для них резервируется первым.
+  const fixed = content.items.flatMap(i => i.type === 'media' ? (i.thumbUrl ? [i.thumbUrl] : []) : itemImages(i));
+  if (fixed.some(url => mediaBytes(url) > MEDIA_FILE_MAX_BYTES)) throw new Conflict('MEDIA_TOO_LARGE');
+  let left = DOSSIER_MEDIA_MAX_BYTES - fixed.reduce((n, url) => n + mediaBytes(url), 0);
+  if (left < 0) throw new Conflict('MEDIA_QUOTA');
   const moved = new Map<string, string>();
   const items: DossierItem[] = [];
   for (const i of content.items) {
-    if (i.type !== 'media' || !isDataUrl(i.url) || mediaBytes(i.url) <= MEDIA_FILE_MAX_BYTES) {
+    if (i.type !== 'media' || !isDataUrl(i.url) || mediaBytes(i.url) <= Math.min(left, MEDIA_FILE_MAX_BYTES)) {
+      if (i.type === 'media') left -= mediaBytes(i.url);
       items.push(i);
       continue;
     }
@@ -309,26 +315,39 @@ export async function offloadDossierMedia<T extends { items: DossierItem[]; cove
       if (!m || !m[1]!.toLowerCase().includes(';base64')) throw new MediaRefused('TYPE');
       const bytes = Buffer.from(i.url.slice(m[0].length), 'base64');
       const saved = await storeMedia(deps, ownerId, { dossierId, itemId: i.id }, Readable.from([bytes]), bytes.length);
-      stored.push(saved.id);
+      staged.push(saved);
       moved.set(i.url, saved.url);
       items.push({ ...i, url: saved.url, ...(saved.ext === 'pdf' ? { format: 'pdf' as const } : {}) });
     } catch (e) {
-      if (!(e instanceof StoreRefused || e instanceof StoreOff || e instanceof MediaRefused)) console.warn(`хранилище: медиафайл импорта остался встроенным: ${(e as Error).message}`);
-      items.push(i);
+      if (e instanceof StoreRefused || e instanceof StoreOff || e instanceof MediaRefused) throw new Conflict(e.message);
+      throw e;
     }
   }
-  return { content: { ...content, items, coverMediaUrl: (content.coverMediaUrl && moved.get(content.coverMediaUrl)) || content.coverMediaUrl }, stored };
+  if (content.coverMediaUrl && isDataUrl(content.coverMediaUrl) && !content.items.some(i => i.type === 'media' && i.url === content.coverMediaUrl)) {
+    throw new Conflict('MEDIA_FILE_GONE');
+  }
+  return { ...content, items, coverMediaUrl: (content.coverMediaUrl && moved.get(content.coverMediaUrl)) || content.coverMediaUrl };
 }
 
-/** Убрать файлы из хранилища: строки учёта (место освобождается сразу) и сами файлы. Ошибки диска — в журнал. */
+/** Сначала закрыть доступ, освободить квоту только после успешного удаления файлов. */
 export async function dropStored(deps: Deps, ids: string[]) {
   if (!ids.length) return;
-  const gone = await deps.archiveStore.remove(ids);
+  await finishDeletes(deps, await deps.archiveStore.markDeleting(ids));
+}
+
+export async function finishDeletes(deps: Deps, files: StoredArchiveFile[]) {
   if (!dir) return;
-  for (const f of gone) {
-    const path = pathOf(f);
-    for (const p of [path, `${path}.part`]) {
-      await rm(p, { force: true }).catch((e: unknown) => console.warn(`хранилище: файл ${f.id} не удалён: ${(e as Error).message}`));
+  for (const f of files) {
+    try {
+      // force игнорирует ENOENT даже при исчезновении всего каталога хранилища.
+      await access(dir, constants.W_OK);
+      const path = pathOf(f);
+      await rm(path, { force: true });
+      await rm(path + '.part', { force: true });
+      if (f.tempOwner || f.kind === 'media') await rm(temp.part(f.id, f.tempOwner ?? null), { force: true });
+      await deps.archiveStore.remove([f.id]);
+    } catch (e) {
+      console.warn(`хранилище: удаление ${f.id} отложено: ${(e as Error).message}`);
     }
   }
 }
@@ -347,3 +366,11 @@ export async function dropDossierStore(deps: Deps, dossierId: string, itemId?: s
 }
 
 export type { StoredArchiveFile };
+
+/** Новые файлы откатившейся транзакции не имеют строк учёта. */
+export async function discardImportFiles(ownerId: string, files: StoredMedia[]) {
+  for (const f of files) {
+    await rm(pathOf({ ownerId, id: f.id, format: f.ext }), { force: true })
+      .catch((e) => console.warn('import: cleanup failed', e));
+  }
+}

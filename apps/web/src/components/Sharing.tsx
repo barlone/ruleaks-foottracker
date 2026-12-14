@@ -1,3 +1,5 @@
+import { errorText } from '../lib/errors.ts';
+import { trpc } from '../lib/trpc.ts';
 import { useState } from 'react';
 import { Globe, Lock, Users, X } from 'lucide-react';
 import { parseShareTarget, type Share } from '@ft/shared';
@@ -14,8 +16,10 @@ export function VisibilityTag({ v }: { v: Visibility }) {
 
 /** Диалог доступа: общий для досье и расследований. Публичность — только у расследований. */
 export function ShareDialog({
-  open, onOpenChange, visibility, shares, allowPublic, onVisibility, onShare, onUnshare, error,
+  id, kind, open, onOpenChange, visibility, shares, allowPublic, onVisibility, onShare, onUnshare, error,
 }: {
+  id: string;
+  kind: 'list' | 'dossier' | 'investigation';
   open: boolean;
   onOpenChange: (v: boolean) => void;
   visibility: Visibility;
@@ -23,11 +27,13 @@ export function ShareDialog({
   allowPublic: boolean;
   onVisibility: (v: Visibility) => void;
   /** target — @username или Telegram ID как ввёл пользователь (сервер разбирает parseShareTarget). */
-  onShare: (target: string, role: 'viewer' | 'editor') => void;
+  onShare: (target: string, recipientId: string, role: 'viewer' | 'editor') => void;
   onUnshare: (userId: string) => void;
   error?: string | null;
 }) {
   const [target, setTarget] = useState('');
+  const lookup = trpc.resolveRecipient.useMutation();
+  const recipient = lookup.variables?.id === id && lookup.variables.target === target.trim() ? lookup.data : undefined;
   const bad = target.trim() !== '' && !parseShareTarget(target);
   const [role, setRole] = useState<'viewer' | 'editor'>('viewer');
   const levels: { v: Visibility; icon: typeof Lock; title: string; text: string }[] = [
@@ -38,7 +44,7 @@ export function ShareDialog({
       : []),
   ];
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={t('Доступ')}>
+    <Dialog open={open} onOpenChange={(value) => { lookup.reset(); setTarget(''); onOpenChange(value); }} title={t('Доступ')}>
       <div className="space-y-5">
         <div className="space-y-2">
           {levels.map(({ v, icon: Icon, title, text }) => (
@@ -60,19 +66,28 @@ export function ShareDialog({
           onSubmit={(e) => {
             e.preventDefault();
             if (!target.trim() || bad) return;
-            onShare(target.trim(), role);
+            if (!recipient) {
+              if (!lookup.isPending) lookup.mutate({ id, kind, target: target.trim() });
+              return;
+            }
+            onShare(target.trim(), recipient.id, role);
+            lookup.reset();
             setTarget('');
           }}
         >
           <Field label={t('Telegram @username или ID')}>
-            <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="@colleague / 123456789" />
+            <Input value={target} onChange={(e) => { lookup.reset(); setTarget(e.target.value); }} placeholder="@colleague / 123456789" />
           </Field>
           <Select value={role} onChange={(e) => setRole(e.target.value as 'viewer' | 'editor')}>
             <option value="viewer">{t('чтение')}</option>
             <option value="editor">{t('правка')}</option>
           </Select>
-          <Button type="submit" disabled={bad}>{t('Добавить')}</Button>
+          <Button type="submit" disabled={bad || !target.trim() || lookup.isPending}>{recipient ? t('Подтвердить доступ') : t('Проверить получателя')}</Button>
         </form>
+        {recipient && <p className="break-words text-sm" role="status">
+          {t('Проверьте получателя')} <bdi>{recipient.displayName}</bdi> · Telegram ID …{recipient.suffix}
+        </p>}
+        {lookup.error && <p className="text-xs text-danger">{errorText(lookup.error)}</p>}
         {bad && <div className="font-mono text-xs text-danger">{t('Укажите @username или Telegram ID (только цифры)')}</div>}
         {!bad && error && <div className="font-mono text-xs text-danger">{error}</div>}
         <div className="space-y-1">

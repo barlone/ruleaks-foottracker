@@ -1,3 +1,4 @@
+import { MAX_BATCH } from './limits.ts';
 import Fastify, { LogController } from 'fastify';
 import cookie from '@fastify/cookie';
 import { fastifyTRPCPlugin, type FastifyTRPCPluginOptions } from '@trpc/server/adapters/fastify';
@@ -11,8 +12,9 @@ import { registerUserFiles } from './user-files.ts';
 import { registerVkPhotoFiles } from './vk-photo-files.ts';
 import { registerSameOriginGuard } from './same-origin.ts';
 import { registerArchiveFiles } from './archive-files.ts';
-import { initArchiveJobs } from './archive/jobs.ts';
-import { initArchiveStore } from './archive/store.ts';
+import { closeHttp, shutdown } from './shutdown.ts';
+import { drainArchives, initArchiveJobs } from './archive/jobs.ts';
+import { initArchiveStore, stopArchiveStore } from './archive/store.ts';
 import { registerWaczRoute } from './archive/player.ts';
 import { startPlayerServer } from './player-server.ts';
 import { listSearchSteps } from './search/listSearch.ts';
@@ -50,7 +52,7 @@ async function die(code: number, what: string, e: unknown): Promise<never> {
 process.on('uncaughtException', (e) => void die(1, 'Сервер остановлен: необработанное исключение', e));
 process.on('unhandledRejection', (e) => void die(1, 'Сервер остановлен: необработанное отклонение промиса', e));
 
-let deps;
+let deps: Awaited<ReturnType<typeof createDeps>>;
 try {
   deps = await createDeps(appConfig, (m) => app.log.info(m));
 } catch (e) {
@@ -65,6 +67,7 @@ await app.register(fastifyTRPCPlugin, {
   prefix: '/trpc',
   trpcOptions: {
     router: appRouter,
+    maxBatchSize: MAX_BATCH,
     createContext: makeCreateContext(deps),
     onError({ path, error }) {
       if (error.code !== 'INTERNAL_SERVER_ERROR') return;
@@ -101,13 +104,23 @@ registerWorkerApi(app, deps, steps);
 
 // Штатная остановка (systemd, Ctrl+C): задания возвращаются в очередь и после запуска идут дальше сразу, а не по
 // истечении аренды. Без обработчика процесс по сигналу завершился бы так же, только молча.
+let player: Awaited<ReturnType<typeof startPlayerServer>> | undefined;
 let exiting = false;
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   process.on(sig, () => {
     if (exiting) return;
     exiting = true;
     app.log.info(`остановка по ${sig}`);
-    void Promise.allSettled([stopTasks(), stopActivity()]).finally(() => process.exit(0));
+    void shutdown({
+      http: () => Promise.all([closeHttp(app), player && closeHttp(player)]),
+      tasks: stopTasks,
+      archives: drainArchives,
+      activity: stopActivity,
+      database: async () => { stopArchiveStore(); await deps.close?.(); },
+    }).then(() => process.exit(0), (err) => {
+      app.log.error({ err }, 'Ошибка при остановке');
+      process.exit(1);
+    });
   });
 }
 
@@ -125,7 +138,8 @@ try {
 
 // Разработка: плеер WACZ на своём порту (на проде его отдаёт nginx поддомена). Сайт в dev — Vite на localhost.
 if (deps.siteArchive && appConfig.siteArchive.playerPort) {
-  await startPlayerServer(deps, appConfig.siteArchive.playerPort, ['http://localhost:*', 'http://127.0.0.1:*'], (m) => app.log.info(m)).catch((e: Error) => {
+  player = await startPlayerServer(deps, appConfig.siteArchive.playerPort, ['http://localhost:*', 'http://127.0.0.1:*'], (m) => app.log.info(m)).catch((e: Error) => {
     app.log.warn(`плеер WACZ не запущен: ${e.message}`);
+    return undefined;
   });
 }

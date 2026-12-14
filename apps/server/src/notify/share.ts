@@ -1,5 +1,7 @@
+import { z } from 'zod';
 import { TRPCError } from '@trpc/server';
-import { parseShareTarget, type Lang, type ShareRole, type User } from '@ft/shared';
+import { ShareTargetInput, parseShareTarget, type Lang, type ShareRole, type User } from '@ft/shared';
+import { activeProcedure } from '../trpc.ts';
 import { alert } from '../alerting.ts';
 import { config } from '../config.ts';
 import type { BotNotification, Deps } from '../ports.ts';
@@ -14,6 +16,26 @@ export async function findRecipient(deps: Deps, raw: string): Promise<Omit<User,
   const u = target.kind === 'tgId' ? await deps.users.findByTgId(target.tgId) : await deps.users.findByUsername(target.username);
   if (!u) throw new TRPCError({ code: 'NOT_FOUND', message: target.kind === 'tgId' ? 'USER_NOT_FOUND_TG_ID' : 'USER_NOT_FOUND' });
   return u;
+}
+
+// В ответе нет настроек, подписки и полного Telegram ID из каталога.
+export const resolveRecipient = activeProcedure.input(z.object({
+  kind: z.enum(['dossier', 'investigation', 'list']), id: z.string().min(1).max(64), target: ShareTargetInput,
+})).mutation(async ({ ctx, input }) => {
+  const { deps, user } = ctx;
+  const obj = input.kind === 'list' ? await deps.lists.head(input.id)
+    : input.kind === 'dossier' ? (await deps.dossiers.heads([input.id]))[0]
+    : await deps.investigations.get(input.id);
+  if (!obj || obj.ownerId !== user.id) throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
+  const u = await findRecipient(deps, input.target);
+  if (u.id === ctx.user.id) throw new TRPCError({ code: 'BAD_REQUEST', message: 'SELF_SHARE' });
+  return { id: u.id, displayName: u.displayName, suffix: u.tgId.slice(-4) };
+});
+
+export async function confirmedRecipient(deps: Deps, raw: string, recipientId: string) {
+  const user = await findRecipient(deps, raw);
+  if (user.id !== recipientId) throw new TRPCError({ code: 'CONFLICT', message: 'RECIPIENT_CHANGED' });
+  return user;
 }
 
 // Уведомление через бота-компаньона тому, с кем поделились досье, расследованием или списком.

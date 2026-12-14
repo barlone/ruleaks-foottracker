@@ -39,15 +39,15 @@ async function selectHead(q: Q, id: string): Promise<DataListHead | null> {
 }
 
 /** Блокирует список на время правки; expected — версия, с которой правку готовили (свойства и структура). */
-async function lock(c: Tx, id: string, expected?: number): Promise<{ columns: ListColumn[] }> {
+async function lock(c: Tx, id: string, expected?: number): Promise<{ columns: ListColumn[]; ownerId: string }> {
   mustUuid(id);
-  const r = await c.query<{ version: number; columns: ListColumn[] }>(
-    `SELECT version, columns FROM lists WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+  const r = await c.query<{ version: number; columns: ListColumn[]; owner_id: string }>(
+    `SELECT version, columns, owner_id FROM lists WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
     [id],
   );
   const row = r.rows[0] ?? notFound();
   if (expected !== undefined && row.version !== expected) throw new VersionConflict(row.version);
-  return { columns: row.columns };
+  return { columns: row.columns, ownerId: row.owner_id };
 }
 
 /**
@@ -274,9 +274,11 @@ export class PgLists implements DataListRepo {
     });
   }
 
-  async setShares(id: string, shares: Share[], actorId: string) {
+  async setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean) {
     await tx(this.db, async (c) => {
-      await lock(c, id);
+      const { ownerId } = await lock(c, id, expected);
+      if (ownerId !== actorId) notFound();
+      if (publish) await c.query(`UPDATE lists SET visibility = 'shared' WHERE id = $1 AND visibility = 'private'`, [id]);
       await c.query(`DELETE FROM list_shares WHERE list_id = $1`, [id]);
       const valid = shares.filter((s) => isUuid(s.userId));
       if (valid.length) {

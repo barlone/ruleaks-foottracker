@@ -35,8 +35,6 @@ export const MAX_ATTEMPTS = 5;
 export const RETRY_MS = 5_000;
 /** Чем заканчивается такое задание. */
 export const TOO_MANY_ATTEMPTS = 'Задание остановлено: оно несколько раз подряд прерывалось сбоем сервера';
-/** Сколько stopTasks ждёт, пока обработчики остановятся сами. */
-const STOP_WAIT_MS = 3_000;
 /** Задание короче этого завершается без сообщения в Telegram: владелец ещё на странице. */
 const NOTIFY_MIN_MS = 2 * 60_000;
 
@@ -73,7 +71,6 @@ interface Running {
   finished: Promise<void>;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Log = (msg: string) => void;
 
@@ -125,12 +122,12 @@ export function waitQueued(ms: number): Promise<void> {
   });
 }
 
-class Runner {
+export class Runner {
   /** Имя исполнителя: своё у каждого запуска процесса — задания прошлого запуска не считаются своими. */
   readonly id = `site:${hostname()}:${process.pid}:${randomBytes(4).toString('hex')}`;
   private handlers = new Map<string, TaskHandler>();
   private active = new Map<string, Running>();
-  private ticking = false;
+  private claimDone?: Promise<void>;
   private again = false;
   private stopping = false;
   private poll: NodeJS.Timeout;
@@ -144,24 +141,28 @@ class Runner {
   /** Захват заданий на свободные слоты. Вызовы не накладываются: пришедший во время захвата повторяет его после. */
   async tick(): Promise<void> {
     if (this.stopping) return;
-    if (this.ticking) {
+    if (this.claimDone) {
       this.again = true;
       return;
     }
-    this.ticking = true;
+    this.claimDone = this.claimAvailable();
+    await this.claimDone;
+    this.claimDone = undefined;
+  }
+
+  private async claimAvailable() {
     try {
       do {
         this.again = false;
         const free = SLOTS - this.active.size;
         if (free <= 0) break;
         const tasks = await this.deps.tasks.claim(this.id, [...this.handlers.keys()], free, LEASE_MS, { site: true });
+        if (this.stopping) break; // stop вернёт только что захваченные задания в очередь.
         for (const t of tasks) this.launch(t);
       } while (this.again && !this.stopping);
     } catch (e) {
       this.log(`задания: захват не удался — ${errorLine(e)}`);
       alert('tasks:claim', `Очередь заданий: захват не удался: ${errorLine(e)}`);
-    } finally {
-      this.ticking = false;
     }
   }
 
@@ -256,9 +257,10 @@ class Runner {
   async stop() {
     this.stopping = true;
     clearInterval(this.poll);
+    await this.claimDone;
     const runs = [...this.active.values()];
     for (const run of runs) this.halt(run, 'shutdown');
-    await Promise.race([Promise.allSettled(runs.map((r) => r.finished)), sleep(STOP_WAIT_MS)]);
+    await Promise.allSettled(runs.map((r) => r.finished));
     await this.deps.tasks.release(this.id);
   }
 }
@@ -283,10 +285,10 @@ export function abortTask(id: string) {
   runner?.abort(id);
 }
 
-/** Перед выходом процесса: задания — обратно в очередь. Не бросает. */
+/** Перед выходом процесса возвращает задания в очередь. */
 export async function stopTasks() {
   const r = runner;
   runner = null;
   if (!r) return;
-  await r.stop().catch(() => {});
+  await r.stop();
 }

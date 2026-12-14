@@ -1,3 +1,5 @@
+import { validPasswordHash } from './password.ts';
+export { verifyPassword } from './password.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { hostname } from 'node:os';
@@ -22,11 +24,17 @@ const bool = (def: boolean) =>
 
 /** Имена подсетей, которые понимает trustProxy Fastify (proxy-addr). */
 const PROXY_NAMES = ['loopback', 'linklocal', 'uniquelocal'];
-const proxyEntryOk = (e: string) => PROXY_NAMES.includes(e) || (/^([^/]+)(?:\/(\d{1,3}))?$/.test(e) && isIP(e.split('/')[0]!) !== 0);
+function proxyEntryOk(entry: string) {
+  if (PROXY_NAMES.includes(entry)) return true;
+  const [ip, bits, ...extra] = entry.split('/');
+  const family = isIP(ip!);
+  return !!family && !extra.length && (bits === undefined ||
+    (/^[1-9]\d{0,2}$/.test(bits) && Number(bits) <= (family === 4 ? 32 : 128)));
+}
 
 /**
  * [server] trust-proxy → Fastify trustProxy: false; список адресов и подсетей прокси через запятую — каким доверять;
- * true — доверять всем (клиент подделает адрес заголовком, только с предупреждением). Числа прокси нет: Fastify 5.12
+ * true — доверять всем (отклоняется при проверке профиля публикации). Числа прокси нет: Fastify 5.12
  * молча считает число «никому не доверять», поэтому «1»/«2» здесь — ошибка конфигурации, а не true.
  */
 const trustProxy = z.preprocess(
@@ -43,7 +51,7 @@ const trustProxy = z.preprocess(
     z.string().refine((s) => s.split(',').every(proxyEntryOk), 'false или адреса/подсети прокси через запятую (127.0.0.1, 10.0.0.0/8, loopback)'),
   ]).default(false),
 );
-const sslmode = z.enum(['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']).default('prefer');
+const sslmode = z.enum(['disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full']).optional();
 
 const DbSection = z.object({
   /** false — вместо базы используются данные в памяти (демо). */
@@ -55,6 +63,7 @@ const DbSection = z.object({
   password: str(),
   /** Семантика libpq, как PG_SSLMODE у бота. */
   sslmode,
+  'sslrootcert': str(),
   'pool-max': int(10, 1, 200),
   'connect-timeout-sec': int(3, 1, 60),
 });
@@ -76,7 +85,7 @@ export const GEO_TILES = ['raster', 'pmtiles'] as const;
 const SECTIONS = {
   config: z.object({
     auth: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(AUTH_MODES).default('internal')),
-    /** sha256 пароля в hex (auth = password-sha256). */
+    /** scrypt-хеш пароля (auth = password-sha256). */
     'password-sha256': str(),
     /** Соло-режим (none / password-sha256): Telegram ID и имя единственного пользователя сайта. */
     'user-tg-id': str('0'),
@@ -324,7 +333,8 @@ export interface DbConfig {
   database: string;
   user: string;
   password: string;
-  sslmode: RawDb['sslmode'];
+  sslmode: NonNullable<RawDb['sslmode']>;
+  sslrootcert?: string;
   poolMax: number;
   connectTimeoutSec: number;
 }
@@ -335,7 +345,7 @@ export interface AppConfig {
   /** Вход. Соло-режим (none / password-sha256) — один пользователь user, подписка не проверяется. */
   auth: {
     mode: AuthMode;
-    /** sha256 пароля, hex в нижнем регистре (только password-sha256). */
+    /** scrypt-хеш пароля (только password-sha256). */
     passwordSha256: string;
     user: { tgId: string; displayName: string };
     /** Telegram ID для кнопки быстрого dev-входа (internal + dev-login); '' — кнопки нет. В бандл не попадает: отдаётся сервером. */
@@ -452,10 +462,12 @@ export function findConfig(): string | null {
   }
 }
 
+export const localDb = (host: string) => ['localhost', '127.0.0.1', '::1'].includes(host.toLowerCase()) || host.startsWith('/');
+
 function db(d: RawDb): DbConfig {
   return {
     enabled: d.enabled, host: d.host, port: d.port, database: d.database, user: d.user, password: d.password,
-    sslmode: d.sslmode, poolMax: d['pool-max'], connectTimeoutSec: d['connect-timeout-sec'],
+    sslmode: d.sslmode ?? (localDb(d.host) ? 'prefer' : 'verify-full'), sslrootcert: d.sslrootcert, poolMax: d['pool-max'], connectTimeoutSec: d['connect-timeout-sec'],
   };
 }
 
@@ -535,7 +547,7 @@ export function loadConfig(): AppConfig {
     file,
     auth: {
       mode: c.config.auth,
-      passwordSha256: c.config['password-sha256'].toLowerCase(),
+      passwordSha256: c.config['password-sha256'],
       user: { tgId: c.config['user-tg-id'], displayName: c.config['user-name'] || 'Следопыт' },
       devQuickLoginTgId: c.config['dev-quick-login-tg-id'],
     },
@@ -693,6 +705,7 @@ function validate(cfg: AppConfig) {
   const missing: string[] = [];
   for (const [name, d] of [['project-db', cfg.projectDb]] as const) {
     if (!d.enabled) continue;
+    if (!localDb(d.host) && d.sslmode !== 'verify-full') missing.push('[' + name + '] sslmode = verify-full (удалённая БД)');
     for (const k of ['host', 'database', 'user', 'password'] as const) if (!d[k]) missing.push(`[${name}] ${k}`);
   }
   if (cfg.api.enabled && !/^https?:\/\//.test(cfg.api.baseUrl)) missing.push('[api] base-url');
@@ -736,14 +749,11 @@ function validate(cfg: AppConfig) {
   if (mode === 'internal' && !cfg.telegram.loginSecret && !cfg.server.loopback) {
     cfg.warnings.push('[telegram] login-secret не задан: вход по ссылке из бота выключен, а dev-вход вне localhost запрещён — войти на сайт нельзя');
   }
-  if (mode === 'password-sha256' && !/^[0-9a-f]{64}$/.test(cfg.auth.passwordSha256)) {
-    missing.push('[config] password-sha256 (64 hex-символа: npm run password-hash)');
-  }
-  if (cfg.server.trustProxy === true) {
-    cfg.warnings.push('[server] trust-proxy = true: адрес клиента берётся из самого левого X-Forwarded-For, который клиент пишет сам — укажите адрес прокси (127.0.0.1)');
+  if (mode === 'password-sha256' && !validPasswordHash(cfg.auth.passwordSha256)) {
+    missing.push('[config] password-sha256 (создайте scrypt-хеш командой npm run password-hash)');
   }
   if (!cfg.server.secureCookie) {
-    cfg.warnings.push('[server] secure-cookie = false: cookie сессии уходит и по http — только для отладки в локальной сети');
+    cfg.warnings.push('[server] secure-cookie = false: только для отладки на localhost');
   }
   // Сервер виден не только с этой машины: слушает внешний адрес ИЛИ стоит за обратным прокси. Прод слушает
   // 127.0.0.1 за nginx, поэтому одного loopback мало — признаки прокси: trust-proxy задан или у сайта есть
@@ -761,6 +771,13 @@ function validate(cfg: AppConfig) {
     if (cfg.server.devLogin) missing.push('[server] dev-login = false (вход без бота допустим только на localhost)');
   }
   if (exposed) {
+    if (cfg.server.trustProxy === true) missing.push('[server] trust-proxy (укажите адреса прокси или false)');
+    if (!cfg.server.secureCookie) missing.push('[server] secure-cookie = true');
+    if (mode === 'none' && cfg.server.loopback) missing.push('[config] auth (none недоступен за прокси)');
+    if (!cfg.telegram.siteUrl || !URL.canParse(cfg.telegram.siteUrl) ||
+        new URL(cfg.telegram.siteUrl).origin !== cfg.telegram.siteUrl || !cfg.telegram.siteUrl.startsWith('https://')) {
+      missing.push('[telegram] site-url (точный HTTPS origin сайта)');
+    }
     if (devSecret || cfg.server.cookieSecret.length < 32) missing.push(`[server] cookie-secret (не короче 32 символов — ${why})`);
     if (cfg.server.loopback && devLogin) missing.push(`[server] dev-login = false (вход без бота — любой посетитель вошёл бы под чужим Telegram ID; ${why})`);
   } else {

@@ -87,7 +87,7 @@ export function registerUserFiles(app: FastifyInstance, deps: Deps) {
     reply
       .header('ETag', etag)
       // Только этому пользователю: права на досье у другого могут быть иными.
-      .header('Cache-Control', 'private, max-age=31536000, immutable')
+      .header('Cache-Control', 'private, no-store')
       .header('X-Content-Type-Options', 'nosniff')
       .header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
       .header('Content-Disposition', 'inline');

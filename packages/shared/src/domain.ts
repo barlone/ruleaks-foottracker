@@ -205,7 +205,8 @@ export const Platform = z.enum(['vk', 'telegram', 'ok', 'instagram', 'facebook',
 export const HttpUrl = z.string().max(2048).refine((s) => {
   if (!/^https?:\/\//i.test(s) || /[\s\\\u0000-\u001f\u007f]/.test(s)) return false;
   try {
-    return !!new URL(s).hostname;
+    const parsed = new URL(s);
+    return !!parsed.hostname && !parsed.username && !parsed.password;
   } catch {
     return false;
   }
@@ -273,7 +274,7 @@ export const LinkItem = z.object({
  */
 export const DRIVE_EMBED_RE = /^https:\/\/drive\.google\.com\/file\/d\/[\w-]{10,}\/preview$/;
 
-const MEDIA_URL_MESSAGE = 'Встроить можно только изображение или PDF; внешний адрес — не длиннее 2048 символов и без пробелов';
+const MEDIA_URL_MESSAGE = 'Встроить можно только изображение или PDF; внешний адрес HTTPS — не длиннее 2048 символов и без пробелов';
 
 export const MediaItem = z.object({
   ...itemBase,

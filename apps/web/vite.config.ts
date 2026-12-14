@@ -3,13 +3,14 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { loadConfig } from '@ft/config';
 
-// Адрес API-сервера для прокси /trpc и /geo (свои тайлы карты) — из того же config.ini, что читает сервер.
-const { server } = loadConfig();
-// Host передаётся как есть (как nginx на проде): сервер сверяет с ним Origin запросов (same-origin.ts), а строковая
-// форма прокси Vite подменила бы его на адрес API.
-const api = { target: `http://${server.host}:${server.port}`, changeOrigin: false };
+// Серверная конфигурация нужна только прокси в режиме разработки.
+function devProxy() {
+  const { server } = loadConfig();
+  const api = { target: `http://${server.host}:${server.port}`, changeOrigin: false };
+  return { '/trpc': api, '/geo': api, '/scans': api, '/site-archive': api, '/user-files': api, '/worker': api };
+}
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [react(), tailwindcss()],
   // Воркер MapLibre — ES-модуль (GeoPicker создаёт его с type: 'module').
   worker: { format: 'es' },
@@ -23,6 +24,6 @@ export default defineConfig({
     port: 5173,
     // Не уходить молча на 5174: вторая копия фронта работала бы с чужим API-сервером.
     strictPort: true,
-    proxy: { '/trpc': api, '/geo': api, '/scans': api, '/site-archive': api, '/user-files': api, '/worker': api },
+    proxy: command === 'serve' ? devProxy() : undefined,
   },
-});
+}));

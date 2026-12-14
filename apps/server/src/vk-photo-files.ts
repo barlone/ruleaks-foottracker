@@ -38,7 +38,7 @@ export function registerVkPhotoFiles(app: FastifyInstance, deps: Deps) {
     // Адрес с подписью неизменен, пока жив процесс: браузеру можно хранить картинку.
     return reply
       .header('Content-Type', type)
-      .header('Cache-Control', 'private, max-age=86400')
+      .header('Cache-Control', 'private, no-store')
       .header('X-Content-Type-Options', 'nosniff')
       .send(body);
   });

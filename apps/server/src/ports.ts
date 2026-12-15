@@ -335,6 +335,8 @@ export interface UserRepo {
   updateSettings(id: string, set: Record<string, unknown>, reset: string[]): Promise<UserSettings>;
   /** Администратор (users.admin): ему можно привязывать общие воркеры. В памяти — никто. */
   isAdmin(id: string): Promise<boolean>;
+  /** Пользователи с действующим токеном — для фоновой проверки отслеживаний. */
+  withToken(): Promise<{ id: string; tgId: string }[]>;
 }
 
 /** Отметка активности пользователя: seenAt — последний запрос (любой), at / operation — последнее действие. */

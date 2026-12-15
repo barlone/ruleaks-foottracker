@@ -20,6 +20,7 @@ import { startPlayerServer } from './player-server.ts';
 import { listSearchSteps } from './search/listSearch.ts';
 import { stepTaskHandler } from './tasks/steps.ts';
 import { startTasks, stopTasks } from './tasks/runner.ts';
+import { startTrackingWatch, stopTrackingWatch } from './trackings/watch.ts';
 import { startActivity, stopActivity } from './activity.ts';
 import { makeCreateContext } from './trpc.ts';
 import { registerWorkerApi } from './worker-api.ts';
@@ -99,6 +100,8 @@ if (deps.siteArchive && appConfig.siteArchive.playerUrl) registerWaczRoute(app, 
 startActivity(deps.activity, (m) => app.log.warn(m));
 const steps = [listSearchSteps(deps)];
 startTasks(deps, steps.map(stepTaskHandler), (m) => app.log.info(m));
+// Новое в «Отслеживаниях» — раз в полчаса, с уведомлением через бота-компаньона.
+startTrackingWatch(deps, config.siteUrl, (m) => app.log.info(m));
 // Те же задания для внешних воркеров ([config] workers).
 registerWorkerApi(app, deps, steps);
 
@@ -113,7 +116,7 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     app.log.info(`остановка по ${sig}`);
     void shutdown({
       http: () => Promise.all([closeHttp(app), player && closeHttp(player)]),
-      tasks: stopTasks,
+      tasks: () => Promise.all([stopTasks(), stopTrackingWatch()]),
       archives: drainArchives,
       activity: stopActivity,
       database: async () => { stopArchiveStore(); await deps.close?.(); },

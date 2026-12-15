@@ -817,7 +817,14 @@ a view); `GatewayError` lives in `ports.ts`. Things that are not obvious:
 - Comments and reactions become «seen» when a `comments.get` / `comments.likes` answer reaches the token — i.e. by the
   ordinary Telegram search, whoever runs it with that token. A name / nick / phone change is reported by
   `trackings.check` **once**, so the server keeps it in `users.settings.trackedAttrs` (tgid → time; not in
-  `UserSettingsPatch`) until `seenAttrs`. Do not call `trackings.check` anywhere that drops its answer.
+  `UserSettingsPatch`) until `seenAttrs`. The gateway's `trackings.check` is called only by `checkTrackings` (`apps/server/src/trackings/changes.ts`); do not call it
+  anywhere that drops its answer.
+- Background check (`trackings/watch.ts`, every 30 min, first one a minute after the start; not in solo modes): every user
+  with a valid token, one after another, whether the site is open or not; news goes to the companion bot
+  (`notify/trackings.ts`: counts only, no IDs). Skipped while the user's «Отслеживания» page is open — it polls
+  `check` every minute (`pageChecked`; a background tab does not poll). `users.settings.trackedKnown` (`<tgid>:<kind>` →
+  change time | viewed-up-to point) holds what the user has already seen on the page or been told: a message is sent
+  once per tracked user and kind until the data is viewed, not for every new comment. Survives a restart.
 - `trackings.add` on an existing tracking clears its `notify_alias`, so `add` reads the list first.
 - Times are the gateway database's local time, shown as they come (`fmtUtc`), not converted.
 - `TrackButton` (`features/trackings/`) on the Telegram search result bar adds / removes the searched user; there is

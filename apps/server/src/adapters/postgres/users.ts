@@ -49,6 +49,15 @@ export class PgUsers implements UserRepo {
     return r.rows[0]?.admin === true;
   }
 
+  async withToken() {
+    // Правило действующего токена — как в PgUserAccess.
+    const r = await this.db.query<{ id: string; tg_id: string }>(
+      `SELECT u.id, u.tg_id::text FROM users u JOIN tokens t ON t.row_id = u.token_id
+       WHERE NOT t.disabled AND (t.valid_to IS NULL OR t.valid_to >= (now() AT TIME ZONE 'UTC')::date) ORDER BY u.id`,
+    );
+    return r.rows.map((x) => ({ id: x.id, tgId: x.tg_id }));
+  }
+
   async findByUsername(username: string) {
     const r = await this.db.query<UserRow>(
       `SELECT id, tg_id::text, display_name, username FROM users WHERE lower(username) = lower($1)`,

@@ -48,6 +48,9 @@ export class MemoryUsers implements UserRepo {
   async isAdmin() {
     return false;
   }
+  async withToken() {
+    return [...this.byId.values()].map(({ id, tgId }) => ({ id, tgId }));
+  }
   /** Все пользователи — для таблиц администратора в памяти (adapters/memory/archiveStore.ts). */
   all(): StoredUser[] {
     return [...this.byId.values()];

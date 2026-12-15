@@ -97,16 +97,18 @@ export const UserSettings = z.object({
   diag: z.boolean(),
   /**
    * Непросмотренные изменения имени / ника / телефона отслеживаемых пользователей Telegram: ID → когда изменилось.
-   * Шлюз сообщает о них один раз (trackings.check), поэтому помнит сайт. Пишет только сервер (routers/trackings.ts).
+   * Шлюз сообщает о них один раз (trackings.check), поэтому помнит сайт. Пишет только сервер (trackings/changes.ts).
    */
   trackedAttrs: z.record(z.string(), z.string()),
+  /** О каких изменениях в отслеживаниях пользователь уже знает (видел на странице или получил сообщение бота). Пишет сервер. */
+  trackedKnown: z.record(z.string(), z.string()),
 });
 
 /**
  * Изменение настроек самим пользователем: только переданные ключи, остальные остаются как есть.
- * diag сюда не входит — его меняет только администратор; trackedAttrs ведёт сам сервер.
+ * diag сюда не входит — его меняет только администратор; trackedAttrs и trackedKnown ведёт сам сервер.
  */
-export const UserSettingsPatch = UserSettings.omit({ diag: true, trackedAttrs: true }).partial().strict();
+export const UserSettingsPatch = UserSettings.omit({ diag: true, trackedAttrs: true, trackedKnown: true }).partial().strict();
 
 export const User = z.object({
   id: Id,

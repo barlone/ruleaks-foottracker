@@ -13,6 +13,7 @@ import { t, tn } from '../../lib/i18n.ts';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { attrGlyph } from '../../lib/attrGlyphs.ts';
+import { StructureTemplateButtons } from './StructureTemplates.tsx';
 import { columnTitle, columnTypeLabel, type ListData } from './lists.ts';
 
 // Вкладка «Структура»: колонки списка — название, тип, порядок. Правки копятся в черновике и уходят на сервер
@@ -111,6 +112,7 @@ export function StructureTab({ list, editable, onOpenData }: { list: ListData; e
           {editable && (
             <Button onClick={add} disabled={columns.length >= LIST_MAX_COLUMNS}><Plus size={16} /> {t('Добавить колонку')}</Button>
           )}
+          <StructureTemplateButtons columns={columns} listTitle={list.title} onApply={editable ? setDraft : null} />
           <div className="ml-auto flex items-center gap-2">
             {dirty ? (
               <>

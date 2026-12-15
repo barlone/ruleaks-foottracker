@@ -4,6 +4,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   theme: 'dark',
   lang: 'ru',
   listSearchPresets: [],
+  listTemplates: [],
   diag: false,
   trackedAttrs: {},
   trackedKnown: {},

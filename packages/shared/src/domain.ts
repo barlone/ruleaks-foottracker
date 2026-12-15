@@ -88,11 +88,27 @@ export const ListSearchPreset = z.object({
   params: z.record(z.string(), z.unknown()).refine((p) => JSON.stringify(p).length <= LIST_SEARCH_PRESET_MAX_JSON, 'PRESET_TOO_LARGE'),
 });
 
+/** Сколько шаблонов структуры списков хранит пользователь. */
+export const LIST_TEMPLATES_MAX = 50;
+
+/**
+ * Шаблон структуры списка — личный, лежит в настройках пользователя: названия и типы колонок, без их id и данных.
+ * Тип здесь не сверяется со справочником: исчезнувший тип не должен сбросить весь ключ настроек — такие колонки
+ * отбрасывает listTemplateColumns (lists.ts).
+ */
+export const ListTemplate = z.object({
+  id: Id,
+  title: z.string().trim().min(1).max(80),
+  savedAt: z.string().max(40),
+  columns: z.array(z.object({ title: z.string().trim().max(64), type: z.string().min(1).max(32) })).min(1).max(50),
+});
+
 /** Новая настройка = поле здесь + значение в DEFAULT_USER_SETTINGS. */
 export const UserSettings = z.object({
   theme: Theme,
   lang: Lang,
   listSearchPresets: z.array(ListSearchPreset).max(LIST_SEARCH_PRESETS_MAX),
+  listTemplates: z.array(ListTemplate).max(LIST_TEMPLATES_MAX),
   /** Подробная диагностика в журнал сервера. Включает администратор (admin.setDiag), не сам пользователь. */
   diag: z.boolean(),
   /**
@@ -555,6 +571,7 @@ export type Access = z.infer<typeof Access>;
 export type Theme = z.infer<typeof Theme>;
 export type Lang = z.infer<typeof Lang>;
 export type ListSearchPreset = z.infer<typeof ListSearchPreset>;
+export type ListTemplate = z.infer<typeof ListTemplate>;
 export type UserSettings = z.infer<typeof UserSettings>;
 export type UserSettingsPatch = z.infer<typeof UserSettingsPatch>;
 export type User = z.infer<typeof User>;

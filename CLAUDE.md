@@ -790,7 +790,10 @@ are `ON CONFLICT DO NOTHING`, so a repeated request adds nothing), otherwise `ad
 restart, each user gets a fictional demo list on first access). The port takes `tagIds` like dossiers. Up to
 `LIST_MAX_ROWS` = 100 000 rows; `lists.get` still returns the whole list (no row paging — ~24 MB JSON at the limit).
 Web: `features/lists/` — `ListsPage` (like the investigations
-list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a button, warns about erased values),
+list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a button, warns about erased values; structure templates —
+`StructureTemplates.tsx`: personal sets of column titles and types in `settings.listTemplates`, no table, ≤ 50;
+`applyListTemplate` in `@ft/shared` puts one into the draft, replacing the structure or adding the missing columns — a
+column with the same shown title and type keeps its id, hence its data),
 `DataTab` (Excel-like grid: one active cell, keyboard, paste of a TSV table from the clipboard, windowed rows),
 `lists.ts` (`useListOps`: optimistic cache update + sequential requests). Data-grid column widths come from the
 column type (`columnWidth` in `lists.ts`: a date or a number is narrow, a name wider, an address widest; a text /

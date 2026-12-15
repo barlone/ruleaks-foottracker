@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ATTR_TYPES, attrTypeLabel } from './attrTypes.ts';
-import { DossierVisibility, Id, Share, Tag } from './domain.ts';
+import { DossierVisibility, Id, Share, Tag, type ListTemplate } from './domain.ts';
+import { newId } from './id.ts';
 import { FIELD_TO_KIND, type SearchKindId } from './search.ts';
 
 // Списки («пакетные операции»): именованная таблица из одной или нескольких колонок. У колонки — тип: атрибут
@@ -258,6 +259,32 @@ export function rowsForColumns(rows: readonly ListRow[], before: readonly ListCo
   const kept = new Set(after.map((c) => c.id));
   if (!reset.size && before.every((c) => kept.has(c.id))) return [...rows];
   return rows.map((r) => ({ ...r, cells: Object.fromEntries(Object.entries(r.cells).filter(([id]) => kept.has(id) && !reset.has(id))) }));
+}
+
+/** Колонки шаблона структуры; тип, которого больше нет в справочнике, отбрасывается вместе с колонкой. */
+export const listTemplateColumns = (template: Pick<ListTemplate, 'columns'>) => template.columns.filter((c) => COLUMN_TYPE_KEYS.has(c.type));
+
+/**
+ * Структура по шаблону. Колонка, совпавшая с шаблонной видимым названием (titleOf) и типом, остаётся собой — тот же id,
+ * значит и те же данные. replace — ровно колонки шаблона в его порядке; append — нынешние и недостающие в конце.
+ */
+export function applyListTemplate(
+  columns: readonly ListColumn[],
+  template: Pick<ListTemplate, 'columns'>,
+  mode: 'replace' | 'append',
+  titleOf: (c: Pick<ListColumn, 'title' | 'type'>) => string,
+): ListColumn[] {
+  const free = [...columns];
+  const key = (c: Pick<ListColumn, 'title' | 'type'>) => `${c.type}\n${titleOf(c).trim().toLowerCase()}`;
+  const added: ListColumn[] = [];
+  const result = listTemplateColumns(template).map((c) => {
+    const at = free.findIndex((x) => key(x) === key(c));
+    if (at >= 0) return free.splice(at, 1)[0]!;
+    const column = { id: newId(), title: c.title, type: c.type };
+    added.push(column);
+    return column;
+  });
+  return mode === 'replace' ? result : [...columns, ...added];
 }
 
 /** Таблица из буфера обмена (Excel, Google Таблицы — TSV; одна колонка — строки): ячейки в кавычках могут быть многострочными. */

@@ -279,7 +279,7 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
       const [from, to] = period.map((iso) => fmtUtc(iso).split(' ')[0]!) as [string, string];
       summary += ` · ${from === to ? from : t('с {from} по {to}', { from, to })}`;
     }
-    body = <CommentList comments={comments} groups={(res.groups as TgGroup[] | undefined) ?? []} selected={new Set(posts.keys())} onToggle={(c) => toggleComment(c, (res.groups as TgGroup[]) ?? [])} />;
+    body = <CommentList key={job.id} comments={comments} groups={(res.groups as TgGroup[] | undefined) ?? []} selected={new Set(posts.keys())} onToggle={(c) => toggleComment(c, (res.groups as TgGroup[]) ?? [])} />;
   } else if (mode.result === 'multi') {
     const list = (res.users as TgUserMsgs[] | undefined) ?? [];
     const msgs = list.reduce((s, u) => s + (u.comments?.length ?? 0), 0);

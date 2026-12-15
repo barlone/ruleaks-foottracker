@@ -27,6 +27,9 @@ export function commentToPost(c: TgComment, group: TgGroup | undefined, opts: { 
   };
 }
 
+/** Текст для сравнения в фильтре: без регистра, «ё» = «е». */
+export const foldText = (s: string) => s.toLowerCase().replaceAll('ё', 'е'); // i18n-ignore
+
 /** Сообщения от самых свежих к самым старым; без распознанной даты — в конце. */
 export function newestFirst(comments: TgComment[]): TgComment[] {
   return comments

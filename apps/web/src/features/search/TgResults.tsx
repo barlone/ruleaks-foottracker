@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CornerDownRight, ExternalLink, MessagesSquare, Search as SearchIcon, User } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CornerDownRight, ExternalLink, MessagesSquare, Search as SearchIcon, User, X } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import { WEEK_DAYS, highlightParts, type FtHighlight, type TgComment, type TgGroup, type TgMonthActivity, type TgUser, type TgUserMsgs, type TgWeekActivity } from '@ft/shared';
 import { Card, Empty, Segmented, Tag } from '../../components/ui.tsx';
 import { fmtUtc } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
-import { ckey, newestFirst } from './tgPosts.ts';
+import { ckey, foldText, newestFirst } from './tgPosts.ts';
 
 // Отрисовка ответов /tgcmnts/v1/*: комментарии одного пользователя, многих, счётчики активности.
 
@@ -70,9 +70,21 @@ function GoToPage({ pages, go }: { pages: number; go: (p: number) => void }) {
   );
 }
 
-/** Переключатель страниц: « ‹ 1 2 … 7 › », переход по номеру и «301–600 из 1234». */
-function Pager({ page, pages, total, from, to, go }: { page: number; pages: number; total: number; from: number; to: number; go: (p: number) => void }) {
-  if (pages <= 1) return null;
+/** Переключатель страниц: « ‹ 1 2 … 7 › », переход по номеру и «301–600 из 1234» — у правого края. left — слева в той же панели (фильтр);
+ * с ним панель видна и при одной странице. */
+function Pager({ left, ...paging }: PagerProps & { left?: ReactNode }) {
+  if (paging.pages <= 1 && !left) return null;
+  return (
+    <nav className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-line-soft bg-panel px-2 py-1.5">
+      {left}
+      {paging.pages > 1 && <PageButtons {...paging} />}
+    </nav>
+  );
+}
+
+interface PagerProps { page: number; pages: number; total: number; from: number; to: number; go: (p: number) => void }
+
+function PageButtons({ page, pages, total, from, to, go }: PagerProps) {
   // Номера: первая, последняя и соседние с текущей; пропуски — «…».
   const nums = [...new Set([0, page - 1, page, page + 1, pages - 1])].filter((p) => p >= 0 && p < pages).sort((a, b) => a - b);
   // У стрелок есть title, у номеров нет: текущей страницей подсвечивается только номер.
@@ -91,7 +103,7 @@ function Pager({ page, pages, total, from, to, go }: { page: number; pages: numb
     </button>
   );
   return (
-    <nav className="flex flex-wrap items-center gap-1 rounded-xl border border-line-soft bg-panel px-2 py-1.5">
+    <div className="ml-auto flex flex-wrap items-center gap-1">
       {btn(0, <ChevronsLeft size={14} />, t('Первая страница'))}
       {btn(page - 1, <ChevronLeft size={14} />, t('Предыдущая страница'))}
       {nums.map((p, i) => (
@@ -104,7 +116,33 @@ function Pager({ page, pages, total, from, to, go }: { page: number; pages: numb
       {btn(pages - 1, <ChevronsRight size={14} />, t('Последняя страница'))}
       <GoToPage pages={pages} go={go} />
       <span className="ml-2 font-mono text-[11px] text-mute">{t('{from}–{to} из {total}', { from: from + 1, to, total })}</span>
-    </nav>
+    </div>
+  );
+}
+
+/** Фильтр комментариев по строке в тексте; found — сколько подошло (null — фильтра нет). */
+function TextFilter({ value, onChange, found }: { value: string; onChange: (v: string) => void; found: number | null }) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="relative w-full max-w-sm">
+        <SearchIcon size={13} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-mute" />
+        <input
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => e.key === 'Escape' && onChange('')}
+          maxLength={200}
+          placeholder={t('Фильтр по тексту комментария')}
+          aria-label={t('Фильтр по тексту комментария')}
+          className="h-7 w-full rounded-md border border-line bg-bg-soft pl-7 pr-7 text-xs text-text outline-none placeholder:text-mute focus:border-mint/70"
+        />
+        {value && (
+          <button type="button" onClick={() => onChange('')} title={t('Сбросить фильтр')} aria-label={t('Сбросить фильтр')} className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-mute hover:text-mint">
+            <X size={13} />
+          </button>
+        )}
+      </div>
+      {found !== null && <span className="shrink-0 font-mono text-[11px] text-mint">{t('найдено: {n}', { n: found })}</span>}
+    </div>
   );
 }
 
@@ -128,10 +166,15 @@ export function CommentList({
     return m;
   }, [comments]);
   const sorted = useMemo(() => (paginate ? newestFirst(comments) : comments), [comments, paginate]);
-  const filtered = group ? sorted.filter((c) => c.grp_id === group) : sorted;
-  const paging = usePaging(paginate ? filtered.length : 0, `${group}:${comments.length}:${comments[0]?.msg_id ?? ''}`);
+  const [query, setQuery] = useState('');
+  // Отложенное значение: набор в поле не ждёт перерисовки сотен сообщений.
+  const needle = foldText(useDeferredValue(query)).trim();
+  const filtered = useMemo(
+    () => (group || needle ? sorted.filter((c) => (!group || c.grp_id === group) && (!needle || foldText(c.text).includes(needle))) : sorted),
+    [sorted, group, needle],
+  );
+  const paging = usePaging(paginate ? filtered.length : 0, `${group}:${needle}:${comments.length}:${comments[0]?.msg_id ?? ''}`);
   const shown = paginate ? filtered.slice(paging.from, paging.to) : filtered;
-  const pager = paginate && <Pager {...paging} total={filtered.length} />;
 
   if (!comments.length) return <Empty>{t('Комментариев не найдено')}</Empty>;
   return (
@@ -146,7 +189,8 @@ export function CommentList({
           </button>
         ))}
       </div>
-      {pager}
+      {paginate && <Pager {...paging} total={filtered.length} left={<TextFilter value={query} onChange={setQuery} found={needle ? filtered.length : null} />} />}
+      {!shown.length && <Empty>{t('Комментариев с таким текстом нет')}</Empty>}
       {shown.map((c) => {
         const g = byId.get(c.grp_id);
         const on = selected.has(ckey(c));
@@ -199,7 +243,7 @@ export function CommentList({
           </article>
         );
       })}
-      {pager}
+      {paginate && <Pager {...paging} total={filtered.length} />}
     </div>
   );
 }

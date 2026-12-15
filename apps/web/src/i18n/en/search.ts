@@ -211,6 +211,9 @@ const en: Record<string, string> = {
   'Отчёт по результату поиска в PDF': 'Search result report in PDF',
 
   // TgResults.tsx
+  'Фильтр по тексту комментария': 'Filter by comment text',
+  'Сбросить фильтр': 'Clear the filter',
+  'Комментариев с таким текстом нет': 'No comments with this text',
   'Первая страница': 'First page',
   'Последняя страница': 'Last page',
   'стр.': 'p.',

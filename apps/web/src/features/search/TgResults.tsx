@@ -260,12 +260,19 @@ export function MultiUserList({
   onPickUser: (tgid: string, label: string) => void;
 }) {
   // Страница — ровно TG_PAGE_SIZE сообщений подряд; автор, чьи сообщения не уместились, продолжается на следующей.
-  const total = useMemo(() => users.reduce((s, u) => s + (u.comments?.length ?? 0), 0), [users]);
-  const paging = usePaging(total, users);
+  const [query, setQuery] = useState('');
+  const needle = foldText(useDeferredValue(query)).trim();
+  // Авторы, у которых ничего не подошло, выпадают сами: страница собирается только из непустых.
+  const filtered = useMemo(
+    () => (needle ? users.map((u) => ({ ...u, comments: (u.comments ?? []).filter((c) => foldText(c.text).includes(needle)) })) : users),
+    [users, needle],
+  );
+  const total = useMemo(() => filtered.reduce((s, u) => s + (u.comments?.length ?? 0), 0), [filtered]);
+  const paging = usePaging(total, filtered);
   const pageUsers = useMemo(() => {
     const out: TgUserMsgs[] = [];
     let pos = 0;
-    for (const u of users) {
+    for (const u of filtered) {
       const list = u.comments ?? [];
       const a = Math.max(paging.from - pos, 0);
       const b = Math.min(paging.to - pos, list.length);
@@ -274,12 +281,12 @@ export function MultiUserList({
       if (pos >= paging.to) break;
     }
     return out;
-  }, [users, paging.from, paging.to]);
+  }, [filtered, paging.from, paging.to]);
   if (!users.length) return <Empty>{t('Ничего не найдено')}</Empty>;
-  const pager = <Pager {...paging} total={total} />;
   return (
     <div ref={paging.anchor} className="scroll-mt-16 space-y-4">
-      {pager}
+      <Pager {...paging} total={total} left={<TextFilter value={query} onChange={setQuery} found={needle ? total : null} />} />
+      {needle && !total && <Empty>{t('Комментариев с таким текстом нет')}</Empty>}
       {pageUsers.map((u, i) => {
         const id = String(u.user?.id ?? '');
         const name = u.user?.names?.[0];
@@ -319,7 +326,7 @@ export function MultiUserList({
           </Card>
         );
       })}
-      {pager}
+      <Pager {...paging} total={total} />
     </div>
   );
 }

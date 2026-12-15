@@ -301,6 +301,7 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
         <p className="font-mono text-xs text-dim">{t('Сообщения, на которые пользователь поставил реакции, — по авторам сообщений.')}</p>
       )}
       <MultiUserList
+        key={job.id}
         users={list}
         selected={new Set(posts.keys())}
         onToggle={toggleComment}

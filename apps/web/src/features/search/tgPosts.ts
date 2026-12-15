@@ -26,3 +26,24 @@ export function commentToPost(c: TgComment, group: TgGroup | undefined, opts: { 
     extId: `tg:${c.grp_id}:${c.msg_id}:${kind}${a ? `:${a.id}` : ''}`,
   };
 }
+
+/** Сообщения от самых свежих к самым старым; без распознанной даты — в конце. */
+export function newestFirst(comments: TgComment[]): TgComment[] {
+  return comments
+    .map((c) => ({ c, at: tgTimeToIso(c.dt) ?? '' }))
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.c.msg_id - a.c.msg_id))
+    .map((x) => x.c);
+}
+
+/** Время самого раннего и самого позднего сообщения (ISO, UTC); null — дат нет. */
+export function commentsPeriod(comments: TgComment[]): [string, string] | null {
+  let from = '';
+  let to = '';
+  for (const c of comments) {
+    const at = tgTimeToIso(c.dt);
+    if (!at) continue;
+    if (!from || at < from) from = at;
+    if (at > to) to = at;
+  }
+  return from ? [from, to] : null;
+}

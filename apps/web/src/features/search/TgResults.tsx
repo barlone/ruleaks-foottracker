@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Check, ChevronLeft, ChevronRight, CornerDownRight, ExternalLink, MessagesSquare, Search as SearchIcon, User } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CornerDownRight, ExternalLink, MessagesSquare, Search as SearchIcon, User } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import { WEEK_DAYS, highlightParts, type FtHighlight, type TgComment, type TgGroup, type TgMonthActivity, type TgUser, type TgUserMsgs, type TgWeekActivity } from '@ft/shared';
 import { Card, Empty, Segmented, Tag } from '../../components/ui.tsx';
 import { fmtUtc } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
-import { ckey } from './tgPosts.ts';
+import { ckey, newestFirst } from './tgPosts.ts';
 
 // Отрисовка ответов /tgcmnts/v1/*: комментарии одного пользователя, многих, счётчики активности.
 
@@ -42,21 +42,49 @@ function usePaging(total: number, resetKey: unknown) {
   return { page: current, pages, go, anchor, from: current * TG_PAGE_SIZE, to: Math.min(total, (current + 1) * TG_PAGE_SIZE) };
 }
 
-/** Переключатель страниц: ‹ 1 2 … 7 › и «301–600 из 1234». */
+/** Переход на страницу по номеру: Enter; номер больше последнего — последняя страница. */
+function GoToPage({ pages, go }: { pages: number; go: (p: number) => void }) {
+  const [draft, setDraft] = useState('');
+  return (
+    <form
+      className="ml-2 flex items-center gap-1.5 font-mono text-[11px] text-mute"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const n = Number(draft);
+        if (!n) return;
+        setDraft('');
+        go(Math.min(n, pages) - 1);
+      }}
+    >
+      <input
+        value={draft}
+        onChange={(e) => setDraft(e.target.value.replace(/\D/g, '').slice(0, 6))}
+        inputMode="numeric"
+        placeholder={t('стр.')}
+        title={t('Номер страницы — Enter для перехода')}
+        aria-label={t('Номер страницы — Enter для перехода')}
+        className="h-7 w-14 rounded-md border border-line bg-bg-soft px-1.5 text-center text-xs text-text outline-none placeholder:text-mute focus:border-mint/70"
+      />
+      <span>{t('из {n}', { n: pages })}</span>
+    </form>
+  );
+}
+
+/** Переключатель страниц: « ‹ 1 2 … 7 › », переход по номеру и «301–600 из 1234». */
 function Pager({ page, pages, total, from, to, go }: { page: number; pages: number; total: number; from: number; to: number; go: (p: number) => void }) {
   if (pages <= 1) return null;
   // Номера: первая, последняя и соседние с текущей; пропуски — «…».
   const nums = [...new Set([0, page - 1, page, page + 1, pages - 1])].filter((p) => p >= 0 && p < pages).sort((a, b) => a - b);
+  // У стрелок есть title, у номеров нет: текущей страницей подсвечивается только номер.
   const btn = (p: number, label: React.ReactNode, title?: string) => (
     <button
-      key={`${p}-${String(title)}`}
       type="button"
       disabled={p === page || p < 0 || p >= pages}
       onClick={() => go(p)}
       title={title}
       className={clsx(
         'grid h-7 min-w-7 cursor-pointer place-items-center rounded-md px-1.5 font-mono text-xs transition disabled:cursor-default',
-        p === page ? 'bg-mint font-bold text-mint-ink' : 'text-dim hover:bg-mint/10 hover:text-mint disabled:opacity-30 disabled:hover:bg-transparent',
+        p === page && !title ? 'bg-mint font-bold text-mint-ink' : 'text-dim hover:bg-mint/10 hover:text-mint disabled:opacity-30 disabled:hover:bg-transparent',
       )}
     >
       {label}
@@ -64,6 +92,7 @@ function Pager({ page, pages, total, from, to, go }: { page: number; pages: numb
   );
   return (
     <nav className="flex flex-wrap items-center gap-1 rounded-xl border border-line-soft bg-panel px-2 py-1.5">
+      {btn(0, <ChevronsLeft size={14} />, t('Первая страница'))}
       {btn(page - 1, <ChevronLeft size={14} />, t('Предыдущая страница'))}
       {nums.map((p, i) => (
         <span key={p} className="flex items-center gap-1">
@@ -72,6 +101,8 @@ function Pager({ page, pages, total, from, to, go }: { page: number; pages: numb
         </span>
       ))}
       {btn(page + 1, <ChevronRight size={14} />, t('Следующая страница'))}
+      {btn(pages - 1, <ChevronsRight size={14} />, t('Последняя страница'))}
+      <GoToPage pages={pages} go={go} />
       <span className="ml-2 font-mono text-[11px] text-mute">{t('{from}–{to} из {total}', { from: from + 1, to, total })}</span>
     </nav>
   );
@@ -86,7 +117,7 @@ export function CommentList({
   onToggle: (c: TgComment) => void;
   /** Полнотекстовый поиск: что подсвечивать. */
   highlight?: FtHighlight;
-  /** Свои страницы по TG_PAGE_SIZE; в многопользовательском списке страницы общие (MultiUserList). */
+  /** Свои страницы по TG_PAGE_SIZE и порядок от свежих к старым; в многопользовательском списке страницы общие (MultiUserList). */
   paginate?: boolean;
 }) {
   const byId = useMemo(() => new Map(groups.map((g) => [g.grp_id, g])), [groups]);
@@ -96,7 +127,8 @@ export function CommentList({
     for (const c of comments) m.set(c.grp_id, (m.get(c.grp_id) ?? 0) + 1);
     return m;
   }, [comments]);
-  const filtered = group ? comments.filter((c) => c.grp_id === group) : comments;
+  const sorted = useMemo(() => (paginate ? newestFirst(comments) : comments), [comments, paginate]);
+  const filtered = group ? sorted.filter((c) => c.grp_id === group) : sorted;
   const paging = usePaging(paginate ? filtered.length : 0, `${group}:${comments.length}:${comments[0]?.msg_id ?? ''}`);
   const shown = paginate ? filtered.slice(paging.from, paging.to) : filtered;
   const pager = paginate && <Pager {...paging} total={filtered.length} />;

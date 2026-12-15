@@ -8,13 +8,14 @@ import {
 import { Button, Card, Empty, Input, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
+import { fmtUtc } from '../../lib/format.ts';
 import { currentLang, locale, t, tn, tx } from '../../lib/i18n.ts';
 import { TgPdfDialog } from './TgPdfDialog.tsx';
 import { AddToDossierDialog, type PendingPost, type PendingValue } from './AddToDossierDialog.tsx';
 import { JobStatus, ModeTabs, ResultBar, SearchLayout } from './common.tsx';
 import { useRunOnMount, useSearchJob } from './job.ts';
 import { CommentList, MonthActivity, MultiUserList, WeekActivity } from './TgResults.tsx';
-import { ckey, commentToPost } from './tgPosts.ts';
+import { ckey, commentToPost, commentsPeriod } from './tgPosts.ts';
 import { TrackButton } from '../trackings/TrackButton.tsx';
 
 type Job = RouterOutputs['search']['job'];
@@ -273,6 +274,11 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
     total = comments.length;
     summary = tn(comments.length, '{n} сообщение|{n} сообщения|{n} сообщений') + (res.truncated ? t(' (не все)') : '')
       + ' · ' + tn(new Set(comments.map((c) => c.grp_id)).size, '{n} группа|{n} группы|{n} групп');
+    const period = commentsPeriod(comments);
+    if (period) {
+      const [from, to] = period.map((iso) => fmtUtc(iso).split(' ')[0]!) as [string, string];
+      summary += ` · ${from === to ? from : t('с {from} по {to}', { from, to })}`;
+    }
     body = <CommentList comments={comments} groups={(res.groups as TgGroup[] | undefined) ?? []} selected={new Set(posts.keys())} onToggle={(c) => toggleComment(c, (res.groups as TgGroup[]) ?? [])} />;
   } else if (mode.result === 'multi') {
     const list = (res.users as TgUserMsgs[] | undefined) ?? [];

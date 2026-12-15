@@ -211,6 +211,12 @@ const en: Record<string, string> = {
   'Отчёт по результату поиска в PDF': 'Search result report in PDF',
 
   // TgResults.tsx
+  'Первая страница': 'First page',
+  'Последняя страница': 'Last page',
+  'стр.': 'p.',
+  'Номер страницы — Enter для перехода': 'Page number — press Enter to go',
+  'из {n}': 'of {n}',
+  'с {from} по {to}': 'from {from} to {to}',
   'Предыдущая страница': 'Previous page',
   'Следующая страница': 'Next page',
   '{from}–{to} из {total}': '{from}–{to} of {total}',

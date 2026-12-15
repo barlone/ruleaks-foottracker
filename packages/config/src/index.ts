@@ -188,6 +188,11 @@ const SECTIONS = {
      */
     'min-interval-ms': int(500, 334, 60_000),
   }),
+  'funstat-api': z.object({
+    /** Адрес API FunStat. С каждым запросом туда уходит JWT, поэтому — https. */
+    'api-url': str('https://funstat.info'),
+    'timeout-sec': int(30, 1, 120),
+  }),
   'pages-search': z.object({
     /** Сколько ждать ответа одного сайта. */
     'timeout-sec': int(15, 1, 120),
@@ -314,6 +319,7 @@ const Schema = z.object({
   'scanstore-api': SECTIONS['scanstore-api'].prefault({}),
   workers: SECTIONS.workers.prefault({}),
   'vk-api': SECTIONS['vk-api'].prefault({}),
+  'funstat-api': SECTIONS['funstat-api'].prefault({}),
   'pages-search': SECTIONS['pages-search'].prefault({}),
   'google-search': SECTIONS['google-search'].prefault({}),
   'email-search': SECTIONS['email-search'].prefault({}),
@@ -391,6 +397,8 @@ export interface AppConfig {
   workers: { enabled: boolean; gatewayUrl: string };
   /** API VK: проверка нативных токенов в разделе администратора. */
   vk: { apiUrl: string; timeoutMs: number; minIntervalMs: number; /** Раздел «Поиск по VK» включён. */ search: boolean };
+  /** API FunStat (база комментариев Telegram). Лимит частоты — свой у каждого токена, в таблице администратора. */
+  funstat: { apiUrl: string; timeoutMs: number };
   /** Поиск личных страниц по имени пользователя (манифест сайтов Sherlock). */
   pages: { enabled: boolean; timeoutMs: number; concurrency: number; sideEffectProbes: boolean };
   /** Поиск по Google (перенос GHunt). masterToken пуст — имитация с вымышленными данными. В браузер токен не уходит. */
@@ -598,6 +606,7 @@ export function loadConfig(): AppConfig {
       gatewayUrl: (c.workers['gateway-url'].trim() || c.api['base-url']).replace(/\/+$/, ''),
     },
     vk: { apiUrl: c['vk-api']['api-url'].replace(/\/+$/, ''), timeoutMs: c['vk-api']['timeout-sec'] * 1000, minIntervalMs: c['vk-api']['min-interval-ms'], search: c.config['vk-search'] },
+    funstat: { apiUrl: c['funstat-api']['api-url'].replace(/\/+$/, ''), timeoutMs: c['funstat-api']['timeout-sec'] * 1000 },
     pages: {
       enabled: c.config['pages-search'],
       timeoutMs: c['pages-search']['timeout-sec'] * 1000,
@@ -720,6 +729,7 @@ function validate(cfg: AppConfig) {
     if (!cfg.scanstore.token) missing.push('[scanstore-api] token');
   }
   if (!isUrl(cfg.vk.apiUrl)) missing.push('[vk-api] api-url (https://api.vk.com)');
+  if (!isUrl(cfg.funstat.apiUrl)) missing.push('[funstat-api] api-url (https://funstat.info)');
   if (cfg.google.enabled && cfg.google.reverseGeocodeUrl && !isUrl(cfg.google.reverseGeocodeUrl)) missing.push('[google-search] reverse-geocode (https-адрес Nominatim или пусто)');
   if (cfg.google.enabled && cfg.google.masterToken && !cfg.google.masterToken.startsWith('aas_et/')) {
     missing.push('[google-search] master-token (мастер-токен Android начинается с aas_et/ — npm run google-login)');

@@ -896,6 +896,19 @@ retry; any other code is the request's fault → `VkError('API')` to the caller.
 (alert `vk:no-tokens`). Runtime counters (`VkTokenUsage`: requests, pause, held methods) are per process and shown in
 the table's «Использование» column; «Пробный запрос» (`admin.vkTokens.probe`) sends `users.get` through the pool.
 Admin mutations must call `deps.vk.invalidate()` / `forget(id)` — the pool caches the token list for 15 s.
+Second settings tab — «JWT токены FunStat» (`features/admin/FunstatTokens.tsx`, `admin.funstatTokens.*`, table
+`funstat_tokens`, migration `20261215120000_funstat-tokens`, port `FunstatTokenRepo`, rules in `@ft/shared`
+`funstatTokens.ts`): tokens of the FunStat API (database of Telegram comments; swagger
+`https://funstatbot.info/swagger/index.html`, GET only, `Authorization: Bearer`). Same secrecy rules as the VK tokens;
+each token has its own `rate_limit` (requests per second, default 20) and `expires_on` (inclusive, UTC; the dialog fills
+it from the JWT's `exp`). **Every server request to FunStat goes through the pool** — `deps.funstat.get(path, params)`
+(`funstat/pool.ts`, `FunstatPool`; one HTTP request in `funstat/request.ts`): a FIFO queue, the token that is free
+first, even spacing of 1/X s and never more than X sends in any one-second window. 401 → `invalid`, out of work (alert
+`funstat:token-out`), another token; 429 → pause; 403 is ambiguous → retried after 1 / 3 / 5 s (as
+`D:\PyProjs\FunStatTgIdsMsgCnts` does); anything else, a lost answer included, is **not** retried — many methods are paid
+(the «COST» in the swagger summaries). Errors are `FunstatError` → `FUNSTAT_*` in `lib/errors.ts`. Admin mutations must
+call `deps.funstat.invalidate()` / `forget(id)`. `[funstat-api]`: `api-url`, `timeout-sec`. Nothing uses the pool yet;
+not run against the live API with a real token. Tests: `apps/server/tests/funstat.test.ts`.
 Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
 `bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`
 of dossiers / investigations / lists calls `notify/share.ts` (`notifyShared`): new access or changed rights, in the

@@ -1,14 +1,15 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
-  ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX, ARCHIVE_STORE_MAX_BYTES, isUuid, maskVkToken, newId, parseVkToken, storePromisedBytes,
-  storeQuotaFits, VK_NOTE_MAX, type ArchiveStoreAdminView, type ArchiveStoreUserRow, type VkTokenView,
+  ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX, ARCHIVE_STORE_MAX_BYTES, FUNSTAT_NOTE_MAX, FUNSTAT_RATE_DEFAULT,
+  funstatClaims, FunstatRate, isUuid, maskFunstatToken, maskVkToken, newId, parseFunstatToken, parseVkToken, storePromisedBytes,
+  storeQuotaFits, VK_NOTE_MAX, type ArchiveStoreAdminView, type ArchiveStoreUserRow, type FunstatTokenView, type VkTokenView,
 } from '@ft/shared';
 import { storeDisk, storeEnabled } from '../archive/store.ts';
 import { flushActivity } from '../activity.ts';
 import { forgetDiag } from '../diag.ts';
 import { appConfig } from '../config.ts';
-import type { Deps, VkTokenRecord } from '../ports.ts';
+import type { Deps, FunstatTokenRecord, VkTokenRecord } from '../ports.ts';
 import { checkVkToken } from '../vk/check.ts';
 import { VkError } from '../vk/pool.ts';
 import { adminProcedure, authedProcedure, isAdmin, router } from '../trpc.ts';
@@ -104,6 +105,84 @@ const vkTokensRouter = router({
       if (e instanceof VkError) throw new TRPCError({ code: 'BAD_GATEWAY', message: e.message });
       throw e;
     }
+  }),
+});
+
+function funstatView(deps: Deps, t: FunstatTokenRecord): FunstatTokenView {
+  const { token, ...rest } = t;
+  return { ...rest, tokenMask: maskFunstatToken(token), uid: funstatClaims(token).uid, usage: deps.funstat.usage(t.id) };
+}
+
+const FunstatInput = z.string().max(4000).transform((s, ctx) => {
+  const token = parseFunstatToken(s);
+  if (token) return token;
+  ctx.addIssue({ code: 'custom', message: 'BAD_FUNSTAT_TOKEN' });
+  return z.NEVER;
+});
+
+/** Проверить токен в FunStat и записать итог. Значение токена и ответ в журнал не пишутся — только итог. */
+async function funstatCheck(deps: Deps, t: FunstatTokenRecord): Promise<FunstatTokenRecord> {
+  const result = await deps.funstat.check(t);
+  console.log(`funstat-токен ${t.id}: проверка → ${result.state}${result.code !== null ? ` (${result.code})` : result.error ? ` (${result.error})` : ''}`);
+  // null — пока шла проверка, токен удалили или заменили: показываем то, что было.
+  const saved = await deps.funstatTokens.setCheck(t.id, t.token, result);
+  deps.funstat.invalidate();
+  return saved ?? t;
+}
+
+/** JWT токены API FunStat: «Настройки» → «JWT токены FunStat». */
+const funstatTokensRouter = router({
+  list: adminProcedure.query(async ({ ctx }) => (await ctx.deps.funstatTokens.list()).map((t) => funstatView(ctx.deps, t))),
+
+  /** Новый токен сразу проверяется; недействительный всё равно сохраняется — итог виден в таблице. */
+  create: adminProcedure
+    .input(z.object({
+      token: FunstatInput,
+      note: z.string().trim().max(FUNSTAT_NOTE_MAX).default(''),
+      enabled: z.boolean().default(true),
+      rateLimit: FunstatRate.default(FUNSTAT_RATE_DEFAULT),
+      expiresOn: z.iso.date().nullable().default(null),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const t = await ctx.deps.funstatTokens.create({ id: newId(), ...input }, ctx.user.id);
+      console.log(`funstat-токен ${t.id}: добавлен пользователем ${ctx.user.id}`);
+      return funstatView(ctx.deps, await funstatCheck(ctx.deps, t));
+    }),
+
+  /** Не заданное остаётся прежним (expiresOn = null — снять дату); заданный новый токен проверяется сразу. */
+  update: adminProcedure
+    .input(TokenId.extend({
+      token: FunstatInput.optional(),
+      note: z.string().trim().max(FUNSTAT_NOTE_MAX).optional(),
+      enabled: z.boolean().optional(),
+      rateLimit: FunstatRate.optional(),
+      expiresOn: z.iso.date().nullable().optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const { id, ...patch } = input;
+      const before = await ctx.deps.funstatTokens.get(id);
+      const t = before && (await ctx.deps.funstatTokens.update(id, patch));
+      if (!before || !t) throw notFound();
+      const replaced = t.token !== before.token;
+      if (replaced) {
+        console.log(`funstat-токен ${t.id}: значение заменено пользователем ${ctx.user.id}`);
+        ctx.deps.funstat.forget(t.id);
+      } else ctx.deps.funstat.invalidate();
+      return funstatView(ctx.deps, replaced ? await funstatCheck(ctx.deps, t) : t);
+    }),
+
+  remove: adminProcedure.input(TokenId).mutation(async ({ ctx, input }) => {
+    if (!(await ctx.deps.funstatTokens.remove(input.id))) throw notFound();
+    ctx.deps.funstat.forget(input.id);
+    console.log(`funstat-токен ${input.id}: удалён пользователем ${ctx.user.id}`);
+    return { ok: true };
+  }),
+
+  /** Проверка по кнопке: бесплатный запрос к FunStat с этим токеном. */
+  check: adminProcedure.input(TokenId).mutation(async ({ ctx, input }) => {
+    const t = await ctx.deps.funstatTokens.get(input.id);
+    if (!t) throw notFound();
+    return funstatView(ctx.deps, await funstatCheck(ctx.deps, t));
   }),
 });
 
@@ -234,5 +313,6 @@ export const adminRouter = router({
     }),
 
   vkTokens: vkTokensRouter,
+  funstatTokens: funstatTokensRouter,
   archiveStore: archiveStoreRouter,
 });

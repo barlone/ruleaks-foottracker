@@ -1,7 +1,9 @@
 // Порты (интерфейсы) сервера. Роутеры зависят только от них; реализации выбирает src/deps.ts
 // по флагам enabled в config.ini: adapters/memory (демо), adapters/postgres, adapters/http.
 // actorId — кто выполняет действие (created_by / granted_by в БД).
-import type { VkTokenView } from '@ft/shared';
+import type { FunstatTokenView, VkTokenView } from '@ft/shared';
+import type { FunstatCheck } from './funstat/request.ts';
+import type { FunstatPool } from './funstat/pool.ts';
 import type { VkCheck } from './vk/check.ts';
 import type { VkPool } from './vk/pool.ts';
 
@@ -705,6 +707,27 @@ export interface VkTokenRepo {
   setCheck(id: string, token: string, check: VkCheck): Promise<VkTokenRecord | null>;
 }
 
+/** JWT токен API FunStat со значением — только внутри сервера; в браузер уходит FunstatTokenView (@ft/shared) с маской. */
+export interface FunstatTokenRecord extends Omit<FunstatTokenView, 'tokenMask' | 'uid' | 'usage'> {
+  token: string;
+}
+
+export type FunstatTokenCreate = Pick<FunstatTokenRecord, 'id' | 'token' | 'note' | 'enabled' | 'rateLimit' | 'expiresOn'>;
+
+/** Правка токена: не заданное не меняется (expiresOn = null — снять дату). Новый token сбрасывает итог прежней проверки. */
+export type FunstatTokenPatch = Partial<Omit<FunstatTokenCreate, 'id'>>;
+
+/** JWT токены API FunStat (funstat_tokens) — раздел администратора. Повтор токена — Conflict('FUNSTAT_TOKEN_EXISTS'). */
+export interface FunstatTokenRepo {
+  list(): Promise<FunstatTokenRecord[]>;
+  get(id: string): Promise<FunstatTokenRecord | null>;
+  create(t: FunstatTokenCreate, actorId: string): Promise<FunstatTokenRecord>;
+  update(id: string, patch: FunstatTokenPatch): Promise<FunstatTokenRecord | null>;
+  remove(id: string): Promise<boolean>;
+  /** Итог проверки токена token; null — строки нет или токен в ней уже другой (итог не записан). */
+  setCheck(id: string, token: string, check: FunstatCheck): Promise<FunstatTokenRecord | null>;
+}
+
 export interface WorkerRepo {
   create(w: { id: string; ownerId: string | null; name: string; secretHash: string; createdBy: string }): Promise<WorkerRecord>;
   get(id: string): Promise<WorkerRecord | null>;
@@ -739,6 +762,8 @@ export interface Deps {
   notifier: UserNotifier | null;
   /** Пул токенов API VK: через него идут все запросы сервера к api.vk.com. */
   vk: VkPool;
+  /** Пул JWT токенов API FunStat: через него идут все запросы сервера к FunStat. */
+  funstat: FunstatPool;
   /** Последняя активность пользователей; без [project-db] не ведётся — null. */
   activity: ActivityRepo | null;
   /** Единственный пользователь соло-режима ([config] user-tg-id); при входе через бота — null. */
@@ -764,6 +789,7 @@ export interface Deps {
   tasks: TaskRepo;
   workers: WorkerRepo;
   vkTokens: VkTokenRepo;
+  funstatTokens: FunstatTokenRepo;
 }
 
 /** Конфликт версий (оптимистичная блокировка) — роутер превращает в CONFLICT. */

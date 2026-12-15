@@ -43,7 +43,10 @@ import { PgVkTokens } from './adapters/postgres/vkTokens.ts';
 import { MemoryVkTokens } from './adapters/memory/vkTokens.ts';
 import { PgArchiveStore } from './adapters/postgres/archiveStore.ts';
 import { MemoryArchiveStore } from './adapters/memory/archiveStore.ts';
+import { PgFunstatTokens } from './adapters/postgres/funstatTokens.ts';
+import { MemoryFunstatTokens } from './adapters/memory/funstatTokens.ts';
 import { VkPool } from './vk/pool.ts';
+import { FunstatPool } from './funstat/pool.ts';
 import { PgActivity } from './adapters/postgres/activity.ts';
 import { PgNotifier } from './adapters/postgres/notifications.ts';
 import { LogNotifier } from './adapters/memory/notifier.ts';
@@ -68,7 +71,7 @@ export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Pr
   if (cfg.auth.mode !== 'internal') {
     const { tgId, displayName } = cfg.auth.user;
     const { id } = await store.users.upsertByTgId({ tgId, displayName });
-    return { bot: new SoloBridge(soloApiToken(cfg.api)), notifier: null, soloUserId: id, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), ...store };
+    return { bot: new SoloBridge(soloApiToken(cfg.api)), notifier: null, soloUserId: id, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), funstat: new FunstatPool(store.funstatTokens, cfg.funstat, log), ...store };
   }
 
   const devLogin = cfg.server.devLogin && cfg.server.loopback;
@@ -76,7 +79,7 @@ export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Pr
   // Уведомления через бота-компаньона — очередь bot_notifications в базе сайта; без неё — только в журнал.
   const notifier: Deps['notifier'] = project ? project.notifier : new LogNotifier(log);
 
-  return { bot, notifier, soloUserId: null, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), ...store };
+  return { bot, notifier, soloUserId: null, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), funstat: new FunstatPool(store.funstatTokens, cfg.funstat, log), ...store };
 }
 
 const gateway = (cfg: AppConfig) => (cfg.api.enabled ? new HttpGateway(cfg.api) : new MemoryGateway());
@@ -90,7 +93,7 @@ const drive = (cfg: AppConfig, store: Store) =>
   !cfg.siteArchive.enabled ? null
     : cfg.drive.clientId ? new HttpDriveStorage(cfg.drive, store.driveAccounts) : new DemoDriveStorage(store.driveAccounts, cfg.drive.folderName, DRIVE_CALLBACK_PATH);
 
-type Store = Pick<Deps, 'transientSearches' | 'uploads' | 'pairings' | 'authGuard' | 'close' | 'atomic' | 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'archiveStore' | 'lists' | 'tasks' | 'workers' | 'activity' | 'vkTokens'>;
+type Store = Pick<Deps, 'transientSearches' | 'uploads' | 'pairings' | 'authGuard' | 'close' | 'atomic' | 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'archiveStore' | 'lists' | 'tasks' | 'workers' | 'activity' | 'vkTokens' | 'funstatTokens'>;
 
 /** notifier — куда задания в памяти шлют уведомление об итоге (в базе оно пишется вместе с итогом). */
 export function memoryStore(notifier: Deps['notifier'], authGuard = localGuard()): Store {
@@ -113,6 +116,7 @@ export function memoryStore(notifier: Deps['notifier'], authGuard = localGuard()
     workers: new MemoryWorkers(),
     activity: null,
     vkTokens: new MemoryVkTokens(),
+    funstatTokens: new MemoryFunstatTokens(),
   };
 }
 
@@ -187,6 +191,7 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     workers: new PgWorkers(pool),
     activity: new PgActivity(pool),
     vkTokens: new PgVkTokens(pool),
+    funstatTokens: new PgFunstatTokens(pool),
   };
   return { store, userAccess: new PgUserAccess(pool), notifier: new PgNotifier(pool) };
 }

@@ -11,6 +11,7 @@ import { ago, fmtDate } from '../../lib/format.ts';
 import { errorText } from '../../lib/errors.ts';
 import { t, tn } from '../../lib/i18n.ts';
 import { VkTokens } from './VkTokens.tsx';
+import { FunstatTokens } from './FunstatTokens.tsx';
 import { ArchiveStore } from './ArchiveStore.tsx';
 import { UserSearchInput } from './UserSearch.tsx';
 import { useUserSearch } from './userSearch.ts';
@@ -26,6 +27,7 @@ const SECTIONS = [
 
 const SETTINGS_TABS = [
   { id: 'vk-tokens', label: 'Нативные токены API VK', icon: KeyRound },
+  { id: 'funstat-tokens', label: 'JWT токены FunStat', icon: KeyRound },
   // При включённом файловом хранилище ([userstorage] store-dir).
   { id: 'archive-store', label: 'Хранилище файлов', icon: HardDrive },
 ] as const;
@@ -80,6 +82,7 @@ export function AdminPage() {
             ))}
           </nav>
           {tab === 'vk-tokens' && <VkTokens />}
+          {tab === 'funstat-tokens' && <FunstatTokens />}
           {tab === 'archive-store' && config.data.archiveStore && <ArchiveStore />}
         </>
       )}

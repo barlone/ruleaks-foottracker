@@ -907,7 +907,7 @@ first, even spacing of 1/X s and never more than X sends in any one-second windo
 `funstat:token-out`), another token; 429 → pause; 403 is ambiguous → retried after 1 / 3 / 5 s (as
 `D:\PyProjs\FunStatTgIdsMsgCnts` does); anything else, a lost answer included, is **not** retried — many methods are paid
 (the «COST» in the swagger summaries). Errors are `FunstatError` → `FUNSTAT_*` in `lib/errors.ts`. Admin mutations must
-call `deps.funstat.invalidate()` / `forget(id)`. `[funstat-api]`: `api-url`, `timeout-sec`. Nothing uses the pool yet;
+call `deps.funstat.invalidate()` / `forget(id)`. `[funstat-api]`: `api-url`, `timeout-sec`. `routers/funstat.ts` `userCounts` (`funstat/counts.ts`: the free `messages_count` + `groups_count?onlyMsg=true`, answers cached 1 h in memory, errors not; `null` = no usable token) feeds the «В FunStat сообщений …, групп …» line under the result of the Telegram «Комментарии» search; the query goes with `trpc: { context: { alone: true } }` — outside the tRPC batch (`main.tsx`), so a slow answer holds nobody up;
 the token check works on production with a real token (2026-12-15), 429 / 403 were only seen on a fake server. Tests: `apps/server/tests/funstat.test.ts`.
 Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
 `bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`

@@ -225,6 +225,7 @@ const en: Record<string, string> = {
   'Нет связи с API FunStat': 'No connection to the FunStat API',
   'API FunStat не ответил вовремя': 'The FunStat API did not answer in time',
   'Непонятный ответ API FunStat': 'Unexpected FunStat API answer',
+  'FunStat не отдаёт данные этого пользователя': 'FunStat does not give out this user\u2019s data',
   'API FunStat отказал': 'The FunStat API refused',
   'Отметить всех': 'Select all',
   'Отметить пользователя': 'Select the user',

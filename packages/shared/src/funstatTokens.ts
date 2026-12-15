@@ -83,3 +83,9 @@ export interface FunstatTokenView {
   updatedAt: string;
   usage: FunstatTokenUsage;
 }
+
+/** Сколько сообщений пользователя и групп с его сообщениями знает FunStat. */
+export interface FunstatUserCounts {
+  messages: number;
+  groups: number;
+}

@@ -9,6 +9,7 @@ import { relationsRouter } from './routers/relations.ts';
 import { importsRouter } from './routers/imports.ts';
 import { geoRouter } from './routers/geo.ts';
 import { vkRouter } from './routers/vk.ts';
+import { funstatRouter } from './routers/funstat.ts';
 import { trackingsRouter } from './routers/trackings.ts';
 import { scansRouter } from './routers/scans.ts';
 import { pagesRouter } from './routers/pages.ts';
@@ -34,6 +35,7 @@ export const appRouter = router({
   imports: importsRouter,
   geo: geoRouter,
   vk: vkRouter,
+  funstat: funstatRouter,
   trackings: trackingsRouter,
   scans: scansRouter,
   pages: pagesRouter,

@@ -8,7 +8,7 @@ import {
 import { Button, Card, Empty, Input, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
-import { currentLang, t, tn, tx } from '../../lib/i18n.ts';
+import { currentLang, locale, t, tn, tx } from '../../lib/i18n.ts';
 import { TgPdfDialog } from './TgPdfDialog.tsx';
 import { AddToDossierDialog, type PendingPost, type PendingValue } from './AddToDossierDialog.tsx';
 import { JobStatus, ModeTabs, ResultBar, SearchLayout } from './common.tsx';
@@ -184,6 +184,27 @@ export function TgSearchPage() {
 // Пример запроса к русскоязычным сообщениям — не переводится.
 const FULLTEXT_EXAMPLE = 'орлан краснополь or "беспилотник над городом" -продам'; // i18n-ignore
 
+/** «В FunStat сообщений …, групп …» под итогом поиска. Без доступа и без токенов FunStat строки нет. */
+function FunstatLine({ tgid }: { tgid: string }) {
+  const me = trpc.auth.me.useQuery();
+  const counts = trpc.funstat.userCounts.useQuery({ tgid }, {
+    enabled: !!me.data?.access.active,
+    staleTime: 60 * 60_000,
+    retry: false,
+    // FunStat отвечает не сразу (повторы после отказа — до десяти секунд): прочие запросы страницы его не ждут.
+    trpc: { context: { alone: true } },
+  });
+  if (counts.isLoading) return <div className="mt-1 text-mute">{t('FunStat: запрос…')}</div>;
+  if (counts.error) return <div className="mt-1 text-mute">FunStat: {errorText(counts.error)}</div>;
+  if (!counts.data) return null;
+  const { messages, groups } = counts.data;
+  return (
+    <div className="mt-1">
+      {t('В FunStat сообщений {messages}, групп {groups}', { messages: messages.toLocaleString(locale()), groups: groups.toLocaleString(locale()) })}
+    </div>
+  );
+}
+
 /** Результат поиска; memo — набор текста в поле поиска его не перерисовывает. */
 const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job: Job | undefined; loading: boolean; error?: string | null; onRun: (m: TgModeId, v: string) => void }) {
   const [posts, setPosts] = useState<Map<string, PendingPost>>(new Map());
@@ -250,7 +271,8 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
   if (mode.result === 'comments') {
     const comments = (res.comments as TgComment[] | undefined) ?? [];
     total = comments.length;
-    summary = tn(comments.length, '{n} сообщение|{n} сообщения|{n} сообщений') + (res.truncated ? t(' (не все)') : '');
+    summary = tn(comments.length, '{n} сообщение|{n} сообщения|{n} сообщений') + (res.truncated ? t(' (не все)') : '')
+      + ' · ' + tn(new Set(comments.map((c) => c.grp_id)).size, '{n} группа|{n} группы|{n} групп');
     body = <CommentList comments={comments} groups={(res.groups as TgGroup[] | undefined) ?? []} selected={new Set(posts.keys())} onToggle={(c) => toggleComment(c, (res.groups as TgGroup[]) ?? [])} />;
   } else if (mode.result === 'multi') {
     const list = (res.users as TgUserMsgs[] | undefined) ?? [];
@@ -301,6 +323,7 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
       )}
       <ResultBar
         summary={summary}
+        note={job.kind === 'comments' && job.params.tgid ? <FunstatLine tgid={job.params.tgid} /> : undefined}
         selected={posts.size + users.size}
         onAdd={() => setDialog(true)}
         // Отслеживается пользователь, по которому шёл поиск; у полнотекстового его нет.

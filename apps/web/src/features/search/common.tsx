@@ -184,9 +184,11 @@ export function JobStatus({ job, loading, error }: { job: RouterOutputs['search'
 }
 
 export function ResultBar({
-  summary, selected, onAdd, label, lead, extra,
+  summary, note, selected, onAdd, label, lead, extra,
 }: {
   summary: string;
+  /** Строка под итогом (данные FunStat в поиске по Telegram). */
+  note?: ReactNode;
   selected: number;
   onAdd: () => void;
   label?: string;
@@ -199,6 +201,7 @@ export function ResultBar({
     <div className="sticky top-0 z-10 flex items-center justify-between gap-3 rounded-xl border border-line bg-panel/95 px-4 py-2.5 backdrop-blur">
       <div className="font-mono text-xs text-dim">
         <span className="text-mint">{summary}</span> · {t('отмечено: {n}', { n: selected })}
+        {note}
       </div>
       <div className="flex items-center gap-2">
         {lead}

@@ -1,7 +1,7 @@
 import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { httpBatchLink, TRPCClientError } from '@trpc/client';
+import { httpBatchLink, httpLink, splitLink, TRPCClientError } from '@trpc/client';
 import { RouterProvider } from '@tanstack/react-router';
 import { trpc } from './lib/trpc.ts';
 import { errorCode } from './lib/errors.ts';
@@ -31,7 +31,16 @@ function App() {
     return client;
   });
   const [trpcClient] = useState(() =>
-    trpc.createClient({ links: [httpBatchLink({ url: '/trpc', maxItems: 16, maxURLLength: 7600, fetch: (u, o) => fetch(u, { ...o, credentials: 'include' }) })] }),
+    trpc.createClient({
+      links: [
+        // Пачка отвечает, когда готов её последний запрос: долгие запросы (context.alone) идут отдельно и никого не держат.
+        splitLink({
+          condition: (op) => op.context.alone === true,
+          true: httpLink({ url: '/trpc', fetch: (u, o) => fetch(u, { ...o, credentials: 'include' }) }),
+          false: httpBatchLink({ url: '/trpc', maxItems: 16, maxURLLength: 7600, fetch: (u, o) => fetch(u, { ...o, credentials: 'include' }) }),
+        }),
+      ],
+    }),
   );
   return (
     <trpc.Provider client={trpcClient} queryClient={queryClient}>

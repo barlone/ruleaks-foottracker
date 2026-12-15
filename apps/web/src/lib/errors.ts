@@ -35,6 +35,7 @@ const MESSAGES: Record<string, string> = {
   FUNSTAT_NET: 'Нет связи с API FunStat',
   FUNSTAT_TIMEOUT: 'API FunStat не ответил вовремя',
   FUNSTAT_PARSE: 'Непонятный ответ API FunStat',
+  FUNSTAT_HIDDEN: 'FunStat не отдаёт данные этого пользователя',
   FUNSTAT_API: 'API FunStat отказал',
   BAD_QUERY: 'Запрос задан неверно',
   VK_GROUP_BAD: 'Не похоже на группу VK: нужна ссылка, короткое имя или номер',

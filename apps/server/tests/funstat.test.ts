@@ -6,6 +6,7 @@ import { funstatClaims, funstatExpired, maskFunstatToken, newId, parseFunstatTok
 import type { Deps } from '../src/ports.ts';
 import { MemoryFunstatTokens } from '../src/adapters/memory/funstatTokens.ts';
 import { PgFunstatTokens } from '../src/adapters/postgres/funstatTokens.ts';
+import { userCounts } from '../src/funstat/counts.ts';
 import { FunstatError, FunstatPool } from '../src/funstat/pool.ts';
 import { cluster } from './cluster.ts';
 
@@ -182,4 +183,24 @@ test('funstat: PostgreSQL token store', { skip: !process.env.FT_TEST_PG_BIN ? 'S
   } finally {
     await db.close();
   }
+});
+
+test('funstat: user counts are cached for an hour, errors are not', async (t) => {
+  let broken = false;
+  const { pool, add, seen } = await setup(t, (_u, req, res) => (broken ? refuse(res, 500) : ok(res, req.url!.includes('groups_count') ? 14 : 241)));
+  let now = 0;
+  const counts = userCounts(3_600_000, () => now);
+  assert.equal(await counts(pool, '1'), null);
+  await add('a');
+  pool.invalidate();
+  const both = await Promise.all([counts(pool, '1'), counts(pool, '1')]);
+  assert.deepEqual(both, [{ messages: 241, groups: 14 }, { messages: 241, groups: 14 }]);
+  now = 3_599_999;
+  await counts(pool, '1');
+  assert.deepEqual(seen.map((s) => s.url).sort(), ['/api/v1/users/1/groups_count?onlyMsg=true', '/api/v1/users/1/messages_count']);
+  now = 3_600_001;
+  broken = true;
+  await assert.rejects(counts(pool, '1'), code('API', 500));
+  broken = false;
+  assert.deepEqual(await counts(pool, '1'), { messages: 241, groups: 14 });
 });

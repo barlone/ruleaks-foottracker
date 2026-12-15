@@ -196,6 +196,9 @@ const en: Record<string, string> = {
   'Пользователя можно указать по ID, @нику или телефону — ник и телефон сервер переведёт в Telegram ID так же, как это делает бот.':
     'A user can be given by ID, @nickname or phone — the server turns a nickname or phone into a Telegram ID the same way the bot does.',
   '{n} сообщение|{n} сообщения|{n} сообщений': '{n} message|{n} messages',
+  '{n} группа|{n} группы|{n} групп': '{n} group|{n} groups',
+  'FunStat: запрос…': 'FunStat: requesting…',
+  'В FunStat сообщений {messages}, групп {groups}': 'In FunStat: messages {messages}, groups {groups}',
   ' (не все)': ' (not all)',
   '{n} реакция|{n} реакции|{n} реакций': '{n} reaction|{n} reactions',
   '{n} автор|{n} автора|{n} авторов': '{n} author|{n} authors',

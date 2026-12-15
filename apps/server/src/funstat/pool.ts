@@ -110,6 +110,11 @@ export class FunstatPool {
     };
   }
 
+  /** Есть ли токен, годный для запроса. */
+  async available(): Promise<boolean> {
+    return (await this.tokens()).some((t) => funstatInWork(t));
+  }
+
   /** Проверить токен (и выключенный, и просроченный): запрос занимает место в его лимите, как и прочие. */
   async check(token: FunstatTokenRecord): Promise<FunstatCheck> {
     await this.acquire({ only: token });

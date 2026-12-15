@@ -16,6 +16,7 @@ import { JobStatus, ResultBar, SearchLayout } from './common.tsx';
 import { useRunOnMount, useSearchJob } from './job.ts';
 import { CommentList, MonthActivity, MultiUserList, WeekActivity } from './TgResults.tsx';
 import { ckey, commentToPost } from './tgPosts.ts';
+import { TrackButton } from '../trackings/TrackButton.tsx';
 
 type Job = RouterOutputs['search']['job'];
 
@@ -304,6 +305,8 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
         summary={summary}
         selected={posts.size + users.size}
         onAdd={() => setDialog(true)}
+        // Отслеживается пользователь, по которому шёл поиск; у полнотекстового его нет.
+        lead={job.params.tgid ? <TrackButton tgid={job.params.tgid} /> : undefined}
         extra={
           <Button size="sm" onClick={() => setPdfOpen(true)} title={t('Отчёт по результату поиска в PDF')}>
             <FileText size={15} /> PDF

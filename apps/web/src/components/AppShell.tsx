@@ -2,7 +2,7 @@ import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
-import { ArrowUp, Asterisk, Cpu, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, Table2, UserSearch, Users, Wrench } from 'lucide-react';
+import { ArrowUp, Asterisk, Cpu, FolderSearch, LogOut, Mail, MapPin, Moon, Network, PanelLeftClose, PanelLeftOpen, Radar, RefreshCw, ScanSearch, Search, Send, ShieldAlert, Sun, Table2, UserSearch, Users, Wrench } from 'lucide-react';
 import { APP_VERSION, type Lang, type Theme } from '@ft/shared';
 import { trpc } from '../lib/trpc.ts';
 import { toasts } from '../lib/toast.ts';
@@ -25,12 +25,13 @@ const NAV = [
   { to: '/search/google', label: 'Поиск по Google', icon: ScanSearch, hint: 'gaia id · drive · wi-fi', feature: 'google' },
   { to: '/search/vk', label: 'Поиск по VK', icon: Users, hint: 'люди · дата · город', feature: 'vk' },
   { to: '/search/fuzzy', label: 'Нечёткий поиск', icon: Asterisk, hint: 'маски email и номеров' },
-  // divider — линия-разделитель над пунктом (как граница шапки над первым): поиски, исследование адреса и рабочие
-  // объекты — три группы. Если раздел Email выключен, остаётся одна линия — над «Досье».
+  // divider — линия-разделитель над пунктом (как граница шапки над первым): поиски, исследование адреса, рабочие
+  // объекты и отслеживания — четыре группы. Если раздел Email выключен, остаётся одна линия — над «Досье».
   { to: '/search/email', label: 'Исследовать Email', icon: Mail, hint: 'аккаунты · утечки · домен', feature: 'email', divider: true },
   { to: '/dossiers', label: 'Досье', icon: FolderSearch, hint: 'личности и группы', divider: true },
   { to: '/investigations', label: 'Расследования', icon: Network, hint: 'связи · факты · гипотезы' },
   { to: '/lists', label: 'Списки', icon: Table2, hint: 'пакетные операции' },
+  { to: '/trackings', label: 'Отслеживания', icon: Radar, hint: 'новое · изменения', divider: true },
 ] as const;
 
 /**

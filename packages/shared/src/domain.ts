@@ -95,13 +95,18 @@ export const UserSettings = z.object({
   listSearchPresets: z.array(ListSearchPreset).max(LIST_SEARCH_PRESETS_MAX),
   /** Подробная диагностика в журнал сервера. Включает администратор (admin.setDiag), не сам пользователь. */
   diag: z.boolean(),
+  /**
+   * Непросмотренные изменения имени / ника / телефона отслеживаемых пользователей Telegram: ID → когда изменилось.
+   * Шлюз сообщает о них один раз (trackings.check), поэтому помнит сайт. Пишет только сервер (routers/trackings.ts).
+   */
+  trackedAttrs: z.record(z.string(), z.string()),
 });
 
 /**
  * Изменение настроек самим пользователем: только переданные ключи, остальные остаются как есть.
- * diag сюда не входит — его меняет только администратор.
+ * diag сюда не входит — его меняет только администратор; trackedAttrs ведёт сам сервер.
  */
-export const UserSettingsPatch = UserSettings.omit({ diag: true }).partial().strict();
+export const UserSettingsPatch = UserSettings.omit({ diag: true, trackedAttrs: true }).partial().strict();
 
 export const User = z.object({
   id: Id,

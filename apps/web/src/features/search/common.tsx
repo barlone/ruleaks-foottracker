@@ -156,7 +156,7 @@ export function ResultBar({
   selected: number;
   onAdd: () => void;
   label?: string;
-  /** Кнопки слева от «Снимок в досье» (экспорт в PDF и Excel в поиске по атрибутам). */
+  /** Кнопки слева от «Снимок в досье» (экспорт в PDF и Excel в поиске по атрибутам, отслеживание в поиске по Telegram). */
   lead?: ReactNode;
   /** Кнопки справа от «Снимок в досье» (PDF в поиске по Telegram). */
   extra?: ReactNode;

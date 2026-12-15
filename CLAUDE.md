@@ -807,6 +807,24 @@ column an existing column, a new column of a type, or skip; then `saveColumns` (
 of 1000 inside `useProcess`. Rows are only appended; an exported file imports back without manual mapping.
 ARCHITECTURE.md §7.4.
 
+### Trackings
+
+«Отслеживания» (`/trackings`, below «Списки» after a divider; tabs like the attribute search, so far only «Комментарии в
+Telegram»): the gateway's `/tgcmnts/v1/trackings.*` (its CLAUDE.md, «Trackings»). The gateway keeps the list, per API
+token (≤ 1000); the site stores no copy. `routers/trackings.ts`: `list` / `check` / `remove` / `seenAttrs` (authed),
+`add` / `freeze` (active); `SearchGateway.tracking*` in both adapters (`MemoryGateway` invents something new 20 s after
+a view); `GatewayError` lives in `ports.ts`. Things that are not obvious:
+- Comments and reactions become «seen» when a `comments.get` / `comments.likes` answer reaches the token — i.e. by the
+  ordinary Telegram search, whoever runs it with that token. A name / nick / phone change is reported by
+  `trackings.check` **once**, so the server keeps it in `users.settings.trackedAttrs` (tgid → time; not in
+  `UserSettingsPatch`) until `seenAttrs`. Do not call `trackings.check` anywhere that drops its answer.
+- `trackings.add` on an existing tracking clears its `notify_alias`, so `add` reads the list first.
+- Times are the gateway database's local time, shown as they come (`fmtUtc`), not converted.
+- `TrackButton` (`features/trackings/`) on the Telegram search result bar adds / removes the searched user; there is
+  none for the full-text search, which has no single user. A paused tracking counts as tracked.
+
+ARCHITECTURE.md §7.5.
+
 ### Document scans
 
 Leak tuples carry `scans` — uuids in scanstore-api-gate (`D:\GoProjs\scanstore-api-gate`, API in its README; the

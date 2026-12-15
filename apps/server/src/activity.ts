@@ -16,7 +16,7 @@ const FLUSH_MS = 10_000;
  * запросы оболочки (*.config, auth.*) сопровождают каждую загрузку страницы и ничего о работе не говорят: они
  * обновляют только «вкладка открыта» (seen_at), а не последнее действие.
  */
-const POLL = /\.(job|current|recent|config)$|^(siteArchive|workers)\.list$|^admin\.activity$|^auth\./;
+const POLL = /\.(job|current|recent|config)$|^(siteArchive|workers|trackings)\.list$|^trackings\.check$|^admin\.activity$|^auth\./;
 
 /** Фоновый или служебный запрос страницы, а не действие пользователя. */
 export const isPollPath = (path: string) => POLL.test(path);

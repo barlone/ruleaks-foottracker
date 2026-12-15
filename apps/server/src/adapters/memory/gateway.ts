@@ -1,4 +1,4 @@
-import { WEEK_DAYS, type DeepRow, type FuzzyMatch, type LeakCard, type TgComment, type TgGroup, type TgUserMsgs } from '@ft/shared';
+import { WEEK_DAYS, type DeepRow, type FuzzyMatch, type LeakCard, type TgComment, type TgGroup, type TgTracking, type TgTrackingChange, type TgUserMsgs } from '@ft/shared';
 import type { GatewayAnswer, SearchGateway } from '../../ports.ts';
 
 // Имитация dsstalker-api-gate: raw-поиск отвечает в синхронном окне,
@@ -13,11 +13,25 @@ interface FakeJob {
   result: unknown;
 }
 
+interface FakeTracking {
+  created: number;
+  frozen: boolean;
+  comments: number;
+  likes: number;
+  /** null — об изменении уже сообщено. */
+  attrs: number | null;
+}
+
+/** Через сколько после просмотра у отслеживаемого «появляется» новое. */
+const FAKE_CHANGE_MS = 20_000;
+
 export class MemoryGateway implements SearchGateway {
   private jobs = new Map<string, FakeJob>();
   private seq = Date.now();
+  /** Отслеживания: токен → Telegram ID → когда начато и когда что забрано (мс). */
+  private tracked = new Map<string, Map<string, FakeTracking>>();
 
-  async start(_token: string, path: string, params: Record<string, string>): Promise<GatewayAnswer> {
+  async start(token: string, path: string, params: Record<string, string>): Promise<GatewayAnswer> {
     const jobId = String(++this.seq);
     const query = Object.values(params)[0] ?? '';
     const job = (body: object) => ({ job: { id: jobId, state: 'done', ...body } });
@@ -27,6 +41,11 @@ export class MemoryGateway implements SearchGateway {
       const leaks = params.lat && params.lon ? fakeLocLeaks(Number(params.lat), Number(params.lon), Number(params.radius)) : fakeLeaks(query);
       return { state: 'done', jobId, result: job({ leaks }) };
     }
+
+    // Как у шлюза: ответ с комментариями / реакциями «забирает» изменения отслеживаемого пользователя.
+    const track = this.tracked.get(token)?.get(query);
+    if (track && path.endsWith('comments.get')) track.comments = Date.now();
+    if (track && path.endsWith('comments.likes')) track.likes = Date.now();
 
     let result: unknown;
     if (path.includes('deep_search')) result = job({ rows: fakeDeep(query) });
@@ -61,6 +80,53 @@ export class MemoryGateway implements SearchGateway {
     const h = hash(nik.toLowerCase());
     const id = (k: number) => String(100000000 + ((h >>> k) % 900000000));
     return /multi/i.test(nik) ? [id(0), id(3), id(7)] : [id(0)];
+  }
+
+  async trackings(token: string): Promise<TgTracking[]> {
+    await sleep(200);
+    return [...(this.tracked.get(token) ?? [])].map(([tgid, x]) => ({
+      tgid,
+      createdAt: gatewayTime(new Date(x.created)),
+      frozen: x.frozen,
+      notifyAlias: null,
+      commentsAt: gatewayTime(new Date(x.comments)),
+      likesAt: gatewayTime(new Date(x.likes)),
+    }));
+  }
+
+  /** dev: новое появляется через FAKE_CHANGE_MS после просмотра; имя / ник меняется один раз. */
+  async trackingChanges(token: string): Promise<TgTrackingChange[]> {
+    await sleep(200);
+    const out: TgTrackingChange[] = [];
+    for (const [tgid, x] of this.tracked.get(token) ?? []) {
+      if (x.frozen) continue;
+      const due = (from: number | null) => (from !== null && Date.now() - from > FAKE_CHANGE_MS ? gatewayTime(new Date(from + FAKE_CHANGE_MS)) : null);
+      const change = { tgid, comments: due(x.comments), likes: due(x.likes), attrs: due(x.attrs) };
+      if (change.attrs) x.attrs = null;
+      if (change.comments || change.likes || change.attrs) out.push(change);
+    }
+    return out;
+  }
+
+  async trackingAdd(token: string, tgid: string) {
+    await sleep(200);
+    const mine = this.tracked.get(token) ?? new Map<string, FakeTracking>();
+    this.tracked.set(token, mine);
+    const now = Date.now();
+    if (!mine.has(tgid)) mine.set(tgid, { created: now, frozen: false, comments: now, likes: now, attrs: now });
+  }
+
+  async trackingFreeze(token: string, tgid: string, frozen: boolean) {
+    await sleep(200);
+    const x = this.tracked.get(token)?.get(tgid);
+    if (!x) return;
+    if (x.frozen && !frozen) x.comments = x.likes = x.attrs = Date.now();
+    x.frozen = frozen;
+  }
+
+  async trackingDelete(token: string, tgid: string) {
+    await sleep(200);
+    this.tracked.get(token)?.delete(tgid);
   }
 }
 

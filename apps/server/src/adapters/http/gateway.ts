@@ -1,7 +1,7 @@
-import { TG_BYNIK_PATH } from '@ft/shared';
+import { TG_BYNIK_PATH, type TgTracking, type TgTrackingChange } from '@ft/shared';
 import { alert } from '../../alerting.ts';
 import type { AppConfig } from '@ft/config';
-import type { GatewayAnswer, GatewayStats, SearchGateway } from '../../ports.ts';
+import { GatewayError, type GatewayAnswer, type GatewayStats, type SearchGateway } from '../../ports.ts';
 
 // Клиент dsstalker-api-gate. Повторяет поведение клиента бота (app/api/client.py, overload.py):
 //  • Authorization — UUID-токен пользователя как есть, без «Bearer»;
@@ -26,6 +26,8 @@ interface Body {
   error?: { code?: number | string; text?: string };
   job?: { id?: number | string; state?: string };
   ids?: (number | string)[];
+  trackings?: { tgid: number; created_at: string; frozen: boolean; notify_alias?: string; comments_taked_at: string; likes_taked_at: string }[];
+  changes?: { tgid: number; comments_changed_at?: string; likes_changed_at?: string; user_attrs_changed_at?: string }[];
   'sequence-code'?: number;
 }
 
@@ -49,6 +51,7 @@ const LIMITS_TTL_MS = 10 * 60_000;
 /** Первый повтор /limits после сбоя. */
 const LIMITS_RETRY_MS = 60_000;
 const LIMITS_PATH = '/limits';
+const TRACKINGS = '/tgcmnts/v1/trackings';
 
 /** Что клиенту нужно из /limits. */
 interface Limits {
@@ -71,12 +74,6 @@ interface Lane {
 }
 
 const zeroStats = (): GatewayStats => ({ requests: 0, chained: 0, refused: 0, waitMs: 0, httpMs: 0, pauseMs: 0, polls: 0, pollMs: 0 });
-
-export class GatewayError extends Error {
-  constructor(message: string, readonly code?: string) {
-    super(message);
-  }
-}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -319,6 +316,40 @@ export class HttpGateway implements SearchGateway {
   async tgIdsByNik(token: string, nik: string): Promise<string[]> {
     const body = await this.call(token, TG_BYNIK_PATH, { nik });
     return [...new Set((body.ids ?? []).map(String))];
+  }
+
+  async trackings(token: string): Promise<TgTracking[]> {
+    const body = await this.call(token, `${TRACKINGS}.get`, {});
+    return (body.trackings ?? []).map((x) => ({
+      tgid: String(x.tgid),
+      createdAt: x.created_at,
+      frozen: x.frozen,
+      notifyAlias: x.notify_alias || null,
+      commentsAt: x.comments_taked_at,
+      likesAt: x.likes_taked_at,
+    }));
+  }
+
+  async trackingChanges(token: string): Promise<TgTrackingChange[]> {
+    const body = await this.call(token, `${TRACKINGS}.check`, {});
+    return (body.changes ?? []).map((x) => ({
+      tgid: String(x.tgid),
+      comments: x.comments_changed_at || null,
+      likes: x.likes_changed_at || null,
+      attrs: x.user_attrs_changed_at || null,
+    }));
+  }
+
+  async trackingAdd(token: string, tgid: string) {
+    await this.call(token, `${TRACKINGS}.add`, { tgid });
+  }
+
+  async trackingFreeze(token: string, tgid: string, frozen: boolean) {
+    await this.call(token, `${TRACKINGS}.${frozen ? 'freeze' : 'unfreeze'}`, { tgid });
+  }
+
+  async trackingDelete(token: string, tgid: string) {
+    await this.call(token, `${TRACKINGS}.delete`, { tgid });
   }
 }
 

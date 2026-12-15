@@ -7,7 +7,7 @@ import type { VkPool } from './vk/pool.ts';
 
 import type {
   Access, ArchiveChannelView, ArchiveFormat, ArchivePartStatus, ArchiveStoreSettings, ArchiveStoreUserRow, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
-  Investigation, InvestigationSummary, DossierRelation, RelationType, SearchJob, SearchSection, Share, Tag, User, UserSettings,
+  Investigation, InvestigationSummary, DossierRelation, RelationType, SearchJob, SearchSection, Share, Tag, TgTracking, TgTrackingChange, User, UserSettings,
 } from '@ft/shared';
 
 // ---------- Вход и доступ пользователей ----------
@@ -84,6 +84,25 @@ export interface SearchGateway {
   poll(token: string, service: 'ruleaks' | 'tgcmnts', jobId: string): Promise<GatewayAnswer>;
   /** search_ids.bynik: Telegram ID по нику (отвечает сразу, без job.results). */
   tgIdsByNik(token: string, nik: string): Promise<string[]>;
+  // Отслеживания пользователей Telegram (/tgcmnts/v1/trackings.*) — свои у каждого токена. Отказ — GatewayError.
+  trackings(token: string): Promise<TgTracking[]>;
+  /**
+   * Что изменилось после последнего просмотра. Комментарии и реакции «забирает» поиск этим же токеном, а изменение
+   * имени / ника / телефона — сам этот вызов: второй раз шлюз о нём не сообщит.
+   */
+  trackingChanges(token: string): Promise<TgTrackingChange[]>;
+  /** Начать отслеживать. Уже отслеживаемому сбросило бы уведомление шлюза (notify_alias) — сначала проверить список. */
+  trackingAdd(token: string, tgid: string): Promise<void>;
+  /** Приостановить / возобновить с текущего момента. */
+  trackingFreeze(token: string, tgid: string, frozen: boolean): Promise<void>;
+  trackingDelete(token: string, tgid: string): Promise<void>;
+}
+
+/** Отказ шлюза или нет связи с ним; message — по-русски для пользователя, code — код ошибки шлюза. */
+export class GatewayError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
 }
 
 // ---------- Хранилище сканов документов ----------

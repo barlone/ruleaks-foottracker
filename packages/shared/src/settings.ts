@@ -5,6 +5,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   lang: 'ru',
   listSearchPresets: [],
   diag: false,
+  trackedAttrs: {},
 };
 
 /** Записанные ключи → полные настройки. Ключ, не прошедший схему (устарел, сменился тип), считается не заданным. */

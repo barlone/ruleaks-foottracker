@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import clsx from 'clsx';
-import { AtSign, FileText, Send, UserRound } from 'lucide-react';
+import { AtSign, CalendarDays, Clock, FileText, MessageSquare, Reply, ReplyAll, Send, SmilePlus, TextSearch, UserRound, type LucideIcon } from 'lucide-react';
 import {
   TG_MODES, checkFulltext, findTgMode, fulltextHighlight, parseTgUser,
   type TgComment, type TgGroup, type TgModeId, type TgMonthActivity, type TgUser, type TgUserMsgs, type TgWeekActivity,
@@ -12,7 +11,7 @@ import { errorText } from '../../lib/errors.ts';
 import { currentLang, t, tn, tx } from '../../lib/i18n.ts';
 import { TgPdfDialog } from './TgPdfDialog.tsx';
 import { AddToDossierDialog, type PendingPost, type PendingValue } from './AddToDossierDialog.tsx';
-import { JobStatus, ResultBar, SearchLayout } from './common.tsx';
+import { JobStatus, ModeTabs, ResultBar, SearchLayout } from './common.tsx';
 import { useRunOnMount, useSearchJob } from './job.ts';
 import { CommentList, MonthActivity, MultiUserList, WeekActivity } from './TgResults.tsx';
 import { ckey, commentToPost } from './tgPosts.ts';
@@ -31,6 +30,16 @@ function explainText(s: string): string {
   if (!w) return s;
   return s.replace(/(^|[\s(])НЕ /g, `$1${w[0]}`).replaceAll(' ИЛИ ', w[2]).replaceAll(' И ', w[1]); // i18n-ignore
 }
+
+const MODE_ICONS: Record<TgModeId, LucideIcon> = {
+  comments: MessageSquare,
+  likes: SmilePlus,
+  his_answers: Reply,
+  answers_to_him: ReplyAll,
+  month_activity: CalendarDays,
+  week_activity: Clock,
+  fulltext: TextSearch,
+};
 
 /** «Поиск в Telegram» — /tgsearch бота. */
 export function TgSearchPage() {
@@ -91,21 +100,10 @@ export function TgSearchPage() {
       activeId={jobId}
       onOpen={setJobId}
     >
+      {/* Запрос в поле при переключении вида остаётся. */}
+      <ModeTabs modes={TG_MODES} icons={MODE_ICONS} value={mode} onChange={setMode} compact />
+
       <Card className="animate-fade-up">
-        <div className="mb-4 flex flex-wrap gap-1.5">
-          {TG_MODES.map((m) => (
-            <button
-              key={m.id}
-              onClick={() => setMode(m.id)}
-              className={clsx(
-                'cursor-pointer rounded-lg border px-3 py-1.5 text-sm transition',
-                mode === m.id ? 'border-mint/60 bg-mint/10 font-semibold text-mint' : 'border-line-soft text-dim hover:border-line hover:text-text',
-              )}
-            >
-              {t(m.label)}
-            </button>
-          ))}
-        </div>
         <form
           className="space-y-3"
           onSubmit={(e) => {

@@ -495,7 +495,7 @@ source note).
 
 `/search/google` (`features/search/GoogleSearchPage.tsx` + `Google*Result.tsx`, `GoogleParts.tsx`, `routers/google.ts`,
 `apps/server/src/google/`): a TypeScript port of [GHunt](https://github.com/mxrch/GHunt) (AGPL-3.0 — see
-`google/NOTICE.ghunt` for the file map and the upstream revision). Search-type buttons above the input are GHunt's
+`google/NOTICE.ghunt` for the file map and the upstream revision). Search-type tabs under the page title (`ModeTabs` in `common.tsx`, shared with the Telegram and fuzzy searches) are GHunt's
 modules (`GOOGLE_MODES` in `@ft/shared` `google.ts`, with input parsers `parseGaiaId` / `parseDriveRef` /
 `parseBssids` / `parseDalQuery`, `googleQueryProblem`, `normalizeGoogleQuery`, per-mode steps `GOOGLE_STEPS` and the
 `GoogleReport` union discriminated by `mode`). `ghunt email` is not a button here: it is `huntGoogleEmail` in
@@ -908,7 +908,7 @@ first, even spacing of 1/X s and never more than X sends in any one-second windo
 `D:\PyProjs\FunStatTgIdsMsgCnts` does); anything else, a lost answer included, is **not** retried — many methods are paid
 (the «COST» in the swagger summaries). Errors are `FunstatError` → `FUNSTAT_*` in `lib/errors.ts`. Admin mutations must
 call `deps.funstat.invalidate()` / `forget(id)`. `[funstat-api]`: `api-url`, `timeout-sec`. Nothing uses the pool yet;
-not run against the live API with a real token. Tests: `apps/server/tests/funstat.test.ts`.
+the token check works on production with a real token (2026-12-15), 429 / 403 were only seen on a fake server. Tests: `apps/server/tests/funstat.test.ts`.
 Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
 `bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`
 of dossiers / investigations / lists calls `notify/share.ts` (`notifyShared`): new access or changed rights, in the

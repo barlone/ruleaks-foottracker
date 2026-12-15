@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import clsx from 'clsx';
-import { Asterisk, Car } from 'lucide-react';
+import { Asterisk, Car, Mail, type LucideIcon } from 'lucide-react';
 import { FUZZY_MODES, checkMask, findFuzzyMode, normalizePlateMask, type FuzzyMatch, type FuzzyModeId } from '@ft/shared';
 import { Button, Card, Empty, Input, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
@@ -10,7 +9,7 @@ import { t } from '../../lib/i18n.ts';
 import { AddToDossierDialog } from './AddToDossierDialog.tsx';
 import { ValueRow } from './AttrSearchPage.tsx';
 import { useSelection } from './selection.ts';
-import { JobStatus, ResultBar, SearchLayout } from './common.tsx';
+import { JobStatus, ModeTabs, ResultBar, SearchLayout } from './common.tsx';
 import { useRunOnMount, useSearchJob } from './job.ts';
 
 type Job = RouterOutputs['search']['job'];
@@ -20,6 +19,8 @@ const MATCH_FIELDS: [keyof FuzzyMatch, string][] = [
   ['names', 'names'], ['addrs', 'addrs'], ['vehicles', 'vehicles'], ['milpns', 'milpns'],
   ['milranks', 'milranks'], ['milposs', 'milposs'], ['milunits', 'milunits'], ['infos', 'infos'],
 ];
+
+const MODE_ICONS: Record<FuzzyModeId, LucideIcon> = { email: Mail, plate: Car };
 
 /** «Нечёткий поиск» — /regsearch бота: маски email и госномеров. */
 export function FuzzySearchPage() {
@@ -67,21 +68,9 @@ export function FuzzySearchPage() {
       activeId={jobId}
       onOpen={setJobId}
     >
+      <ModeTabs modes={FUZZY_MODES} icons={MODE_ICONS} value={mode} onChange={setMode} />
+
       <Card className="animate-fade-up">
-        <div className="mb-4 flex flex-wrap gap-1.5">
-          {FUZZY_MODES.map((m) => (
-            <button
-              key={m.id}
-              onClick={() => setMode(m.id)}
-              className={clsx(
-                'cursor-pointer rounded-lg border px-3 py-1.5 text-sm transition',
-                mode === m.id ? 'border-mint/60 bg-mint/10 font-semibold text-mint' : 'border-line-soft text-dim hover:border-line hover:text-text',
-              )}
-            >
-              {t(m.label)}
-            </button>
-          ))}
-        </div>
         <form
           className="space-y-3"
           onSubmit={(e) => {

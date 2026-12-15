@@ -14,7 +14,7 @@ import { ago } from '../../lib/format.ts';
 import { toast } from '../../lib/toast.ts';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { AddPagesDialog, type PendingPage } from './AddPagesDialog.tsx';
-import { SearchLayout } from './common.tsx';
+import { ModeTabs, SearchLayout } from './common.tsx';
 import { GoogleDalResult } from './GoogleDalResult.tsx';
 import { GoogleDriveResult } from './GoogleDriveResult.tsx';
 import { GoogleGeoResult } from './GoogleGeoResult.tsx';
@@ -23,7 +23,7 @@ import { GoogleRunContext, modeInline } from './googleSearch.ts';
 import { useRunOnMount } from './job.ts';
 
 // «Поиск по Google» — перенос GHunt: сервер собирает сведения (google.start), страница раз в секунду спрашивает ход
-// работы (google.job) и показывает отчёт. Виды поиска — кнопки над строкой ввода (GOOGLE_MODES, модули GHunt).
+// работы (google.job) и показывает отчёт. Виды поиска — вкладки под заголовком (GOOGLE_MODES, модули GHunt).
 // Из найденного (участник файла, профиль) можно сразу искать дальше — по Gaia ID здесь же (GoogleRunContext),
 // по адресу — в «Поиске по Email» (туда же переехал вид «по e-mail»: ссылки ?mode=email ведут туда).
 
@@ -90,7 +90,7 @@ function GoogleSearch({ demoModes }: { demoModes: GoogleModeId[] }) {
   useEffect(() => {
     if (state && state !== 'running') void utils.google.recent.invalidate();
   }, [state, utils]);
-  // Открыли поиск из истории — кнопка вида и строка запроса как у него.
+  // Открыли поиск из истории — вкладка вида и строка запроса как у него.
   useEffect(() => {
     if (!j) return;
     setMode(j.mode);
@@ -132,25 +132,11 @@ function GoogleSearch({ demoModes }: { demoModes: GoogleModeId[] }) {
         subtitle={t('Что Google раскрывает об аккаунте по Gaia ID, файле Drive, точке доступа Wi-Fi и связях сайтов с приложениями. Аккаунт по адресу почты — в разделе «Исследовать Email».')}
         history={<GoogleHistory activeId={jobId} onOpen={setJobId} />}
       >
+        <ModeTabs modes={GOOGLE_MODES} icons={MODE_ICON} value={mode} onChange={setMode} />
         {demoModes.includes(mode) && (
           <WarnNote>{t('Режим имитации: служебный аккаунт Google на сервере не настроен — ответы по Gaia ID и файлу Drive вымышленные.')}</WarnNote>
         )}
         <Card className="animate-fade-up">
-          <div className="mb-4 flex flex-wrap gap-1.5">
-            {GOOGLE_MODES.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMode(m.id)}
-                className={clsx(
-                  'cursor-pointer rounded-lg border px-3 py-1.5 text-sm transition',
-                  mode === m.id ? 'border-mint/60 bg-mint/10 font-semibold text-mint' : 'border-line-soft text-dim hover:border-line hover:text-text',
-                )}
-              >
-                {t(m.label)}
-              </button>
-            ))}
-          </div>
           <form
             className="space-y-3"
             onSubmit={(e) => {

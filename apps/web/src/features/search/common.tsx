@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { FolderPlus, History, Save, Trash2 } from 'lucide-react';
+import { FolderPlus, History, Save, Trash2, type LucideIcon } from 'lucide-react';
 import type { SearchSection, Step2Info } from '@ft/shared';
 import { Button, Card, Empty, Spinner } from '../../components/ui.tsx';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
@@ -49,6 +49,40 @@ export function SearchLayout({
         {history ?? (section && onOpen ? <HistoryCard section={section} activeId={activeId ?? null} onOpen={onOpen} /> : null)}
       </aside>
     </div>
+  );
+}
+
+/**
+ * Виды поиска вкладками под заголовком — в стиле вкладок «Поиска по атрибутам». compact — меньше отступы, чтобы
+ * много вкладок помещалось в одну строку.
+ */
+export function ModeTabs<Id extends string>({ modes, icons, value, onChange, compact }: {
+  modes: readonly { id: Id; label: string }[];
+  icons: Record<Id, LucideIcon>;
+  value: Id;
+  onChange: (id: Id) => void;
+  compact?: boolean;
+}) {
+  return (
+    <nav className={clsx('-mt-2 flex flex-wrap border-b border-line', !compact && 'gap-1')}>
+      {modes.map(({ id, label }) => {
+        const Icon: LucideIcon = icons[id];
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onChange(id)}
+            className={clsx(
+              '-mb-px flex cursor-pointer items-center border-b-2 py-2.5 text-sm font-semibold transition',
+              compact ? 'gap-1.5 px-2.5' : 'gap-2 px-4',
+              value === id ? 'border-mint text-mint' : 'border-transparent text-dim hover:text-text',
+            )}
+          >
+            <Icon size={15} /> {t(label)}
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 

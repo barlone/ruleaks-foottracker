@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { Bell, Check, MessagesSquare, Pause, Play, RefreshCw, Search, Send, SmilePlus, UserRound } from 'lucide-react';
 import { tgTimeToIso, type TgTrackingChange } from '@ft/shared';
-import { Button, ConfirmDeleteBtn, Empty, Spinner, Tag } from '../../components/ui.tsx';
+import { Button, ConfirmDeleteBtn, CopyButton, Empty, Spinner, Tag } from '../../components/ui.tsx';
 import { errorText } from '../../lib/errors.ts';
 import { fmtUtc } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
@@ -162,6 +162,7 @@ function Row({ x, change, active }: { x: RouterOutputs['trackings']['list'][numb
       <td className={tableCls.td}>
         <div className="flex items-center justify-end gap-1">
           <DossiersButton dossiers={x.dossiers} className={iconCls} />
+          <CopyButton value={x.tgid} title={t('Скопировать: {label}', { label: 'Telegram ID' })} className="grid size-7 place-items-center rounded-md hover:bg-mint/10" />
           <Link {...open('comments')} preload={false} title={t('Все комментарии пользователя')} className={iconCls}><MessagesSquare size={15} /></Link>
           <Link {...open('likes')} preload={false} title={t('Реакции')} className={iconCls}><SmilePlus size={15} /></Link>
           <Link to="/search" search={{ kind: 'tgid', q: x.tgid }} preload={false} title={t('Поиск по атрибутам')} className={iconCls}><Search size={15} /></Link>

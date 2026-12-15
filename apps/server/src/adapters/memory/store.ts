@@ -261,6 +261,12 @@ export class MemoryDossiers implements DossierRepo {
       return d ? [{ id: d.id, ownerId: d.ownerId, kind: d.kind, title: d.title, visibility: d.visibility, shares: clone(d.shares), coverMediaUrl: d.coverMediaUrl }] : [];
     });
   }
+  async attrs(userId: string, key: string) {
+    return [...this.map.values()]
+      .filter((d) => roleOf(userId, d) !== null)
+      .sort((a, b) => a.title.localeCompare(b.title, 'ru'))
+      .flatMap((d) => d.items.flatMap((i) => (i.type === 'attribute' && i.key === key ? [{ value: i.value, dossier: { id: d.id, kind: d.kind, title: d.title } }] : [])));
+  }
   async create({ uid, ...input }: Pick<Dossier, 'ownerId' | 'kind' | 'title' | 'summaryMd'> & { uid?: string }) {
     const d: StoredDossier = {
       ...input, id: newId(), uid: uid ?? newId(), tagIds: [], visibility: 'private', shares: [], memberIds: [], coverMediaUrl: null,

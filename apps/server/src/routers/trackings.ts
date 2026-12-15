@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { TRACKINGS_MAX, TrackedTgId } from '@ft/shared';
-import { GatewayError } from '../ports.ts';
+import { attrValueKey, TRACKINGS_MAX, TrackedTgId } from '@ft/shared';
+import { GatewayError, type DossierAttr } from '../ports.ts';
 import { activeProcedure, authedProcedure, router, type Ctx } from '../trpc.ts';
 
 // «Отслеживания» — /tgcmnts/v1/trackings.* шлюза. Список хранит шлюз (он свой у каждого токена API), на сайте
@@ -56,7 +56,17 @@ function forgetAttrs(ctx: Ctx, tgid: string): Promise<void> {
 }
 
 export const trackingsRouter = router({
-  list: authedProcedure.query(async ({ ctx }) => call(ctx.deps.gateway.trackings(await token(ctx)))),
+  /** Отслеживания и доступные пользователю досье, где этот Telegram ID записан атрибутом. */
+  list: authedProcedure.query(async ({ ctx }) => {
+    const list = await call(ctx.deps.gateway.trackings(await token(ctx)));
+    const found = new Map<string, Map<string, DossierAttr['dossier']>>();
+    for (const { value, dossier } of list.length ? await ctx.deps.dossiers.attrs(ctx.user.id, 'tgids') : []) {
+      const id = attrValueKey('tgids', value);
+      const of = found.get(id) ?? new Map();
+      found.set(id, of.set(dossier.id, dossier));
+    }
+    return list.map((x) => ({ ...x, dossiers: [...(found.get(x.tgid)?.values() ?? [])] }));
+  }),
 
   /** Отслеживаемые, у которых есть непросмотренные изменения. */
   check: authedProcedure.query(async ({ ctx }) => {

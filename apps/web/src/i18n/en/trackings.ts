@@ -33,6 +33,9 @@ const en: Record<string, string> = {
   'Возобновить с текущего момента': 'Resume from now on',
   'Приостановить: изменения за время паузы не сообщаются': 'Pause: changes made while paused are not reported',
   'Убрать из отслеживаний': 'Remove from trackings',
+  // DossiersButton.tsx
+  'Открыть досье «{title}»': 'Open dossier “{title}”',
+  'Досье с этим Telegram ID: {n}': 'Dossiers with this Telegram ID: {n}',
   // errors.ts
   'Отслеживаний уже 1000 — больше API-сервер не разрешает. Уберите ненужные': 'There are already 1000 trackings — the API server allows no more. Remove the ones you do not need',
 };

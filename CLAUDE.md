@@ -822,6 +822,8 @@ a view); `GatewayError` lives in `ports.ts`. Things that are not obvious:
 - Times are the gateway database's local time, shown as they come (`fmtUtc`), not converted.
 - `TrackButton` (`features/trackings/`) on the Telegram search result bar adds / removes the searched user; there is
   none for the full-text search, which has no single user. A paused tracking counts as tracked.
+- `list` adds `dossiers` to each row — those the user may read that hold the ID as a `tgids` attribute
+  (`DossierRepo.attrs`, compared with `attrValueKey`); `DossiersButton` is a link for one, a menu for several.
 
 ARCHITECTURE.md §7.5.
 

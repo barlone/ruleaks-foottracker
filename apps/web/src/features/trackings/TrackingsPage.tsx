@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { Bell, Check, MessagesSquare, Pause, Play, RefreshCw, Search, Send, SmilePlus, UserRound } from 'lucide-react';
-import { tgTimeToIso, type TgTracking, type TgTrackingChange } from '@ft/shared';
+import { tgTimeToIso, type TgTrackingChange } from '@ft/shared';
 import { Button, ConfirmDeleteBtn, Empty, Spinner, Tag } from '../../components/ui.tsx';
 import { errorText } from '../../lib/errors.ts';
 import { fmtUtc } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
 import { tableCls } from '../../lib/listView.ts';
-import { trpc } from '../../lib/trpc.ts';
+import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
+import { DossiersButton } from './DossiersButton.tsx';
 import { useTrackingOps } from './trackings.ts';
 
 // «Отслеживания»: за чьими данными следит API-шлюз и что в них нового. Вкладка — вид отслеживаний; пока он один.
@@ -117,7 +118,7 @@ function TgTrackings() {
 
 const iconCls = 'grid size-7 cursor-pointer place-items-center rounded-md text-mute transition hover:bg-mint/10 hover:text-mint disabled:pointer-events-none disabled:opacity-40';
 
-function Row({ x, change, active }: { x: TgTracking; change: TgTrackingChange | undefined; active: boolean }) {
+function Row({ x, change, active }: { x: RouterOutputs['trackings']['list'][number]; change: TgTrackingChange | undefined; active: boolean }) {
   const { remove, freeze, seenAttrs } = useTrackingOps();
   const time = `${tableCls.td} whitespace-nowrap font-mono text-xs text-mute`;
   const open = (mode: 'comments' | 'likes') => ({ to: '/search/telegram', search: { mode, q: x.tgid } }) as const;
@@ -160,6 +161,7 @@ function Row({ x, change, active }: { x: TgTracking; change: TgTrackingChange | 
       <td className={time}>{fmtUtc(x.createdAt)}</td>
       <td className={tableCls.td}>
         <div className="flex items-center justify-end gap-1">
+          <DossiersButton dossiers={x.dossiers} className={iconCls} />
           <Link {...open('comments')} preload={false} title={t('Все комментарии пользователя')} className={iconCls}><MessagesSquare size={15} /></Link>
           <Link {...open('likes')} preload={false} title={t('Реакции')} className={iconCls}><SmilePlus size={15} /></Link>
           <Link to="/search" search={{ kind: 'tgid', q: x.tgid }} preload={false} title={t('Поиск по атрибутам')} className={iconCls}><Search size={15} /></Link>

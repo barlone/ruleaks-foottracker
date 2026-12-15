@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Dossier, DossierItem, DossierSummary, Share, Tag } from '@ft/shared';
 import { isUuid } from '@ft/shared';
-import type { DossierContent, DossierHead, DossierPatch, DossierRepo, ListFilter, Scope, UidMatch } from '../../ports.ts';
+import type { DossierAttr, DossierContent, DossierHead, DossierPatch, DossierRepo, ListFilter, Scope, UidMatch } from '../../ports.ts';
 import { json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, mustUuid, newObjectId, notFound, reads, tx, type Db, type Tx } from './db.ts';
 
 // Досье в PostgreSQL: dossiers + dossier_items (тело элемента — jsonb data по типу), dossier_members,
@@ -143,6 +143,20 @@ export class PgDossiers implements DossierRepo {
       [uuids],
     );
     return r.rows.map((x) => ({ id: x.id, ownerId: x.owner_id, kind: x.kind, title: x.title, visibility: x.visibility, coverMediaUrl: x.cover_url, shares: x.shares }));
+  }
+
+  async attrs(userId: string, key: string): Promise<DossierAttr[]> {
+    // Права — как в list: владелец или тот, кому досье расшарено.
+    const r = await this.db.query<{ id: string; kind: Dossier['kind']; title: string; value: string }>(
+      `SELECT d.id, d.kind, d.title, i.data->>'value' AS value
+       FROM dossiers d
+       LEFT JOIN dossier_shares s ON s.dossier_id = d.id AND s.user_id = $1 AND d.visibility <> 'private'
+       JOIN dossier_items i ON i.dossier_id = d.id AND i.type = 'attribute' AND i.data @> $2::jsonb AND i.data->>'value' IS NOT NULL
+       WHERE d.deleted_at IS NULL AND (d.owner_id = $1 OR s.user_id IS NOT NULL)
+       ORDER BY d.title, d.id`,
+      [userId, json({ key })],
+    );
+    return r.rows.map((x) => ({ value: x.value, dossier: { id: x.id, kind: x.kind, title: x.title } }));
   }
 
   async get(id: string): Promise<Dossier | null> {

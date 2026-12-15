@@ -486,11 +486,22 @@ export type InvestigationContent = Pick<Investigation, 'title' | 'descriptionMd'
  */
 export type DossierHead = Pick<Dossier, 'id' | 'ownerId' | 'kind' | 'title' | 'visibility' | 'shares' | 'coverMediaUrl'>;
 
+/** Значение атрибута и досье, в котором оно записано. */
+export interface DossierAttr {
+  value: string;
+  dossier: Pick<Dossier, 'id' | 'kind' | 'title'>;
+}
+
 export interface DossierRepo {
   list(userId: string, scope: Exclude<Scope, 'public'>, filter?: ListFilter): Promise<DossierSummary[]>;
   get(id: string): Promise<Dossier | null>;
   /** Шапки живых досье из списка id (порядок произвольный; несуществующие и не-uuid пропускаются). */
   heads(ids: string[]): Promise<DossierHead[]>;
+  /**
+   * Все атрибуты типа key в досье, доступных пользователю для чтения (свои и расшаренные ему), — по названию досье.
+   * value — как записано в досье: сравнивать через attrValueKey.
+   */
+  attrs(userId: string, key: string): Promise<DossierAttr[]>;
   /** uid не задан — новый. */
   create(d: Pick<Dossier, 'ownerId' | 'kind' | 'title' | 'summaryMd'> & { uid?: string }): Promise<Dossier>;
   findByUid(ownerId: string, uids: string[]): Promise<UidMatch[]>;

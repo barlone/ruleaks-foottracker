@@ -31,7 +31,7 @@ npm run i18n-check [-- <path part>]   # every Russian UI string has an English t
 npm run build          # web production build (apps/web/dist)
 npm run typecheck -w @ft/server   # one workspace
 npm run db -- status | up [N] | down [N] | create <name> | manual <file>   # DB migrations against [project-db]
-npm run scans-check -- <uuid>   # scanstore → app chain without browser/nginx (meta, image, sha256, /scans route)
+npm run scans-check -- <uuid> [photo]   # scanstore (photo: photostore) → app chain without browser/nginx (meta, image, sha256, /scans route)
 npm run google-login [-- <token>]   # master token of the service Google account → [google-search] master-token
                        # db-upgrade.cmd = `up` + `status` (like `alembic upgrade head`)
 ```
@@ -78,6 +78,7 @@ Each data source is switched independently by its `enabled` flag:
 | `[project-db]` | `adapters/postgres/*`: users, tokens, sessions, search history, dossiers, investigations, lists and long tasks in PostgreSQL; startup fails if any migration is unapplied | in-memory store with demo seed data (long tasks then die with the process); `auth = internal` then uses `MemoryBotBridge` with three demo profiles |
 | `[api]` | `HttpGateway`: real dsstalker-api-gate | `MemoryGateway`: fake deterministic results |
 | `[scanstore-api]` | `HttpScanStore`: document scans from scanstore-api-gate | `deps.scans = null`, scans are not shown |
+| `[photostore-api]` | `HttpPhotoStore`: persons' photos from photostore-api-gate | `deps.photos = null`, photos are not shown |
 
 `[config] geo-search` (default `false`) switches the «Поиск по геоданным» section; `[geo-search]` configures its map
 (see «Geo search» below). `[config] pages-search` (default `true`) switches «Поиск личных страниц»; `[pages-search]`
@@ -848,6 +849,14 @@ field filter. The browser never talks to scanstore: `scan-files.ts` proxies `GET
 Vite proxies `/scans`; the production proxy must too. Every `/scans` request is logged as `scans <uuid> → <status> …` (401 reason, upstream error, bytes sent); a failed
 thumbnail re-fetches its URL and shows the HTTP status/type. The startup log and `/health` carry the version and commit (`version.ts`); the version is `APP_VERSION` in
 `packages/shared/src/version.ts` (bumped by hand on release, also shown on the login screen), not the package.json versions.
+
+Photos of persons are the same thing from photostore-api-gate (`D:\GoProjs\photostore-api-gate`, `[photostore-api]`): key
+`photos` of a tuple (gateway API 13), served at `/scans/<jobId>/photo/<uuid>` — under the `/scans/` prefix on purpose, so no
+proxy needs a new rule. `LeakImageField` (`scans` | `photos`, `@ft/shared`) names the kind everywhere: `permitsScans(…, field)`,
+the filter chips, the step-2 fields, the PDF options. Both are shown together — one `ScansBox` (photos first within a
+record), one viewer, one PDF section. Photos have no captions: their `/meta` (face vectors) is never requested, and the
+store keeps no two files with one sha256. Saved to a dossier they go to the album «Фото персоны», source
+`photostore:<uuid>`. ARCHITECTURE.md §5.2.
 
 ### Users and tokens (auth = internal)
 

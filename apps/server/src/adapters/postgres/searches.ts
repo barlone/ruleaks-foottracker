@@ -1,4 +1,4 @@
-import type { SearchJob, SearchSection } from '@ft/shared';
+import type { LeakImageField, SearchJob, SearchSection } from '@ft/shared';
 import { isUuid } from '@ft/shared';
 import type { SearchJobInternals, SearchRepo } from '../../ports.ts';
 import { json, type Db } from './db.ts';
@@ -73,16 +73,16 @@ export class PgSearches implements SearchRepo {
       : null;
   }
 
-  async permitsScans(jobId: string, userId: string, ids: string[]) {
+  async permitsScans(jobId: string, userId: string, ids: string[], field: LeakImageField = 'scans') {
     if (!isUuid(jobId) || !ids.length || !ids.every(isUuid)) return false;
     const r = await this.db.query(
       `SELECT 1 FROM search_jobs
        WHERE id = $1 AND user_id = $2 AND hidden_at IS NULL AND state = 'done'
          AND section IN ('attr', 'geo') AND NOT deep
          AND $3::text[] <@ ARRAY(
-           SELECT lower(s #>> '{}') FROM jsonb_path_query(result, '$.job.leaks[*].tuples[*].scans[*]'::jsonpath) AS s
+           SELECT lower(s #>> '{}') FROM jsonb_path_query(result, $4::jsonpath) AS s
          )`,
-      [jobId, userId, ids],
+      [jobId, userId, ids, `$.job.leaks[*].tuples[*].${field}[*]`],
     );
     return r.rowCount === 1;
   }

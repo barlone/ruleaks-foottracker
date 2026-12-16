@@ -5,14 +5,16 @@ import { ScanStoreError, type ScanMeta } from '../ports.ts';
 import { SCANS_PATH } from '../scan-files.ts';
 import { authedProcedure, scanProcedure, router } from '../trpc.ts';
 
-// Сканы документов ([scanstore-api]): uuid приходят в записях утечек (ключ scans), картинки — по /scans/<jobId>/<uuid>.
+// Сканы документов ([scanstore-api]): uuid приходят в записях утечек (ключ scans), картинки — по /scans/<jobId>/<uuid>;
+// фотографии ([photostore-api], ключ photos) — по /scans/<jobId>/photo/<uuid>, метаданных у них нет.
 
 /** Сколько запросов метаданных одновременно уходит в хранилище. */
 const META_CONCURRENCY = 4;
 
 export const scansRouter = router({
-  /** null — хранилище сканов выключено, бокс со сканами не показывается. */
-  config: authedProcedure.query(({ ctx }) => (ctx.deps.scans ? { imagePath: SCANS_PATH } : null)),
+  /** Какие хранилища включены; null — ни одного, бокс с картинками не показывается. */
+  config: authedProcedure.query(({ ctx: { deps } }) =>
+    deps.scans || deps.photos ? { imagePath: SCANS_PATH, scans: !!deps.scans, photos: !!deps.photos } : null),
 
   /** Тип документа, номер и владелец каждого скана; null — скана нет в хранилище. */
   meta: scanProcedure

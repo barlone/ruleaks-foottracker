@@ -1,6 +1,6 @@
 import {
   Award, BookUser, Briefcase, Building, CalendarPlus, Cake, Car, CarFront, CreditCard, Cross, FileText, Flag, Globe, Hash, HardHat,
-  IdCard, Info, Link, List, Mail, MapPin, MapPinned, Medal, MessageCircle, Network, Palette, Phone, RectangleEllipsis,
+  IdCard, Image, Info, Link, List, Mail, MapPin, MapPinned, Medal, MessageCircle, Network, Palette, Phone, RectangleEllipsis,
   ScanLine, School, Send, Shield, ThumbsUp, Type, User, type LucideIcon,
 } from 'lucide-react';
 import { deepField } from '@ft/shared';
@@ -47,8 +47,9 @@ export const ATTR_GLYPHS: Readonly<Record<string, LucideIcon>> = {
   ips: Globe,
   regdates: CalendarPlus,
   infos: Info,
-  // Сканы документов — не атрибут, но в фильтре и выборе второго шага стоят рядом с ними.
+  // Сканы документов и фотографии — не атрибут, но в фильтре и выборе второго шага стоят рядом с ними.
   scans: ScanLine,
+  photos: Image,
   // Вспомогательные типы колонок списка.
   text: Type,
   textlist: List,

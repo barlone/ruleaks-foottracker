@@ -333,7 +333,8 @@ for (const mode of ['memory', 'postgres']) {
 
     await t.test('scan permissions follow source, owner and history, never saved data or imports', async () => {
       const id = newId(), other = newId();
-      const response = (scan: string) => ({ job: { leaks: [{ tuples: [{}, { scans: [scan] }] }] } });
+      const photo = newId();
+      const response = (scan: string) => ({ job: { leaks: [{ tuples: [{}, { scans: [scan], photos: [photo] }] }] } });
       const data = { section: 'attr' as const, state: 'done' as const, kind: 'names', query: 'test', deep: false, params: {},
         candidates: null, error: null, result: response(id), startedAt: new Date().toISOString() };
       const job = await d.searches.create({ ...data, userId: owner, gatewayJobId: null, gatewayService: 'ruleaks' });
@@ -344,7 +345,7 @@ for (const mode of ['memory', 'postgres']) {
       const apiDeps: Deps = { ...d, soloUserId: null, scans: {
         image: async () => { hits++; return { status: 'not-modified', etag: null }; },
         meta: async () => { hits++; return null; },
-      } };
+      }, photos: { image: async () => ({ status: 'not-modified', etag: null }) } };
       registerScanFiles(app, apiDeps);
       await app.register(fastifyTRPCPlugin, { prefix: '/trpc', trpcOptions: { router: scansRouter, createContext: makeCreateContext(apiDeps) } });
       const request = async (who: string, expected: [number, number]) => {
@@ -353,6 +354,11 @@ for (const mode of ['memory', 'postgres']) {
         const image = await app.inject({ url: '/scans/' + job.id + '/' + id, cookies });
         assert.equal(image.statusCode, expected[0]);
         assert.match(String(image.headers['cache-control']), /no-store/);
+        // Фотографии — по своему адресу и своему списку uuid: скан за фотографию (и наоборот) не выдаётся.
+        const photoStatus = async (path: string) => (await app.inject({ url: '/scans/' + job.id + path, cookies })).statusCode;
+        assert.equal(await photoStatus('/photo/' + photo), expected[0]);
+        assert.equal(await photoStatus('/photo/' + id), 404);
+        assert.equal(await photoStatus('/' + photo), 404);
         const input = encodeURIComponent(JSON.stringify({ jobId: job.id, ids: [id] }));
         const meta = await app.inject({ url: '/trpc/meta?input=' + input, cookies });
         assert.equal(meta.statusCode, expected[1]);

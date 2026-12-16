@@ -3,18 +3,20 @@ import { Link } from '@tanstack/react-router';
 import * as RDialog from '@radix-ui/react-dialog';
 import clsx from 'clsx';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileImage, FolderPlus, RotateCcw, RotateCw, X } from 'lucide-react';
-import { MEDIA_FILE_MAX_BYTES, scanDoctypeLabel } from '@ft/shared';
+import { LEAK_IMAGE_LABELS, MEDIA_FILE_MAX_BYTES, PHOTOS_FIELD, SCANS_FIELD, scanDoctypeLabel, type LeakImageField } from '@ft/shared';
 import { Card, Spinner, Tag } from '../../components/ui.tsx';
 import { t, tn } from '../../lib/i18n.ts';
 import { imageDataUrl } from '../../lib/shotImage.ts';
 import { SaveScanDialog } from './SaveScanDialog.tsx';
-import type { FoundScans, Meta } from './foundScans.ts';
+import { imageKey, type FoundImage, type FoundScans, type Meta } from './foundScans.ts';
 
 // Сканы документов из результатов поиска ([scanstore-api]): в записи утечки ключ scans — uuid сканов,
 // картинку сервер отдаёт по /scans/<jobId>/<uuid> (scans.config.imagePath), подписи — из scans.meta.
+// Фотографии человека ([photostore-api], ключ photos) — в том же боксе и том же окне, по /scans/<jobId>/photo/<uuid>.
 
 /** Подпись типа документа на текущем языке (вызывать при отрисовке). */
 const doctypeLabel = (type: string | undefined) => t(scanDoctypeLabel(type));
+const imageLabel = (field: LeakImageField, meta: Meta | undefined) => (field === PHOTOS_FIELD ? t('Фотография') : doctypeLabel(meta?.doctype));
 
 /**
  * Версия адреса картинок (?v=): сервер параметр не читает, он только делает адрес новым для кэшей.
@@ -23,21 +25,31 @@ const doctypeLabel = (type: string | undefined) => t(scanDoctypeLabel(type));
  */
 const SCAN_URL_REV = 2;
 
-/** Бокс с превью сканов документов; клик открывает скан целиком. */
-export function ScansBox({ scans }: { scans: FoundScans }) {
-  const { groups, meta: metaData, path } = scans;
-  const all = useMemo(() => groups.flatMap((g) => g.ids.map((id) => ({ id, group: g }))), [groups]);
-  // Номер открытого скана в all. Новый результат поиска — новый бокс (key), окно закрывается само.
+/** Бокс с превью сканов документов и фотографий; клик открывает картинку целиком. shown — какие из них оставил фильтр «Атрибуты». */
+export function ScansBox({ scans, shown }: { scans: FoundScans; shown: (field: LeakImageField) => boolean }) {
+  const { meta: metaData, path } = scans;
+  const withPhotos = shown(PHOTOS_FIELD) && scans.counts.photos > 0;
+  const withScans = shown(SCANS_FIELD) && scans.counts.scans > 0;
+  const groups = useMemo(
+    () =>
+      scans.groups
+        .map((g) => ({ ...g, images: g.images.filter((x) => (x.field === PHOTOS_FIELD ? withPhotos : withScans)) }))
+        .filter((g) => g.images.length > 0),
+    [scans.groups, withPhotos, withScans],
+  );
+  const all = useMemo(() => groups.flatMap((g) => g.images.map((image) => ({ ...image, group: g }))), [groups]);
+  // Номер открытой картинки в all. Новый результат поиска — новый бокс (key), окно закрывается само.
   const [open, setOpen] = useState<number | null>(null);
 
   if (!all.length || !path) return null;
-  const src = (id: string) => `${path}/${id}?v=${SCAN_URL_REV}`;
-  const index = new Map(all.map((s, i) => [s.id, i]));
+  const src = (x: FoundImage) => `${path}/${x.field === PHOTOS_FIELD ? 'photo/' : ''}${x.id}?v=${SCAN_URL_REV}`;
+  const metaOf = (x: FoundImage) => (x.field === SCANS_FIELD ? metaData?.[x.id] : undefined);
+  const index = new Map(all.map((s, i) => [imageKey(s), i]));
   // Подпись группы нужна, только когда записей несколько.
   const titled = groups.length > 1;
 
   return (
-    <Card title={t('Сканы документов')} actions={<Tag tone="dim">{all.length}</Tag>}>
+    <Card title={t(withPhotos && withScans ? 'Фотографии и сканы документов' : LEAK_IMAGE_LABELS[withPhotos ? PHOTOS_FIELD : SCANS_FIELD])} actions={<Tag tone="dim">{all.length}</Tag>}>
       <div className="space-y-4">
         {groups.map((g) => (
           <div key={g.key}>
@@ -49,22 +61,23 @@ export function ScansBox({ scans }: { scans: FoundScans }) {
               </div>
             )}
             <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
-              {g.ids.map((id) => (
+              {g.images.map((x) => (
                 <ScanThumb
-                  key={id}
-                  src={src(id)}
-                  meta={metaData?.[id] ?? undefined}
-                  missing={metaData !== undefined && metaData[id] === null}
-                  onOpen={() => setOpen(index.get(id)!)}
+                  key={imageKey(x)}
+                  field={x.field}
+                  src={src(x)}
+                  meta={metaOf(x) ?? undefined}
+                  missing={metaOf(x) === null}
+                  onOpen={() => setOpen(index.get(imageKey(x))!)}
                 />
               ))}
             </div>
           </div>
         ))}
       </div>
-      {scans.metaError && <p className="mt-3 font-mono text-[11px] text-warn">{t('Не удалось получить описания сканов — показаны только изображения')}</p>}
+      {withScans && scans.metaError && <p className="mt-3 font-mono text-[11px] text-warn">{t('Не удалось получить описания сканов — показаны только изображения')}</p>}
       <ScanViewer
-        scans={all.map((s) => ({ id: s.id, src: src(s.id), meta: metaData?.[s.id] ?? undefined, person: s.group.person, leak: s.group.leak }))}
+        scans={all.map((s) => ({ id: s.id, field: s.field, src: src(s), meta: metaOf(s) ?? undefined, person: s.group.person, leak: s.group.leak }))}
         index={open}
         onIndex={setOpen}
       />
@@ -92,16 +105,17 @@ async function probeImage(src: string): Promise<string> {
   return cached === server ? server : t('сервер: {server}; кэш браузера: {cached}', { server, cached });
 }
 
-function ScanThumb({ src, meta, missing, onOpen }: { src: string; meta: Meta | undefined; missing: boolean; onOpen: () => void }) {
+function ScanThumb({ field, src, meta, missing, onOpen }: { field: LeakImageField; src: string; meta: Meta | undefined; missing: boolean; onOpen: () => void }) {
   const [state, setState] = useState<'loading' | 'ok' | 'error'>('loading');
   const [reason, setReason] = useState<string | null>(null);
+  const photo = field === PHOTOS_FIELD;
   const failed = missing || state === 'error';
   const onError = () => {
     setState('error');
     void probeImage(src).then((r) => {
       setReason(r);
       // i18n-ignore: сообщение в консоль разработчика
-      console.warn(`скан ${src} не загрузился: ${r}`);
+      console.warn(`картинка ${src} не загрузилась: ${r}`);
     });
   };
   return (
@@ -114,15 +128,18 @@ function ScanThumb({ src, meta, missing, onOpen }: { src: string; meta: Meta | u
         missing
           ? t('Скан не найден в хранилище')
           : failed
-            ? reason ? t('Не удалось загрузить изображение скана: {reason}', { reason }) : t('Не удалось загрузить изображение скана')
-            : t('Открыть скан')
+            ? photo
+              ? reason ? t('Не удалось загрузить фотографию: {reason}', { reason }) : t('Не удалось загрузить фотографию')
+              : reason ? t('Не удалось загрузить изображение скана: {reason}', { reason }) : t('Не удалось загрузить изображение скана')
+            : photo ? t('Открыть фотографию') : t('Открыть скан')
       }
       className={clsx(
         'group flex flex-col overflow-hidden rounded-lg border border-line bg-bg-soft text-left transition',
         failed ? 'cursor-default opacity-60' : 'cursor-zoom-in hover:border-mint/60 hover:shadow-glow-sm',
       )}
     >
-      <div className="relative grid h-36 place-items-center bg-bg">
+      {/* Явная строка сетки: иначе max-h-full не действует и вертикальная картинка закрывает подпись. */}
+      <div className="relative grid h-36 grid-rows-[minmax(0,1fr)] place-items-center bg-bg">
         {failed ? (
           <FileImage size={28} className="text-mute" />
         ) : (
@@ -130,7 +147,7 @@ function ScanThumb({ src, meta, missing, onOpen }: { src: string; meta: Meta | u
             {state === 'loading' && <Spinner className="absolute size-5" />}
             <img
               src={src}
-              alt={doctypeLabel(meta?.doctype)}
+              alt={imageLabel(field, meta)}
               loading="lazy"
               decoding="async"
               onLoad={() => setState('ok')}
@@ -141,7 +158,7 @@ function ScanThumb({ src, meta, missing, onOpen }: { src: string; meta: Meta | u
         )}
       </div>
       <div className="space-y-0.5 border-t border-line-soft px-2 py-1.5">
-        <div className="truncate font-mono text-[10px] uppercase tracking-wide text-mint">{meta ? doctypeLabel(meta.doctype) : failed ? t('Нет файла') : t('Скан')}</div>
+        <div className="truncate font-mono text-[10px] uppercase tracking-wide text-mint">{meta ? doctypeLabel(meta.doctype) : failed ? t('Нет файла') : photo ? t('Фотография') : t('Скан')}</div>
         {meta?.docnum && <div className="truncate font-mono text-[11px] text-dim">{meta.docnum}</div>}
         {reason && <div className="font-mono text-[10px] leading-tight break-words text-danger">{reason}</div>}
       </div>
@@ -151,6 +168,7 @@ function ScanThumb({ src, meta, missing, onOpen }: { src: string; meta: Meta | u
 
 interface ViewerScan {
   id: string;
+  field: LeakImageField;
   src: string;
   meta: Meta | undefined;
   person: string | null;
@@ -180,7 +198,7 @@ async function renderScan(src: string, deg: number, type: 'image/png' | 'image/j
 }
 
 /** Исходный файл скана (из кэша браузера). */
-const fetchScan = (src: string) => fetch(src).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(t('скан не загрузился ({status})', { status: r.status })))));
+const fetchScan = (src: string) => fetch(src).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(t('изображение не загрузилось ({status})', { status: r.status })))));
 
 const blobToDataUrl = (b: Blob) =>
   new Promise<string>((resolve, reject) => {
@@ -193,11 +211,11 @@ const blobToDataUrl = (b: Blob) =>
 /** Больше этого по большей стороне скан в досье уменьшается: пока нет S3, медиа досье хранятся в БД как data URL. */
 const MEDIA_MAX_SIDE = 2400;
 
-/** Имя файла скана: тип_номер.jpg (или uuid, если номера нет). */
-const scanFileName = (scan: ViewerScan) => `${scan.meta?.doctype ?? 'scan'}_${scan.meta?.docnum ?? scan.id}`.replace(/[^\p{L}\p{N}._-]+/gu, '_') + '.jpg';
+/** Имя файла: тип_номер.jpg (или uuid, если номера нет), у фотографии — photo_uuid.jpg. */
+const scanFileName = (scan: ViewerScan) => `${scan.meta?.doctype ?? (scan.field === PHOTOS_FIELD ? 'photo' : 'scan')}_${scan.meta?.docnum ?? scan.id}`.replace(/[^\p{L}\p{N}._-]+/gu, '_') + '.jpg';
 
 /**
- * Окно со сканом целиком: ←/→ — соседние сканы, Esc — закрыть. Поворот — на экране и в сохраняемом/копируемом
+ * Окно со сканом или фотографией целиком: ←/→ — соседние картинки (сканы и фотографии подряд, как в боксе), Esc — закрыть. Поворот — на экране и в сохраняемом/копируемом
  * изображении; без поворота сохраняется исходный файл как есть.
  */
 function ScanViewer({ scans, index, onIndex }: { scans: ViewerScan[]; index: number | null; onIndex: (i: number | null) => void }) {
@@ -294,7 +312,11 @@ function ScanViewer({ scans, index, onIndex }: { scans: ViewerScan[]; index: num
       <RDialog.Portal>
         <RDialog.Overlay className="fixed inset-0 z-40 bg-bg/85 backdrop-blur-sm" />
         <RDialog.Content
-          onOpenAutoFocus={(e) => e.preventDefault()}
+          // Фокус — на само окно, а не на первую кнопку: оставшись на превью, он не пускал бы сюда ←/→.
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            (e.currentTarget as HTMLElement).focus();
+          }}
           onKeyDown={(e) => {
             if (!e.currentTarget.contains(e.target as Node)) return;
             if (e.key === 'ArrowLeft') step(-1);
@@ -307,12 +329,13 @@ function ScanViewer({ scans, index, onIndex }: { scans: ViewerScan[]; index: num
           {scan && (
             <>
               <header className="flex items-center gap-3 border-b border-line bg-panel/90 px-4 py-2">
-                <RDialog.Title className="label-mono truncate">{doctypeLabel(m?.doctype)}</RDialog.Title>
+                <RDialog.Title className="label-mono truncate">{imageLabel(scan.field, m)}</RDialog.Title>
                 <RDialog.Description className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-dim">
                   {m?.docnum && <span className="text-text">{m.docnum}</span>}
                   {person && <span>{person}</span>}
                   {m?.personBday && <span>{m.personBday}</span>}
                   {m && m.width > 0 && <span className="text-mute">{m.width}×{m.height}</span>}
+                  {scan.field === PHOTOS_FIELD && natural && <span className="text-mute">{natural.w}×{natural.h}</span>}
                   <span className="text-mute">{scan.leak}</span>
                 </RDialog.Description>
                 {flash && (
@@ -362,7 +385,7 @@ function ScanViewer({ scans, index, onIndex }: { scans: ViewerScan[]; index: num
                 <img
                   key={scan.src}
                   src={scan.src}
-                  alt={doctypeLabel(m?.doctype)}
+                  alt={imageLabel(scan.field, m)}
                   onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
                   style={imgStyle}
                   className={clsx(
@@ -381,7 +404,8 @@ function ScanViewer({ scans, index, onIndex }: { scans: ViewerScan[]; index: num
                 open={saveOpen}
                 onOpenChange={setSaveOpen}
                 image={() => mediaDataUrl(scan)}
-                caption={[doctypeLabel(m?.doctype), m?.docnum].filter(Boolean).join(' ')}
+                field={scan.field}
+                caption={scan.field === PHOTOS_FIELD ? '' : [doctypeLabel(m?.doctype), m?.docnum].filter(Boolean).join(' ')}
                 personGuess={scan.person ?? m?.personName ?? ''}
                 scanId={scan.id}
                 leak={scan.leak}
@@ -416,7 +440,7 @@ function NavButton({ side, onClick }: { side: 'left' | 'right'; onClick: () => v
     <button
       type="button"
       onClick={onClick}
-      title={side === 'left' ? t('Предыдущий скан (←)') : t('Следующий скан (→)')}
+      title={side === 'left' ? t('Предыдущее изображение (←)') : t('Следующее изображение (→)')}
       className={clsx(
         'absolute top-1/2 grid size-10 -translate-y-1/2 cursor-pointer place-items-center rounded-full border border-line bg-panel/80 text-dim transition hover:border-mint hover:text-mint',
         side === 'left' ? 'left-4' : 'right-4',

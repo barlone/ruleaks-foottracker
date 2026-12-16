@@ -171,6 +171,14 @@ const SECTIONS = {
     token: str(),
     'timeout-sec': int(30, 1, 600),
   }),
+  'photostore-api': z.object({
+    /** false — фотографии из результатов поиска не показываются. */
+    enabled: bool(false),
+    url: str(),
+    /** api_token хранилища (Authorization: Bearer); в браузер не уходит. */
+    token: str(),
+    'timeout-sec': int(30, 1, 600),
+  }),
   workers: z.object({
     /**
      * Адрес шлюза, по которому к нему ходят воркеры (они работают вне сервера сайта). Пусто — [api] base-url;
@@ -317,6 +325,7 @@ const Schema = z.object({
   api: SECTIONS.api.prefault({}),
   'geo-search': SECTIONS['geo-search'].prefault({}),
   'scanstore-api': SECTIONS['scanstore-api'].prefault({}),
+  'photostore-api': SECTIONS['photostore-api'].prefault({}),
   workers: SECTIONS.workers.prefault({}),
   'vk-api': SECTIONS['vk-api'].prefault({}),
   'funstat-api': SECTIONS['funstat-api'].prefault({}),
@@ -393,6 +402,8 @@ export interface AppConfig {
   };
   /** scanstore-api-gate: картинки сканов документов (ключ scans в записях утечек). */
   scanstore: { enabled: boolean; url: string; token: string; timeoutMs: number };
+  /** photostore-api-gate: фотографии людей (ключ photos в записях утечек). */
+  photostore: { enabled: boolean; url: string; token: string; timeoutMs: number };
   /** Внешние воркеры длительных заданий. gatewayUrl — адрес шлюза для них. */
   workers: { enabled: boolean; gatewayUrl: string };
   /** API VK: проверка нативных токенов в разделе администратора. */
@@ -601,6 +612,12 @@ export function loadConfig(): AppConfig {
       token: c['scanstore-api'].token,
       timeoutMs: c['scanstore-api']['timeout-sec'] * 1000,
     },
+    photostore: {
+      enabled: c['photostore-api'].enabled,
+      url: c['photostore-api'].url.replace(/\/+$/, ''),
+      token: c['photostore-api'].token,
+      timeoutMs: c['photostore-api']['timeout-sec'] * 1000,
+    },
     workers: {
       enabled: c.config.workers,
       gatewayUrl: (c.workers['gateway-url'].trim() || c.api['base-url']).replace(/\/+$/, ''),
@@ -728,6 +745,10 @@ function validate(cfg: AppConfig) {
     if (!isUrl(cfg.scanstore.url)) missing.push('[scanstore-api] url');
     if (!cfg.scanstore.token) missing.push('[scanstore-api] token');
   }
+  if (cfg.photostore.enabled) {
+    if (!isUrl(cfg.photostore.url)) missing.push('[photostore-api] url');
+    if (!cfg.photostore.token) missing.push('[photostore-api] token');
+  }
   if (!isUrl(cfg.vk.apiUrl)) missing.push('[vk-api] api-url (https://api.vk.com)');
   if (!isUrl(cfg.funstat.apiUrl)) missing.push('[funstat-api] api-url (https://funstat.info)');
   if (cfg.google.enabled && cfg.google.reverseGeocodeUrl && !isUrl(cfg.google.reverseGeocodeUrl)) missing.push('[google-search] reverse-geocode (https-адрес Nominatim или пусто)');
@@ -821,6 +842,7 @@ export function describeConfig(cfg: AppConfig): string[] {
     `БД сайта:  ${dbLine(cfg.projectDb)}`,
     `API:       ${cfg.api.enabled ? `${cfg.api.baseUrl} (таймаут ${cfg.api.timeoutMs / 1000} с, интервал ${cfg.api.minIntervalMs} мс)` : 'выключено — имитация шлюза'}`,
     `сканы:     ${cfg.scanstore.enabled ? `${cfg.scanstore.url} (таймаут ${cfg.scanstore.timeoutMs / 1000} с)` : 'выключены'}`,
+    `фото:      ${cfg.photostore.enabled ? `${cfg.photostore.url} (таймаут ${cfg.photostore.timeoutMs / 1000} с)` : 'выключены'}`,
     `геопоиск:  ${!cfg.geo.enabled ? 'выключен' : cfg.geo.tiles === 'raster' ? `растровые тайлы ${new URL(cfg.geo.rasterUrl.replace(/[{}]/g, '')).host}` : `PMTiles ${cfg.geo.pmtiles}`}`,
     `страницы:  ${cfg.pages.enabled ? `поиск личных страниц (таймаут ${cfg.pages.timeoutMs / 1000} с, параллельно ${cfg.pages.concurrency})` : 'выключен'}`,
     `Google:    ${!cfg.google.enabled ? 'выключен' : `${cfg.google.masterToken ? 'поиск по Google' : 'Gaia ID, Drive — имитация (нет мастер-токена); Wi-Fi и Asset Links — настоящие'} (таймаут ${cfg.google.timeoutMs / 1000} с, пауза ${cfg.google.minIntervalMs / 1000} с, адрес Wi-Fi: ${cfg.google.reverseGeocodeUrl || 'не определяется'})`}`,

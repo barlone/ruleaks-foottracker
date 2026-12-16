@@ -1,5 +1,5 @@
 import {
-  LEAK_FIELDS, SCANS_FIELD, STEP2_SOURCES, findKind, normalizeQuery, searchParams, step2Queries,
+  LEAK_FIELDS, PHOTOS_FIELD, SCANS_FIELD, STEP2_SOURCES, findKind, normalizeQuery, searchParams, step2Queries,
   type LeakCard, type LeakField, type Step2Info, type Step2Query,
 } from '@ft/shared';
 import { alert, errorLine } from '../alerting.ts';
@@ -34,7 +34,7 @@ export const step2Of = (result: unknown): Step2Info | null => (result as Partial
 /**
  * Ответ поиска второго шага → в записи первого шага, где есть его идентификатор. Значение, которое в записи уже
  * есть (своё или найденное раньше), не повторяется — у найденного раньше дописывается ещё один «найден по».
- * Сканы — прямо в scans записи (у них нет подписи атрибута). Возвращает число добавленных значений.
+ * Сканы и фотографии — прямо в scans и photos записи (у них нет подписи атрибута). Возвращает число добавленных значений.
  */
 export function step2Merge(leaks: LeakCard[], q: Pick<Step2Query, 'kind' | 'value'>, found: LeakCard[], fields: Set<string>): number {
   const src = STEP2_SOURCES.find((s) => s.kind === q.kind);
@@ -56,10 +56,10 @@ export function step2Merge(leaks: LeakCard[], q: Pick<Step2Query, 'kind' | 'valu
     };
     for (const ft of values) {
       for (const f of FIELDS) if (fields.has(f)) for (const v of ft[f] ?? []) add(f, v);
-      if (fields.has(SCANS_FIELD)) {
-        for (const id of ft.scans ?? []) {
-          if (t.scans?.includes(id)) continue;
-          (t.scans ??= []).push(id);
+      for (const f of [SCANS_FIELD, PHOTOS_FIELD] as const) if (fields.has(f)) {
+        for (const id of ft[f] ?? []) {
+          if (t[f]?.includes(id)) continue;
+          (t[f] ??= []).push(id);
           added++;
         }
       }

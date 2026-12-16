@@ -69,7 +69,8 @@ const RE = {
   pasp: /^\d{10}$/,
   fpasp: /^\d{2}[-\s]?\d{7}$/,
   bsvid: /^[IVXLCDM]{1,4}[\s-]?[A-ZА-ЯЁ]{2}\d{6}$/i,
-  milpn: /^[A-Za-zА-ЯЁа-яё][-\s]?\d{6}$/,
+  // Серия — одна или две буквы («Х-136096», «МТ-128298»); с двумя разделитель обязателен: «АВ123477» — номер прицепа.
+  milpn: /^(?:[A-Za-zА-ЯЁа-яё][-\s]?|[A-Za-zА-ЯЁа-яё]{2}[-\s])\d{6}$/,
   link: /^https?:\/\/\S+/,
   // Ссылки на соцсети без схемы — удобство сайта (в боте только http(s)://).
   linkBare: /^(www\.)?(vk\.com|ok\.ru|t\.me|instagram\.com|facebook\.com)\/\S+/i,
@@ -349,8 +350,7 @@ export function normalizeQuery(kind: string, raw: string): string {
     case 'milpn': {
       let m = v.toUpperCase().replace(/\s+/g, '').replace(/[–—]/g, '-');
       if (m.startsWith('X')) m = `Х${m.slice(1)}`; // i18n-ignore: кириллическая буква номера
-      if (!m.includes('-') && /^\p{L}\d+$/u.test(m)) m = `${m[0]}-${m.slice(1)}`;
-      return m;
+      return m.replace(/^(\p{L}{1,2})(\d+)$/u, '$1-$2');
     }
     case 'link':
       return v.replace(/\/+$/, '');
@@ -412,6 +412,8 @@ export type LeakTuple = {
   tuple: number;
   /** uuid сканов документов человека в хранилище scanstore (не атрибут: показываются картинками). */
   scans?: string[];
+  /** uuid фотографий человека в хранилище photostore (показываются вместе со сканами). */
+  photos?: string[];
   /** Значения, найденные дополнительным поиском вторым шагом по идентификаторам этой записи (не от шлюза). */
   step2?: Step2Value[];
 } & Partial<Record<LeakField, string[]>>;
@@ -538,9 +540,9 @@ export interface SavedValueRef {
   step2?: boolean;
 }
 
-/** В записи есть что показать: значения, найденное вторым шагом или сканы. */
+/** В записи есть что показать: значения, найденное вторым шагом, сканы или фотографии. */
 export const tupleLive = (t: LeakTuple): boolean =>
-  !!t.step2?.length || !!t.scans?.length || (Object.keys(LEAK_FIELDS) as LeakField[]).some((f) => t[f]?.length);
+  !!t.step2?.length || !!t.scans?.length || !!t.photos?.length || (Object.keys(LEAK_FIELDS) as LeakField[]).some((f) => t[f]?.length);
 
 /** В утечке остались непустые записи (после правок сохранённых данных может не остаться ни одной). */
 export const leakLive = (card: LeakCard): boolean => !!card.tuples?.some(tupleLive);
@@ -737,7 +739,7 @@ export const STEP2_SOURCES = [
   { field: 'phones', kind: 'phone', by: 'телефону', ok: (v: string) => RE.phone.test(v) },
   { field: 'emails', kind: 'email', by: 'email', ok: (v: string) => RE.email.test(v) },
   { field: 'tgids', kind: 'tgid', by: 'Telegram ID', ok: (v: string) => RE.tgid.test(v) },
-  { field: 'milpns', kind: 'milpn', by: 'личному номеру', ok: (v: string, raw: string) => RE.milpn.test(raw.trim()) || /^\p{L}-\d{6}$/u.test(v) },
+  { field: 'milpns', kind: 'milpn', by: 'личному номеру', ok: (v: string, raw: string) => RE.milpn.test(raw.trim()) || /^\p{L}{1,2}-\d{6}$/u.test(v) },
   { field: 'weblinks', kind: 'link', by: 'ссылке', ok: (v: string) => RE.link.test(v) || RE.linkBare.test(v) },
 ] as const satisfies readonly { field: LeakField; kind: SearchKindId; by: string; ok: (v: string, raw: string) => boolean }[];
 
@@ -746,7 +748,7 @@ export const STEP2_KINDS: Step2Kind[] = STEP2_SOURCES.map((s) => s.kind);
 
 /** Значение второго шага в записи первого: поле, значение и по каким её идентификаторам найдено. */
 export interface Step2Value {
-  /** Поле LEAK_FIELDS (сканы второго шага дописываются прямо в scans записи). */
+  /** Поле LEAK_FIELDS (сканы и фотографии второго шага дописываются прямо в scans и photos записи). */
   f: LeakField;
   v: string;
   by: SearchKindId[];
@@ -762,9 +764,16 @@ export const STEP2_MAX_SEARCHES = 30;
 
 /** Ключ сканов документов среди атрибутов (фильтр результата, выбор для второго шага). */
 export const SCANS_FIELD = 'scans';
+/** Ключ фотографий человека там же. */
+export const PHOTOS_FIELD = 'photos';
+/** Картинки записи утечки: у каждой — своё хранилище (scanstore, photostore). */
+export type LeakImageField = typeof SCANS_FIELD | typeof PHOTOS_FIELD;
+/** Подписи картинок в фильтре атрибутов, окне выгрузки и отчётах. */
+export const LEAK_IMAGE_LABELS: Record<LeakImageField, string> = { scans: 'Сканы документов', photos: 'Фотографии' };
+export const isLeakImageField = (f: string): f is LeakImageField => f === SCANS_FIELD || f === PHOTOS_FIELD;
 
-/** Что можно отобрать из записей второго шага: атрибуты записи и сканы документов. */
-export const STEP2_FIELDS: string[] = [...Object.keys(LEAK_FIELDS), SCANS_FIELD];
+/** Что можно отобрать из записей второго шага: атрибуты записи, сканы документов и фотографии. */
+export const STEP2_FIELDS: string[] = [...Object.keys(LEAK_FIELDS), SCANS_FIELD, PHOTOS_FIELD];
 
 export interface Step2Query {
   kind: SearchKindId;

@@ -280,7 +280,7 @@ const AttrExportPick = {
   jobId: z.string(),
   /** Только отмеченные значения — ключи «поле:значение» (как отметки на странице); нет — все. */
   only: z.array(z.string().max(8192)).max(50_000).optional(),
-  /** Только эти атрибуты (фильтр «Атрибуты» на странице; 'scans' — сканы документов); нет — все. */
+  /** Только эти атрибуты (фильтр «Атрибуты» на странице; 'scans' — сканы документов, 'photos' — фотографии); нет — все. */
   fields: z.array(z.string().max(64)).max(100).optional(),
   timeZone: z.string().max(64).default('UTC'),
 };
@@ -300,6 +300,8 @@ export const AttrPdfRequest = z.object({
     copying: z.boolean(),
     /** Сканы документов картинками (как бокс «Сканы документов»). */
     scans: z.boolean(),
+    /** Фотографии человека — в том же разделе отчёта, что и сканы. */
+    photos: z.boolean().default(false),
     landscape: z.boolean(),
     /** Текст водяного знака по диагонали каждой страницы; пусто — без него. */
     watermark: z.string().trim().max(60),
@@ -314,7 +316,7 @@ export const AttrXlsxRequest = z.object({
   layout: z.enum(XLSX_LAYOUTS),
 });
 
-/** Сканов в одном PDF не больше: каждый — картинка в сотни КБ из хранилища. */
+/** Сканов и фотографий (вместе) в одном PDF не больше: каждая — картинка в сотни КБ из хранилища. */
 export const ATTR_PDF_SCANS_MAX = 100;
 
 export type AttrPdfRequest = z.infer<typeof AttrPdfRequest>;

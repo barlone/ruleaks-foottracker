@@ -1,20 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
-import { newId } from '@ft/shared';
+import { PHOTOS_FIELD, newId, type LeakImageField } from '@ft/shared';
 import { Button, Dialog, Field, Input, Segmented, Select } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { t, tc } from '../../lib/i18n.ts';
+import { PHOTO_ALBUM } from '../dossiers/labels.ts';
 
 /** Альбом раздела «Медиа» досье, куда по умолчанию попадают сканы (хранимое имя альбома — не переводится). */
 const SCANS_ALBUM = 'Сканы документов'; // i18n-ignore
 
 /**
- * Сохранение скана документа в раздел «Медиа» досье (существующего или нового досье персоны).
+ * Сохранение скана документа в раздел «Медиа» досье (существующего или нового досье персоны); фотография по умолчанию
+ * идёт в альбом «Фото персоны» — к фото досье.
  * Файлового хранилища пока нет: картинка уходит в элемент media как data URL — так же, как фото, загруженные в досье.
  */
 export function SaveScanDialog({
-  open, onOpenChange, image, caption: defaultCaption, personGuess, scanId, leak, lastDossierId, onSaved,
+  field, open, onOpenChange, image, caption: defaultCaption, personGuess, scanId, leak, lastDossierId, onSaved,
 }: {
+  field: LeakImageField;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   /** Картинка скана (с текущим поворотом) как data URL. */
@@ -36,7 +39,9 @@ export function SaveScanDialog({
   const [dossierId, setDossierId] = useState('');
   const [title, setTitle] = useState('');
   const [caption, setCaption] = useState('');
-  const [album, setAlbum] = useState(SCANS_ALBUM);
+  const photo = field === PHOTOS_FIELD;
+  const defaultAlbum = photo ? PHOTO_ALBUM : SCANS_ALBUM;
+  const [album, setAlbum] = useState(defaultAlbum);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Новое досье, созданное этим окном: если скан в него не лёг (лимит медиа, сбой), повтор идёт в него же,
@@ -49,10 +54,10 @@ export function SaveScanDialog({
     setDossierId(lastDossierId);
     setTitle('');
     setCaption(defaultCaption);
-    setAlbum(SCANS_ALBUM);
+    setAlbum(defaultAlbum);
     setError(null);
     created.current = null;
-  }, [open, lastDossierId, defaultCaption]);
+  }, [open, lastDossierId, defaultCaption, defaultAlbum]);
   // Сохранённое досье могли удалить или отозвать доступ — тогда выбор пустой.
   const selected = editable.some((d) => d.id === dossierId) ? dossierId : '';
 
@@ -78,8 +83,8 @@ export function SaveScanDialog({
           url,
           caption: caption.trim() || undefined,
           album: album.trim() || undefined,
-          // Скан самого документа — первичный источник; ref — uuid в хранилище scanstore, note — утечка.
-          source: { kind: 'document', ref: `scanstore:${scanId}`, note: leak, reliability: 'B', credibility: '2', capturedAt: new Date().toISOString() },
+          // Скан самого документа — первичный источник; ref — uuid в хранилище (scanstore, photostore), note — утечка.
+          source: { kind: 'document', ref: `${photo ? 'photostore' : 'scanstore'}:${scanId}`, note: leak, reliability: 'B', credibility: '2', capturedAt: new Date().toISOString() },
         },
       });
       await utils.dossiers.invalidate();
@@ -93,7 +98,7 @@ export function SaveScanDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={t('Сохранить скан в досье')} stacked>
+    <Dialog open={open} onOpenChange={onOpenChange} title={photo ? t('Сохранить фотографию в досье') : t('Сохранить скан в досье')} stacked>
       <div className="space-y-4">
         <Segmented value={mode} onChange={setMode} options={[{ value: 'existing', label: t('В существующее') }, { value: 'new', label: t('Новое досье') }]} />
         {mode === 'existing' ? (

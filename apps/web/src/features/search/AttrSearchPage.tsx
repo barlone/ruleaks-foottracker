@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { ArrowLeft, Check, Expand, ListOrdered, MousePointerClick, ChevronDown, ChevronUp, CornerDownRight, FileSpreadsheet, FileText, Filter, Layers, List, ListChecks, MapPin, Network, Save, Search as SearchIcon, SearchCheck, ShieldCheck, Undo2, Zap } from 'lucide-react';
 import {
-  FIELD_TO_KIND, SCANS_FIELD, STEP2_FIELDS, STEP2_KINDS, STEP2_MAX_SEARCHES, STEP2_SOURCES, attrCopyValue, attrDisplayValue, deepField, parseGeoloc, LEAK_FIELDS, SEARCH_KINDS, detectKinds,
+  FIELD_TO_KIND, LEAK_IMAGE_LABELS, PHOTOS_FIELD, SCANS_FIELD, isLeakImageField, STEP2_FIELDS, STEP2_KINDS, STEP2_MAX_SEARCHES, STEP2_SOURCES, attrCopyValue, attrDisplayValue, deepField, parseGeoloc, LEAK_FIELDS, SEARCH_KINDS, detectKinds,
   isUkrainianPhone, leakLive, parseNameQuery, withNameAddr, removeSavedValues, restoreSavedValues, step2ByText, step2Summary, tupleLive, type DeepRow, type LeakCard, type LeakField, type LeakTuple, type SavedValueRestore, type Step2Info,
 } from '@ft/shared';
 import { Button, Card, ConfirmDeleteBtn, CopyButton, Empty, Input, Spinner, Tag } from '../../components/ui.tsx';
@@ -340,7 +340,7 @@ export function JobView({
       void utils.search.job.invalidate({ id });
     },
   });
-  // Сканы — до ранних return: хуки. Ссылка на leaks стабильна между опросами (structural sharing react-query).
+  // Сканы и фотографии — до ранних return: хуки. Ссылка на leaks стабильна между опросами (structural sharing react-query).
   const scanLeaks = job?.state === 'done' && !job.deep ? ((job.result as { job?: { leaks?: LeakCard[] } } | null)?.job?.leaks ?? null) : null;
   const scans = useFoundScans(job?.id, scanLeaks);
   // Фильтр по найденным атрибутам: пусто — показывать всё.
@@ -420,8 +420,8 @@ export function JobView({
     const n = (t[f]?.length ?? 0) + (t.step2?.filter((x) => x.f === f).length ?? 0);
     if (n) counts.set(f, (counts.get(f) ?? 0) + n);
   }
-  // Сканы документов — не атрибут, а картинки (отдельный бокс), но в фильтре включаются так же.
-  if (scans.count) counts.set(SCANS_FIELD, scans.count);
+  // Фотографии и сканы документов — не атрибут, а картинки (общий отдельный бокс), но в фильтре включаются так же.
+  for (const f of [PHOTOS_FIELD, SCANS_FIELD] as const) if (scans.counts[f]) counts.set(f, scans.counts[f]);
   const fieldOrder = Object.keys(LEAK_FIELDS);
   const found = [...counts.keys()].sort((a, b) => (fieldOrder.indexOf(a) + 1 || 999) - (fieldOrder.indexOf(b) + 1 || 999));
   const active = new Set([...fields].filter((f) => counts.has(f)));
@@ -524,7 +524,7 @@ export function JobView({
 
       {!job.deep && shown('geolocs') && counts.has('geolocs') && <FoundGeoMap leaks={leaks} />}
 
-      {scans.count > 0 && shown(SCANS_FIELD) && <ScansBox key={job.id} scans={scans} />}
+      <ScansBox key={job.id} scans={scans} shown={shown} />
 
       {asGraph ? (
         <Suspense fallback={<Empty><Spinner /></Empty>}>
@@ -631,7 +631,7 @@ export function JobView({
         job={job}
         selected={[...selected.keys()]}
         fields={[...active]}
-        scans={scans.count}
+        images={scans.counts}
         open={exportOpen}
         onOpenChange={setExportOpen}
       />
@@ -790,7 +790,7 @@ function scanDate(infos: string[]): string | null {
 const dateKey = (d: string) => d.split('.').reverse().join('');
 
 /** Подпись атрибута на текущем языке (вызывать при отрисовке). */
-const fieldLabel = (f: string) => (f === SCANS_FIELD ? t('Сканы документов') : t(LEAK_FIELDS[f as LeakField] ?? f));
+const fieldLabel = (f: string) => (isLeakImageField(f) ? t(LEAK_IMAGE_LABELS[f]) : t(LEAK_FIELDS[f as LeakField] ?? f));
 
 /** Ошибки поисков второго шага — подсказкой к его итогу. */
 function step2Errors(info: Step2Info): string | undefined {

@@ -117,11 +117,11 @@ export class MemorySearches implements SearchRepo {
     const s = this.map.get(id);
     return s && s.userId === userId ? clone({ ...s, savedResult: s.savedResult ?? null, saved: s.savedResult != null || undefined }) : null;
   }
-  async permitsScans(jobId: string, userId: string, ids: string[]) {
+  async permitsScans(jobId: string, userId: string, ids: string[], field: import('@ft/shared').LeakImageField = 'scans') {
     const job = this.map.get(jobId);
     if (!job || job.userId !== userId || job.hidden || job.state !== 'done' || job.deep || !['attr', 'geo'].includes(job.section)) return false;
     const leaks = (job.result as { job?: { leaks?: import('@ft/shared').LeakCard[] } } | null)?.job?.leaks ?? [];
-    const allowed = new Set(leaks.flatMap((c) => (c.tuples ?? []).flatMap((t) => (t.scans ?? []).map((s) => s.toLowerCase()))));
+    const allowed = new Set(leaks.flatMap((c) => (c.tuples ?? []).flatMap((t) => (t[field] ?? []).map((s) => s.toLowerCase()))));
     return ids.length > 0 && ids.every((id) => allowed.has(id));
   }
 

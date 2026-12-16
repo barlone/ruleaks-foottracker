@@ -1,7 +1,7 @@
 // Порты (интерфейсы) сервера. Роутеры зависят только от них; реализации выбирает src/deps.ts
 // по флагам enabled в config.ini: adapters/memory (демо), adapters/postgres, adapters/http.
 // actorId — кто выполняет действие (created_by / granted_by в БД).
-import type { FunstatTokenView, VkTokenView } from '@ft/shared';
+import type { FunstatTokenView, LeakImageField, VkTokenView } from '@ft/shared';
 import type { FunstatCheck } from './funstat/request.ts';
 import type { FunstatPool } from './funstat/pool.ts';
 import type { VkCheck } from './vk/check.ts';
@@ -122,25 +122,35 @@ export interface ScanMeta {
   height: number;
 }
 
-/** Картинка скана: тело потоком и заголовки для кэша браузера. notModified — ответ на If-None-Match. */
+/** Картинка скана или фотография: тело потоком и заголовки для кэша браузера. notModified — ответ на If-None-Match. */
 export type ScanImage =
   | { status: 'ok'; body: ReadableStream<Uint8Array>; contentType: string; length: string | null; etag: string | null; lastModified: string | null }
   | { status: 'not-modified'; etag: string | null }
   | { status: 'not-found' };
 
-/** Хранилище сканов недоступно или ответило ошибкой (не «скана нет») — роутер отдаёт BAD_GATEWAY, /scans — 502. */
+/** Хранилище сканов или фотографий недоступно или ответило ошибкой (не «картинки нет») — роутер отдаёт BAD_GATEWAY, /scans — 502. */
 export class ScanStoreError extends Error {}
 
-/** scanstore-api-gate: uuid сканов приходят в записях утечек (ключ scans). */
-export interface ScanStore {
-  /** null — скана нет. */
-  meta(id: string): Promise<ScanMeta | null>;
+/** Хранилище картинок: общее у scanstore и photostore. */
+export interface ImageStore {
   /**
    * ifNoneMatch — ETag (sha256) из кэша браузера. If-Modified-Since не передаётся: в кэше под этим адресом может
    * лежать чужой ответ (index.html от прокси, пока /scans не проксировался), и по дате хранилище ответило бы 304 на него.
    */
   image(id: string, cond: { ifNoneMatch?: string }): Promise<ScanImage>;
 }
+
+/** scanstore-api-gate: uuid сканов приходят в записях утечек (ключ scans). */
+export interface ScanStore extends ImageStore {
+  /** null — скана нет. */
+  meta(id: string): Promise<ScanMeta | null>;
+}
+
+/**
+ * photostore-api-gate: uuid фотографий — ключ photos записей утечек. Метаданные не запрашиваются: подписей там нет
+ * (только размеры и векторы лиц), а двух одинаковых файлов хранилище не держит.
+ */
+export type PhotoStore = ImageStore;
 
 // ---------- Архивы страниц (служба RuLeaks.ArchiveBox) ----------
 
@@ -393,8 +403,11 @@ export interface SearchJobInternals {
 }
 
 export interface SearchRepo {
-  /** Только снимок ответа шлюза в собственной видимой истории. Импорт и правленая копия не выдают прав. */
-  permitsScans(jobId: string, userId: string, ids: string[]): Promise<boolean>;
+  /**
+   * Можно ли отдать сканы (field = 'photos' — фотографии) из результата этого поиска. Только снимок ответа шлюза
+   * в собственной видимой истории. Импорт и правленая копия не выдают прав.
+   */
+  permitsScans(jobId: string, userId: string, ids: string[], field?: LeakImageField): Promise<boolean>;
   create(job: Omit<SearchJob, 'id'> & SearchJobInternals): Promise<SearchJob>;
   /** savedResult — сохранённые для редактирования данные (правленая копия result); null — их нет. */
   get(id: string, userId: string): Promise<(SearchJob & SearchJobInternals & { savedResult: unknown }) | null>;
@@ -784,6 +797,8 @@ export interface Deps {
   gateway: SearchGateway;
   /** [scanstore-api] enabled = false — null: сканы не показываются. */
   scans: ScanStore | null;
+  /** [photostore-api] enabled = false — null: фотографии не показываются. */
+  photos: PhotoStore | null;
   /** [config] site-archive = false — null: архивов страниц нет. */
   siteArchive: SiteArchiver | null;
   /** Google Диск для архивов: есть вместе с siteArchive; без [google-drive] client-id — имитация. */

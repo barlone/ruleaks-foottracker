@@ -107,6 +107,8 @@ const en: Record<string, string> = {
   'Карта': 'Card',
   'Геолокация': 'Geolocation',
   '{coords} (радиус {r}м)': '{coords} (radius {r} m)',
+  // LEAK_IMAGE_LABELS
+  'Фотографии': 'Photos',
   // SCAN_DOCTYPES
   'Паспорт · прописка': 'Passport · registration',
   'Паспорт · разворот': 'Passport · spread',

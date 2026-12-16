@@ -1,6 +1,7 @@
 import type { Content, TableCell } from 'pdfmake/interfaces';
 import {
-  ATTR_PDF_SCANS_MAX, isUuid, scanDoctypeLabel, type AttrPdfRequest, type DeepRow, type LeakCard, type LeakTuple, type SearchJob,
+  ATTR_PDF_SCANS_MAX, PHOTOS_FIELD, SCANS_FIELD, isUuid, scanDoctypeLabel,
+  type AttrPdfRequest, type DeepRow, type LeakCard, type LeakImageField, type LeakTuple, type SearchJob,
 } from '@ft/shared';
 import { FIELD_ORDER, fieldLabel, headerRows, pickAttr, sectionTitle, shownValue, step2Label } from '../export/attrPick.ts';
 import type { Deps, ScanMeta } from '../ports.ts';
@@ -13,8 +14,8 @@ import { MINT } from './theme.ts';
 
 // PDF-отчёт по результату поиска по атрибутам / геоданным — как страница результата: карточка на утечку,
 // в ней записи, разделённые чертой, в записи «АТРИБУТ значение» (в альбомной ориентации — в две колонки, как на
-// широком экране); у глубокого поиска — карточка на атрибут и «найдено через …». Сканы документов — картинками
-// из хранилища (сервер забирает их сам, как прокси /scans). Карты геолокаций нет — координаты остаются значениями.
+// широком экране); у глубокого поиска — карточка на атрибут и «найдено через …». Сканы документов и фотографии —
+// картинками из хранилищ (сервер забирает их сам, как прокси /scans). Карты геолокаций нет — координаты остаются значениями.
 
 /** Иконка «проверенная база» (lucide shield-check), как на странице. */
 const SHIELD = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${MINT}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>`;
@@ -116,56 +117,74 @@ function deepCards(rows: DeepRow[], byId: Map<number, DeepRow>): Content[] {
   }));
 }
 
-// ---------- Сканы документов ----------
+// ---------- Сканы документов и фотографии ----------
 
-interface ScanGroup { title: string; ids: string[] }
+interface LeakImage { field: LeakImageField; id: string }
+interface ImageGroup { title: string; images: LeakImage[] }
 
-/** Как на странице: сканы по записям, uuid и одинаковые файлы (sha256) не повторяются. */
-function scanGroups(leaks: LeakCard[], meta: Map<string, ScanMeta | null>): ScanGroup[] {
+/** Ключ картинки: хранилища разные, uuid в них независимы. */
+const imageKey = (x: LeakImage) => `${x.field}:${x.id}`;
+const leakIds = (t: LeakTuple, f: LeakImageField) => (t[f] ?? []).map((s) => s.toLowerCase()).filter(isUuid);
+
+/** Как на странице: картинки по записям (сначала фотографии), uuid и одинаковые файлы (sha256 скана) не повторяются. */
+function imageGroups(leaks: LeakCard[], fields: LeakImageField[], meta: Map<string, ScanMeta | null>): ImageGroup[] {
   const seenId = new Set<string>();
   const seenSha = new Set<string>();
-  const out: ScanGroup[] = [];
+  const out: ImageGroup[] = [];
   for (const card of leaks) for (const t of card.tuples ?? []) {
-    const ids = (t.scans ?? []).map((s) => s.toLowerCase()).filter((id) => {
-      if (!isUuid(id) || seenId.has(id)) return false;
-      seenId.add(id);
-      const sha = meta.get(id)?.sha256;
+    const images = fields.flatMap((field) => leakIds(t, field).map((id) => ({ field, id }))).filter((x) => {
+      if (seenId.has(imageKey(x))) return false;
+      seenId.add(imageKey(x));
+      const sha = x.field === SCANS_FIELD ? meta.get(x.id)?.sha256 : null;
       if (sha && seenSha.has(sha)) return false;
       if (sha) seenSha.add(sha);
       return true;
     });
-    if (ids.length) out.push({ title: [t.names?.[0], card.leak].filter(Boolean).join(' · '), ids });
+    if (images.length) out.push({ title: [t.names?.[0], card.leak].filter(Boolean).join(' · '), images });
   }
   return out;
 }
 
-/** Каждый id — по очереди из SCAN_CONCURRENCY потоков. */
-async function eachLimited(ids: string[], fn: (id: string) => Promise<void>) {
+/** Каждый элемент — по очереди из SCAN_CONCURRENCY потоков. */
+async function eachLimited<T>(list: T[], fn: (x: T) => Promise<void>) {
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(SCAN_CONCURRENCY, ids.length) }, async () => {
-    while (next < ids.length) await fn(ids[next++]!);
+  await Promise.all(Array.from({ length: Math.min(SCAN_CONCURRENCY, list.length) }, async () => {
+    while (next < list.length) await fn(list[next++]!);
   }));
 }
 
-async function scansSection(deps: Deps, userId: string, jobId: string, leaks: LeakCard[]): Promise<Content[]> {
-  const store = deps.scans;
-  const all = [...new Set(leaks.flatMap((c) => (c.tuples ?? []).flatMap((t) => (t.scans ?? []).map((s) => s.toLowerCase()))))].filter(isUuid);
-  if (!store || !all.length || !(await deps.searches.permitsScans(jobId, userId, all))) return [];
+async function imagesSection(deps: Deps, userId: string, jobId: string, leaks: LeakCard[], wanted: LeakImageField[]): Promise<Content[]> {
+  const idsOf = (f: LeakImageField) => [...new Set(leaks.flatMap((c) => (c.tuples ?? []).flatMap((t) => leakIds(t, f))))];
+  // Только включённые хранилища и только картинки, на которые у пользователя есть права.
+  const fields: LeakImageField[] = [];
+  for (const f of wanted) {
+    const ids = idsOf(f);
+    if (deps[f] && ids.length && (await deps.searches.permitsScans(jobId, userId, ids, f))) fields.push(f);
+  }
+  if (!fields.length) return [];
   const meta = new Map<string, ScanMeta | null>();
   const images = new Map<string, string>();
   const budget = new DocumentBudget();
   let failed = 0;
-  try {
-    await eachLimited(all, async (id) => void meta.set(id, await store.meta(id)));
-  } catch {
-    return [{ text: 'Сканы документов: хранилище сканов недоступно.', style: 'muted', margin: [0, 0, 0, 10] }];
-  }
-  const groups = scanGroups(leaks, meta);
-  const ids = groups.flatMap((g) => g.ids).slice(0, ATTR_PDF_SCANS_MAX);
-  const total = groups.reduce((n, g) => n + g.ids.length, 0);
-  await eachLimited(ids, async (id) => {
+  const unavailable: Content[] = [];
+  const scans = deps.scans;
+  if (scans && fields.includes(SCANS_FIELD)) {
     try {
-      const img = await store.image(id, {});
+      await eachLimited(idsOf(SCANS_FIELD), async (id) => void meta.set(id, await scans.meta(id)));
+    } catch {
+      // Фотографии лежат в другом хранилище — без сканов они всё равно попадут в отчёт.
+      fields.splice(fields.indexOf(SCANS_FIELD), 1);
+      unavailable.push({ text: 'Сканы документов: хранилище сканов недоступно.', style: 'muted', margin: [0, 0, 0, 10] });
+      if (!fields.length) return unavailable;
+    }
+  }
+  const groups = imageGroups(leaks, fields, meta);
+  const total = groups.reduce((n, g) => n + g.images.length, 0);
+  const taken = groups.flatMap((g) => g.images).slice(0, ATTR_PDF_SCANS_MAX);
+  const what = fields.length > 1 ? 'Фотографии и сканы документов' : fields[0] === PHOTOS_FIELD ? 'Фотографии' : 'Сканы документов';
+  await eachLimited(taken, async (x) => {
+    try {
+      const img = await deps[x.field]!.image(x.id, {});
       if (img.status !== 'ok') {
         failed++;
         return;
@@ -192,24 +211,24 @@ async function scansSection(deps: Deps, userId: string, jobId: string, leaks: Le
         failed++;
         return;
       }
-      images.set(id, `data:image/${kind};base64,${buf.toString('base64')}`);
+      images.set(imageKey(x), `data:image/${kind};base64,${buf.toString('base64')}`);
     } catch {
       failed++;
     }
   });
 
   const out: Content[] = [];
-  const cells = (list: string[]): Content[] => list.flatMap((id) => {
-    const src = images.get(id);
+  const cells = (list: LeakImage[]): Content[] => list.flatMap((x) => {
+    const src = images.get(imageKey(x));
     if (!src) return [];
-    const m = meta.get(id);
-    const caption = [scanDoctypeLabel(m?.doctype), m?.docnum].filter(Boolean).join(' ');
+    const m = x.field === SCANS_FIELD ? meta.get(x.id) : null;
+    const caption = x.field === PHOTOS_FIELD ? 'Фотография' : [scanDoctypeLabel(m?.doctype), m?.docnum].filter(Boolean).join(' ');
     return [{ stack: [{ image: src, fit: [160, 200] }, { text: clean(caption), style: 'small', margin: [0, 2, 0, 0] }], margin: [0, 0, 0, 8] } as Content];
   });
-  const head: Content = { text: `Сканы документов · ${total}`, style: 'h2', headlineLevel: 1 };
+  const head: Content = { text: `${what} · ${total}`, style: 'h2', headlineLevel: 1 };
   const titled = groups.length > 1;
   for (const g of groups) {
-    const list = cells(g.ids);
+    const list = cells(g.images);
     if (!list.length) continue;
     const rows: Content[] = [];
     for (let i = 0; i < list.length; i += 3) {
@@ -222,14 +241,14 @@ async function scansSection(deps: Deps, userId: string, jobId: string, leaks: Le
     out.push({ stack: [...(out.length ? [] : [head]), ...caption, rows[0]!], unbreakable: true }, ...rows.slice(1));
   }
   if (!out.length) out.push(head);
-  const skipped = total - ids.length;
+  const skipped = total - taken.length;
   const notes = [
-    skipped > 0 ? `в отчёт входят первые ${ids.length} из ${total} сканов` : '',
+    skipped > 0 ? `в отчёт входят первые ${taken.length} из ${total} изображений` : '',
     failed ? `не загружено: ${failed}` : '',
   ].filter(Boolean);
-  if (notes.length) out.push({ text: `Сканы документов: ${notes.join('; ')}.`, style: 'muted', margin: [0, 0, 0, 6] });
+  if (notes.length) out.push({ text: `${what}: ${notes.join('; ')}.`, style: 'muted', margin: [0, 0, 0, 6] });
   out.push({ text: '', margin: [0, 0, 0, 6] });
-  return out;
+  return [...unavailable, ...out];
 }
 
 // ---------- Отчёт ----------
@@ -241,7 +260,8 @@ export async function attrSearchPdf(deps: Deps, userId: string, job: SearchJob, 
   const title = `${sectionTitle(job)}: ${job.query}`;
 
   const body: Content[] = [{ text: clean(title), style: 'h1', margin: [0, 0, 0, 8] }];
-  if (o.scans) body.push(...(await scansSection(deps, userId, job.id, p.scanLeaks)));
+  const images = p.imageFields.filter((f) => o[f]);
+  if (images.length) body.push(...(await imagesSection(deps, userId, job.id, p.imageLeaks, images)));
   if (p.deep) body.push(...deepCards(p.rows, p.byId));
   else body.push(...p.leaks.map((c) => leakCard(c, o.landscape)));
   if (p.deep ? !p.rows.length : !p.leaks.length) body.push({ text: job.result ? 'Нет значений для выгрузки' : 'Ничего не найдено', style: 'muted' });

@@ -1,15 +1,17 @@
 import { Readable, Transform } from 'node:stream';
 import type { ReadableStream } from 'node:stream/web';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { isUuid } from '@ft/shared';
+import { isUuid, type LeakImageField } from '@ft/shared';
 import { config } from './config.ts';
-import { ScanStoreError, type Deps } from './ports.ts';
+import { ScanStoreError, type Deps, type ImageStore } from './ports.ts';
 import { sessionOf } from './trpc.ts';
 import { alert } from './alerting.ts';
 
 // Картинки сканов документов ([scanstore-api]): браузер берёт их по /scans/<jobId>/<uuid>, сервер проксирует запрос
 // в scanstore со своим токеном. Только вошедшим пользователям — как и сохранённые результаты поиска, откуда
 // берутся uuid (подписка не проверяется: при истёкшей сайт доступен на чтение).
+// Фотографии людей ([photostore-api]) — так же, по /scans/<jobId>/photo/<uuid>: под тем же префиксом, чтобы
+// обратному прокси не требовалось новое правило.
 // Каждый запрос пишется в лог одной строкой «scans <uuid> → <ответ> …»: по ней видно, дошёл ли запрос
 // до сервера, что ответило хранилище и сколько отдано браузеру.
 
@@ -23,13 +25,15 @@ function noSessionReason(req: FastifyRequest): string {
 }
 
 export function registerScanFiles(app: FastifyInstance, deps: Deps) {
-  const store = deps.scans;
-  if (!store) return;
+  if (deps.scans) imageRoute(app, deps, deps.scans, 'scans', `${SCANS_PATH}/:jobId/:id`);
+  if (deps.photos) imageRoute(app, deps, deps.photos, 'photos', `${SCANS_PATH}/:jobId/photo/:id`);
+}
 
-  app.get<{ Params: { jobId: string; id: string } }>(`${SCANS_PATH}/:jobId/:id`, async (req, reply) => {
+function imageRoute(app: FastifyInstance, deps: Deps, store: ImageStore, field: LeakImageField, path: string) {
+  app.get<{ Params: { jobId: string; id: string } }>(path, async (req, reply) => {
     const t0 = Date.now();
     const id = req.params.id.toLowerCase();
-    const log = (level: 'info' | 'warn', msg: string) => req.log[level](`scans ${id} → ${msg} · ${Date.now() - t0} мс`);
+    const log = (level: 'info' | 'warn', msg: string) => req.log[level](`${field} ${id} → ${msg} · ${Date.now() - t0} мс`);
 
     const { userId } = await sessionOf(deps, req);
     reply.header('Cache-Control', 'private, no-store');
@@ -37,7 +41,7 @@ export function registerScanFiles(app: FastifyInstance, deps: Deps) {
       log('warn', `401: ${noSessionReason(req)}`);
       return reply.code(401).send();
     }
-    if (!isUuid(id) || !(await deps.searches.permitsScans(req.params.jobId, userId, [id]))) {
+    if (!isUuid(id) || !(await deps.searches.permitsScans(req.params.jobId, userId, [id], field))) {
       log('warn', '404');
       return reply.code(404).send();
     }
@@ -49,11 +53,11 @@ export function registerScanFiles(app: FastifyInstance, deps: Deps) {
     } catch (e) {
       if (!(e instanceof ScanStoreError)) throw e;
       log('warn', `502: ${e.message}`);
-      alert('scanstore', `Хранилище сканов недоступно: ${e.message}`);
+      alert(field === 'photos' ? 'photostore' : 'scanstore', `Хранилище ${field === 'photos' ? 'фотографий' : 'сканов'} недоступно: ${e.message}`);
       return reply.code(502).send();
     }
     if (img.status === 'not-found') {
-      log('warn', '404: хранилище не знает этот скан');
+      log('warn', '404: хранилище не знает эту картинку');
       return reply.code(404).header('Cache-Control', 'no-store').send();
     }
     if (img.etag) reply.header('ETag', img.etag);

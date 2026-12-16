@@ -19,7 +19,7 @@ import { InternalBridge } from './adapters/internal.ts';
 import { PgUserAccess } from './adapters/postgres/access.ts';
 import { SoloBridge, soloApiToken } from './adapters/solo.ts';
 import { HttpGateway } from './adapters/http/gateway.ts';
-import { HttpScanStore } from './adapters/http/scanstore.ts';
+import { HttpPhotoStore, HttpScanStore } from './adapters/http/scanstore.ts';
 import { HttpSiteArchiver } from './adapters/http/archivebox.ts';
 import { DemoSiteArchiver } from './adapters/memory/archiver.ts';
 import { HttpDriveStorage } from './adapters/http/drive.ts';
@@ -58,6 +58,7 @@ import { LogNotifier } from './adapters/memory/notifier.ts';
 //                без [project-db] — имитация с демо-учётками (MemoryBotBridge);
 //   [api]        enabled → HttpGateway (реальный поиск), иначе имитация шлюза с вымышленными данными;
 //   [scanstore-api] enabled → HttpScanStore (картинки сканов документов из результатов поиска), иначе сканов нет;
+//   [photostore-api] enabled → HttpPhotoStore (фотографии людей оттуда же), иначе фотографий нет;
 //   [config]     site-archive → HttpSiteArchiver (служба RuLeaks.ArchiveBox; без [site-archive] api-key —
 //                DemoSiteArchiver), иначе архивов страниц нет;
 //   [project-db] enabled → PostgreSQL: пользователи, сессии, история поиска, досье, расследования, списки,
@@ -71,7 +72,7 @@ export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Pr
   if (cfg.auth.mode !== 'internal') {
     const { tgId, displayName } = cfg.auth.user;
     const { id } = await store.users.upsertByTgId({ tgId, displayName });
-    return { bot: new SoloBridge(soloApiToken(cfg.api)), notifier: null, soloUserId: id, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), funstat: new FunstatPool(store.funstatTokens, cfg.funstat, log), ...store };
+    return { bot: new SoloBridge(soloApiToken(cfg.api)), notifier: null, soloUserId: id, gateway: gateway(cfg), scans: scans(cfg), photos: photos(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), funstat: new FunstatPool(store.funstatTokens, cfg.funstat, log), ...store };
   }
 
   const devLogin = cfg.server.devLogin && cfg.server.loopback;
@@ -79,11 +80,12 @@ export async function createDeps(cfg: AppConfig, log: (msg: string) => void): Pr
   // Уведомления через бота-компаньона — очередь bot_notifications в базе сайта; без неё — только в журнал.
   const notifier: Deps['notifier'] = project ? project.notifier : new LogNotifier(log);
 
-  return { bot, notifier, soloUserId: null, gateway: gateway(cfg), scans: scans(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), funstat: new FunstatPool(store.funstatTokens, cfg.funstat, log), ...store };
+  return { bot, notifier, soloUserId: null, gateway: gateway(cfg), scans: scans(cfg), photos: photos(cfg), siteArchive: siteArchive(cfg), drive: drive(cfg, store), vk: new VkPool(store.vkTokens, cfg.vk, log), funstat: new FunstatPool(store.funstatTokens, cfg.funstat, log), ...store };
 }
 
 const gateway = (cfg: AppConfig) => (cfg.api.enabled ? new HttpGateway(cfg.api) : new MemoryGateway());
 const scans = (cfg: AppConfig) => (cfg.scanstore.enabled ? new HttpScanStore(cfg.scanstore) : null);
+const photos = (cfg: AppConfig) => (cfg.photostore.enabled ? new HttpPhotoStore(cfg.photostore) : null);
 // [config] site-archive: служба RuLeaks.ArchiveBox; без api-key — имитация с вымышленными файлами.
 const siteArchive = (cfg: AppConfig) =>
   !cfg.siteArchive.enabled ? null : cfg.siteArchive.apiKey ? new HttpSiteArchiver(cfg.siteArchive) : new DemoSiteArchiver();

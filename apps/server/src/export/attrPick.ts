@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import {
-  GEO_MODES, LEAK_FIELDS, SEARCH_KINDS, attrDisplayValue, deepField, leakLive, step2ByText, step2Summary, type Step2Info, type Step2Value,
-  type AttrPdfRequest, type DeepRow, type LeakCard, type LeakField, type LeakTuple, type SearchJob,
+  GEO_MODES, LEAK_FIELDS, LEAK_IMAGE_LABELS, PHOTOS_FIELD, SCANS_FIELD, isLeakImageField, SEARCH_KINDS, attrDisplayValue, deepField, leakLive, step2ByText, step2Summary, type Step2Info, type Step2Value,
+  type AttrPdfRequest, type DeepRow, type LeakCard, type LeakField, type LeakImageField, type LeakTuple, type SearchJob,
 } from '@ft/shared';
 import type { Deps } from '../ports.ts';
 
@@ -11,8 +11,6 @@ import type { Deps } from '../ports.ts';
 
 /** Поля записи — в порядке LEAK_FIELDS, как на странице. */
 export const FIELD_ORDER = Object.keys(LEAK_FIELDS) as LeakField[];
-/** Ключ сканов документов в фильтре атрибутов (как на странице). */
-export const SCANS_FIELD = 'scans';
 /** Подпись атрибута; имена глубокого поиска (name, for-pasp…) — как у полей простого. */
 export const fieldLabel = (f: string) => LEAK_FIELDS[deepField(f) as LeakField] ?? f;
 /** Подпись значения второго шага, как на странице: «ТЕЛЕФОН² (найден по паспорту)». */
@@ -27,8 +25,10 @@ export interface AttrPick {
   rows: DeepRow[];
   /** Все строки ответа по val_id — для «найдено через» (родитель может быть не отобран). */
   byId: Map<number, DeepRow>;
-  /** Сканы документов из исходного ответа (не отмечаются, поэтому только при выгрузке без отметок). */
-  scanLeaks: LeakCard[];
+  /** Исходный ответ — для сканов и фотографий (не отмечаются, поэтому только при выгрузке без отметок). */
+  imageLeaks: LeakCard[];
+  /** Какие картинки оставил фильтр «Атрибуты». */
+  imageFields: LeakImageField[];
   /** Итог поиска, как в строке над результатом. */
   summary: string;
   /** Что вошло в файл — для шапки. */
@@ -84,7 +84,7 @@ export function pickAttr(job: SearchJob, req: Pick<AttrPdfRequest, 'only' | 'fie
 
   const parts = [
     only ? `только отмеченные значения (${only.size})` : 'весь результат',
-    fields ? `атрибуты: ${[...fields].map((f) => (f === SCANS_FIELD ? 'Сканы документов' : fieldLabel(f))).join(', ')}` : '',
+    fields ? `атрибуты: ${[...fields].map((f) => (isLeakImageField(f) ? LEAK_IMAGE_LABELS[f] : fieldLabel(f))).join(', ')}` : '',
   ];
   return {
     job,
@@ -92,7 +92,8 @@ export function pickAttr(job: SearchJob, req: Pick<AttrPdfRequest, 'only' | 'fie
     leaks,
     rows,
     byId: new Map(allRows.map((r) => [r.val_id, r] as const)),
-    scanLeaks: !job.deep && !only && (!fields || fields.has(SCANS_FIELD)) ? allLeaks : [],
+    imageLeaks: !job.deep && !only ? allLeaks : [],
+    imageFields: ([PHOTOS_FIELD, SCANS_FIELD] as const).filter((f) => !fields || fields.has(f)),
     summary: job.deep ? `${liveRows.length} связанных значений` : `${allLeaks.filter(leakLive).length} утечек`,
     step2: step2 ? step2Summary(step2) : null,
     scope: parts.filter(Boolean).join('; '),

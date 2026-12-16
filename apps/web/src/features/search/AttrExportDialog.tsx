@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { FileSpreadsheet, FileText } from 'lucide-react';
-import { LEAK_FIELDS, type LeakField, type SearchSection } from '@ft/shared';
+import { LEAK_FIELDS, LEAK_IMAGE_LABELS, isLeakImageField, type LeakField, type LeakImageField, type SearchSection } from '@ft/shared';
 import { download } from '../../lib/download.ts';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { ProcessDialog } from '../../components/ProgressDialog.tsx';
@@ -19,8 +19,7 @@ type Format = 'pdf' | 'xlsx';
 type Printing = 'none' | 'low' | 'high';
 
 const MIME = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } as const;
-const SCANS_FIELD = 'scans';
-const fieldLabel = (f: string) => (f === SCANS_FIELD ? t('Сканы документов') : t(LEAK_FIELDS[f as LeakField] ?? f));
+const fieldLabel = (f: string) => (isLeakImageField(f) ? t(LEAK_IMAGE_LABELS[f]) : t(LEAK_FIELDS[f as LeakField] ?? f));
 
 /** Имя файла без запрещённых в Windows символов, как у остальных экспортов: «Название ГГГГ-ММ-ДД». */
 function defaultName(section: SearchSection, query: string): string {
@@ -52,7 +51,7 @@ function Check({ checked, onChange, children }: { checked: boolean; onChange: (v
 }
 
 export function AttrExportDialog({
-  format, job, selected, fields, scans, open, onOpenChange,
+  format, job, selected, fields, images, open, onOpenChange,
 }: {
   format: Format;
   job: { id: string; section: SearchSection; query: string };
@@ -60,8 +59,8 @@ export function AttrExportDialog({
   selected: string[];
   /** Включённый фильтр «Атрибуты»; пусто — фильтра нет. */
   fields: string[];
-  /** Сканов документов в результате (без дублей). */
-  scans: number;
+  /** Сканов документов и фотографий в результате (без дублей). */
+  images: Record<LeakImageField, number>;
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
@@ -80,6 +79,7 @@ export function AttrExportDialog({
   const [landscape, setLandscape] = useState(false);
   const [watermark, setWatermark] = useState('');
   const [withScans, setWithScans] = useState(true);
+  const [withPhotos, setWithPhotos] = useState(true);
 
   const client = trpc.useUtils().client;
   const process = useProcess();
@@ -96,8 +96,12 @@ export function AttrExportDialog({
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filter = useFilter && fields.length ? fields : undefined;
-  // Сканы не отмечаются: с отметками их в выгрузке нет; фильтр без сканов их тоже убирает.
-  const scansAvailable = format === 'pdf' && scans > 0 && !selected.length && (!filter || filter.includes(SCANS_FIELD));
+  // Картинки не отмечаются: с отметками их в выгрузке нет; фильтр без них их тоже убирает.
+  const available = (f: LeakImageField) => format === 'pdf' && images[f] > 0 && !selected.length && (!filter || filter.includes(f));
+  const scansAvailable = available('scans');
+  const photosAvailable = available('photos');
+  const addScans = scansAvailable && withScans;
+  const addPhotos = photosAvailable && withPhotos;
   const mismatch = format === 'pdf' && password !== repeat;
   const ext = `.${format}`;
   const fileName = (safeName(name.replace(new RegExp(`\\${ext}$`, 'i'), '')) || defaultName(job.section, job.query)) + ext;
@@ -118,9 +122,9 @@ export function AttrExportDialog({
             p.set({ status: t('Сервер собирает таблицу…') });
             return client.search.exportAttrXlsx.mutate({ ...pick, layout }, { signal: p.signal });
           }
-          p.set({ status: t('Сервер формирует отчёт…'), detail: scansAvailable && withScans ? t('Сканы документов загружаются из хранилища') : undefined });
+          p.set({ status: t('Сервер формирует отчёт…'), detail: addScans || addPhotos ? t('Изображения загружаются из хранилища') : undefined });
           return client.search.exportAttrPdf.mutate(
-            { ...pick, author, note, password, options: { printing, copying, scans: scansAvailable && withScans, landscape, watermark } },
+            { ...pick, author, note, password, options: { printing, copying, scans: addScans, photos: addPhotos, landscape, watermark } },
             { signal: p.signal },
           );
         },
@@ -230,7 +234,8 @@ export function AttrExportDialog({
                 />
               </div>
               <Check checked={copying} onChange={setCopying}>{t('Разрешить копирование текста')}</Check>
-              {scansAvailable && <Check checked={withScans} onChange={setWithScans}>{t('Сканы документов ({n})', { n: scans })}</Check>}
+              {photosAvailable && <Check checked={withPhotos} onChange={setWithPhotos}>{t('Фотографии ({n})', { n: images.photos })}</Check>}
+              {scansAvailable && <Check checked={withScans} onChange={setWithScans}>{t('Сканы документов ({n})', { n: images.scans })}</Check>}
             </div>
             <p className="text-xs leading-relaxed text-mute">
               {t('Пароль необязателен: с ним PDF шифруется (AES-256) и открывается только с паролем. Запрет печати и копирования выполняют программы просмотра (Acrobat, браузеры) — от снимка экрана он не защищает. В альбомной ориентации значения записи идут в две колонки, как на широком экране.')}

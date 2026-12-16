@@ -64,8 +64,6 @@ function stop() {
 function ensureWorker(): Worker {
   if (worker) return worker;
   const w = new Worker(new URL('./worker.ts', import.meta.url));
-  // Воркер не держит процесс: при остановке сервера ждать его не нужно.
-  w.unref();
   w.on('message', (m: WorkerResponse) => {
     const p = pending.get(m.id);
     if (!p) return;
@@ -88,6 +86,8 @@ function ensureWorker(): Worker {
     worker = null;
     if (pending.size) fail(new Error(`Сборка PDF прервана (поток завершился с кодом ${code})`));
   });
+  // Воркер не держит процесс: при остановке сервера ждать его не нужно. После подписок: 'message' включает это снова.
+  w.unref();
   worker = w;
   return w;
 }

@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "concurrently -n server,web -c green,cyan \"npm run dev -w @ft/server\" \"npm run dev -w @ft/web\"",
     "build": "npm run build -w @ft/web",
-    "test": "node --import tsx --test --test-concurrency=1 apps/server/tests/p1.test.ts apps/server/tests/p2.test.ts apps/server/tests/p3.test.ts apps/server/tests/p4.test.ts apps/server/tests/p5.test.ts apps/server/tests/funstat.test.ts apps/server/tests/trackings.test.ts",
+    "test": "node --import tsx --test --test-concurrency=1 apps/server/tests/p1.test.ts apps/server/tests/p2.test.ts apps/server/tests/p3.test.ts apps/server/tests/p4.test.ts apps/server/tests/p5.test.ts apps/server/tests/p6.test.ts apps/server/tests/funstat.test.ts apps/server/tests/trackings.test.ts",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "db": "npm run migrate -w @ft/db --",
     "password-hash": "node packages/config/src/password-hash.ts",

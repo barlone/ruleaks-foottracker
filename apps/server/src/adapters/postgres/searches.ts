@@ -150,9 +150,18 @@ export class PgSearches implements SearchRepo {
   }
 
   async clear(userId: string, section: SearchSection) {
-    const r = await this.db.query(`UPDATE search_jobs SET hidden_at = now(), saved = NULL WHERE user_id = $1 AND section = $2 AND hidden_at IS NULL`, [
-      userId, section,
-    ]);
-    return r.rowCount ?? 0;
+    // Запрос и найденное удаляются из базы, а не прячутся. Остаются только снимки, прикреплённые к досье: на них
+    // ссылается досье, из истории они лишь скрываются. Заодно уходит то, что прежние очистки только скрыли.
+    const r = await this.db.query<{ n: number }>(
+      `WITH gone AS (
+         DELETE FROM search_jobs WHERE user_id = $1 AND section = $2 AND NOT pinned RETURNING hidden_at
+       ), kept AS (
+         UPDATE search_jobs SET hidden_at = now(), saved = NULL
+         WHERE user_id = $1 AND section = $2 AND pinned AND hidden_at IS NULL RETURNING id
+       )
+       SELECT ((SELECT count(*) FROM gone WHERE hidden_at IS NULL) + (SELECT count(*) FROM kept))::int AS n`,
+      [userId, section],
+    );
+    return r.rows[0]!.n;
   }
 }

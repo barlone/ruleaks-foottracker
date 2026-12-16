@@ -281,6 +281,8 @@ UNIQUE, `descr`, `disabled`, `valid_to` date. Подписок нет: дейс�
   заранее не бронируется, поэтому отмена ничего не занимает, а правка лимита действует сразу. Запросы токена расходятся
   равномерно, через 1/X секунды, и в любую секунду их не больше X (отставание таймеров навёрстывается только в этих
   пределах).
+- *Проверка токена* администратором в очереди не стоит: она занимает место в лимите именно своего токена, иначе токен
+  на паузе задерживал бы запросы, для которых есть свободные. Пауза дольше 30 с — ответ «429» сразу.
 - *Отказы.* 401 — токен выходит из работы (запись в базу, алерт `funstat:token-out`), запрос уходит другому; 429 — пауза
   токену (`Retry-After` либо 1 с и дальше вдвое до 30 с); 403 неоднозначен — повторы через 1, 3 и 5 с, как в рабочей
   программе `D:\PyProjs\FunStatTgIdsMsgCnts`. Остальное, в том числе потерянный ответ, пул не повторяет: запрос мог быть
@@ -1170,7 +1172,10 @@ RuLeaks.ArchiveBox (форк ArchiveBox в том же LXC, `D:\PyProjs\RuLeaksA
   становится ссылкой на раздел этого досье внутри PDF, если он есть.
 - Граф расследования — SVG по сохранённым координатам узлов (`pdf/graph.ts`), стиль линии по достоверности, как в
   редакторе; факты нумеруются хронологически, связи и гипотезы ссылаются на их номера.
-- Снимков поиска в отчёте нет (нужное из них уже в атрибутах). Изображения — только data URL в JPEG, PNG или SVG;
+- Снимков поиска в отчёте нет (нужное из них уже в атрибутах). Изображения — только data URL: SVG, JPEG, PNG,
+  WebP, GIF, AVIF. Растровые перед вёрсткой проверяет и при нужде перекодирует `sharp` (`pdf/images.ts`,
+  `prepareImages`, в потоке вёрстки): pdfkit понимает только JPEG и PNG, а битый файл срывал бы весь отчёт. На месте
+  нечитаемой картинки — «[изображение не читается]»;
   внешние адреса и локальные файлы pdfmake открывать запрещено (`setUrlAccessPolicy` / `setLocalAccessPolicy`).
 - Пароль — штатное шифрование PDF (AES-256, PDF 1.7 ext 3); без пароля PDF не шифруется. Даты — в часовом поясе
   браузера, время постов — в UTC (как в интерфейсе).
@@ -1364,6 +1369,7 @@ dossiers(id, uid, owner_id, kind, title, summary_md, visibility, cover_media_id,
 dossier_members(group_id, member_id, role_label)             dossier_items(id, dossier_id, type, data jsonb, source jsonb, position, media_id)
 dossier_shares(dossier_id, user_id, role)                    media(id, owner_id, storage_key, sha256, exif)
 search_jobs(id, user_id, section, kind, query, params, state, result jsonb, saved jsonb, pinned, hidden_at)
+  -- «Очистить историю» удаляет строки; прикреплённые к досье (pinned) только скрываются (hidden_at)
 investigations(id, uid, owner_id, title, description_md, visibility, version, deleted_at, search_tsv)
 investigation_shares(investigation_id, user_id, role)
 graph_nodes(id, investigation_id, type, label, dossier_id, props, x, y)

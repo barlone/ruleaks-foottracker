@@ -5,7 +5,7 @@ import { FolderPlus, History, Mail } from 'lucide-react';
 import { EMAIL_PARTS, EMAIL_QUERY_MAX, GHUNT_URL, MOSINT_URL, emailQueryProblem, emailTypoFix, parseEmail, type EmailPartId } from '@ft/shared';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
 import { Button, Card, Empty, Input, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
-import { errorText } from '../../lib/errors.ts';
+import { errorText, isTransient } from '../../lib/errors.ts';
 import { ago } from '../../lib/format.ts';
 import { t, tx } from '../../lib/i18n.ts';
 import { toast } from '../../lib/toast.ts';
@@ -15,7 +15,7 @@ import { SearchLayout } from './common.tsx';
 import { EmailReportView } from './EmailReportView.tsx';
 import { reportLinks } from './emailSearch.ts';
 import { EmailRunContext } from './googleSearch.ts';
-import { useRunOnMount } from './job.ts';
+import { pollEvery, useRunOnMount } from './job.ts';
 import { BackToDossier } from './BackToDossier.tsx';
 
 // «Поиск по Email» — GHunt + MOSINT: сервер собирает отчёт по адресу (email.start), страница раз в секунду спрашивает
@@ -65,7 +65,7 @@ function EmailSearch({ config }: { config: NonNullable<RouterOutputs['email']['c
   const job = trpc.email.job.useQuery(
     { id: jobId ?? '' },
     // После ошибки (задание пропало — сервер перезапущен) прежние данные остаются в кэше: по ним опрос не продолжаем.
-    { enabled: !!jobId, refetchInterval: (q) => (!q.state.error && q.state.data?.state === 'running' ? 1000 : false), refetchIntervalInBackground: true },
+    { enabled: !!jobId, refetchInterval: (q) => pollEvery(q.state.error, q.state.data?.state === 'running', 1000), refetchIntervalInBackground: true },
   );
   const cancel = trpc.email.cancel.useMutation({
     onSuccess: () => void utils.email.job.invalidate({ id: jobId ?? '' }),
@@ -99,7 +99,7 @@ function EmailSearch({ config }: { config: NonNullable<RouterOutputs['email']['c
 
   useRunOnMount(() => run(params.q!), !!params.q, !!me.data?.access.active);
 
-  const running = !!jobId && !job.error && j?.state === 'running';
+  const running = !!jobId && (!job.error || isTransient(job.error)) && j?.state === 'running';
   const now = j?.parts.filter((p) => p.state === 'running').map((p) => (p.note ? `${t(PART_LABEL[p.id])}: ${tx(p.note)}` : t(PART_LABEL[p.id]))) ?? [];
   const available = EMAIL_PARTS.filter((p) => config.parts[p.id]);
 
@@ -195,7 +195,7 @@ function EmailSearch({ config }: { config: NonNullable<RouterOutputs['email']['c
 }
 
 function EmailHistory({ activeId, onOpen }: { activeId: string | null; onOpen: (id: string) => void }) {
-  const recent = trpc.email.recent.useQuery(undefined, { refetchInterval: (q) => (!q.state.error && q.state.data?.some((j) => j.state === 'running') ? 3000 : false) });
+  const recent = trpc.email.recent.useQuery(undefined, { refetchInterval: (q) => pollEvery(q.state.error, q.state.data?.some((j) => j.state === 'running'), 3000) });
   const items = recent.data ?? [];
   return (
     <Card title={<><History size={13} /> {t('История')}</>}>

@@ -111,13 +111,19 @@ const NAME_DATE_RE = /(?:^|[\s.,])((?:\d{2}|\*)[.\-/](?:\d{2}|\*)[.\-/](?:\d{4}|
 /** «+» перед буквой — начало уточнения («+7900…» — телефон, не уточнение). */
 const NAME_REFINE_RE = /(?:^|\s)\+(?=\p{L})/u;
 const NAME_ADDR_KEYS = ['адрес', 'addr', 'address']; // i18n-ignore: ключи уточнения
-const NAME_PART_RE = /^[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*$/; // i18n-ignore: регулярка
+/** Все буквы кириллицы, не только русские: «Іваненко», «Ґалаґан», «Әлия». */
+const CYR = '[\\u0400-\\u0481\\u048A-\\u052F]';
+/** Апостроф внутри имени: «Д'Артаньян», «Мар'яна». */
+const NAME_PART_RE = new RegExp(`^${CYR}+(?:[-']${CYR}+)*$`);
+const NAME_INITIAL_RE = new RegExp(`^${CYR}\\*$`);
+/** Апострофы, какими их набирают (’ ‘ ʼ ` ´ ′), — к одному знаку; буква со значком отдельным символом (и + ̆) — к одной букве. */
+const nameText = (s: string) => s.normalize('NFC').replace(/[\u2019\u2018\u02bc\u0060\u00b4\u2032]/g, "'");
 const letters = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, '').length;
 
 const NAME_PROBLEMS = {
   refine: 'Уточнение по адресу пишется в конце запроса как «+адрес:слово», например «Иванов Иван 12.01.1998 +адрес:Курган»',
   addr: 'Уточнение по адресу — одно слово из адреса (город, улица), не короче двух букв или цифр',
-  chars: 'В ФИО — только буквы и дефис, не больше трёх частей; инициал — одна буква («И», «И.» или «И*»)',
+  chars: 'В ФИО — только буквы, дефис и апостроф, не больше трёх частей; инициал — одна буква («И», «И.» или «И*»)',
   noName: 'Без ФИО ищем только по полной дате рождения с уточнением по адресу',
   initials: 'Инициалы — только рядом с частью ФИО из трёх и более букв',
   oneInitial: 'Один инициал — только с полной датой рождения; без неё — фамилия и оба инициала',
@@ -142,7 +148,7 @@ export interface NameQuery {
 
 /** Разбор запроса поиска по ФИО. Правила — как у шлюза (partNameBDayParams, checkPartNameInitials). */
 export function parseNameQuery(raw: string): NameQuery {
-  const v = raw.trim();
+  const v = nameText(raw).trim();
   const at = v.search(NAME_REFINE_RE);
   const base = (at < 0 ? v : v.slice(0, at)).trim();
   let addr: string | null = null;
@@ -162,7 +168,7 @@ export function parseNameQuery(raw: string): NameQuery {
   // «И*И*» — два инициала без пробела.
   const tokens = namePart.replace(/\*(?=\p{L})/gu, '* ').split(/[\s.,]+/).filter(Boolean);
   // «И*» — инициал: звёздочка после одной буквы, как у шлюза.
-  const names = tokens.map((w) => (/^[А-Яа-яЁё]\*$/.test(w) ? w[0]! : w)); // i18n-ignore: регулярка
+  const names = tokens.map((w) => (NAME_INITIAL_RE.test(w) ? w[0]! : w));
   const fullDate = !!date && date.day !== '*' && date.month !== '*' && date.year !== '*';
   // Невозможная дата (99.99.0000) до шлюза не доходит: его отказ пришёл бы по-английски.
   if (!problem && date) {

@@ -201,7 +201,7 @@ async function imagesSection(deps: Deps, userId: string, jobId: string, leaks: L
         await reader.cancel().catch(() => {});
       }
       const buf = Buffer.concat(chunks);
-      // pdfkit понимает только JPEG и PNG; битая картинка не должна сорвать весь отчёт.
+      // Здесь — только формат по первым байтам; проверяет и перекодирует картинку поток вёрстки (images.ts).
       const kind = pdfImageKind(buf);
       if (buf.length > SCAN_MAX_BYTES || !kind) {
         failed++;

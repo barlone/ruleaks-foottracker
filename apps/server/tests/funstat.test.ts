@@ -127,6 +127,29 @@ test('funstat: 429 pauses the token, 403 (also inside another status) is retried
   }
 });
 
+test('funstat: checking a paused token does not hold up requests that have a free token', async (t) => {
+  const { pool, add, seen } = await setup(t, (uid, _req, res) => (uid === '1' && seen.filter((s) => s.uid === '1').length === 1 ? refuse(res, 429, { 'retry-after': '1' }) : ok(res)));
+  const paused = await add('1');
+  await add('2');
+  await pool.get('/first');
+  if (!pool.usage(paused.id).pausedUntil) await pool.get('/second');
+  assert.ok(pool.usage(paused.id).pausedUntil);
+  const started = performance.now();
+  const check = pool.check(paused);
+  for (let i = 0; i < 3; i++) await pool.get('/free');
+  assert.ok(performance.now() - started < 700, 'requests did not wait for the paused token');
+  assert.equal((await check).state, 'ok');
+  assert.ok(performance.now() - started > 700, 'the check did wait');
+});
+
+test('funstat: a check of a token paused for long answers at once', async (t) => {
+  const { pool, add } = await setup(t, (_u, _r, res) => refuse(res, 429, { 'retry-after': '600' }));
+  const token = await add('1');
+  await assert.rejects(pool.get('/x', {}, { maxWaitMs: 200 }));
+  const started = performance.now();
+  assert.deepEqual([(await pool.check(token)).code, performance.now() - started < 500], [429, true]);
+});
+
 test('funstat: a cancelled waiter leaves the queue without breaking the order or the limit', async (t) => {
   const { pool, add, seen } = await setup(t);
   await add('a', 2);

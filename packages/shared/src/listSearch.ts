@@ -195,7 +195,8 @@ export interface ListRowQuery {
  * Поиски по одной строке исходного списка — по каждому отмеченному варианту, у которого в строке есть значение.
  * ФИО с датой рождения: «ФИО ДД.ММ.ГГГГ»; если даты в строке нет, такой вариант ищет по одному ФИО. По одной
  * колонке ФИО поиск без даты идёт один раз и только когда по ней нет поиска с датой: тот же ФИО без даты нашёл бы
- * те же записи и ещё чужие. ФИО, которое шлюз не примет (правила parseNameQuery), пропускается.
+ * те же записи и ещё чужие. Невозможная дата (31.02) — всё равно что никакой. ФИО, которое шлюз не примет (правила
+ * parseNameQuery), пропускается.
  */
 export function listRowQueries(row: ListRow, variants: readonly ListSearchVariant[]): ListRowQuery[] {
   const out: ListRowQuery[] = [];
@@ -218,12 +219,10 @@ export function listRowQueries(row: ListRow, variants: readonly ListSearchVarian
       continue;
     }
     const date = v.withBday ? listDate(row.cells[v.columns[1]!] ?? '') : null;
-    if (!date) {
-      if (!plain.has(column)) plain.set(column, v);
-    } else if (!parseNameQuery(`${value} ${date}`).problem) {
+    if (date && !parseNameQuery(`${value} ${date}`).problem) {
       dated.add(column);
       out.push({ variant: v.id, kind: v.kind, value: `${value} ${date}` });
-    }
+    } else if (!plain.has(column)) plain.set(column, v);
   }
   for (const [column, v] of plain) {
     const value = (row.cells[column] ?? '').trim();
@@ -382,76 +381,86 @@ interface Variant {
   key: string;
   text: string;
   count: number;
+  /** Слова ФИО — разобраны один раз; у прочих полей пусто. */
+  tokens: readonly string[];
 }
+
+/** Варианты значения одной колонки: ключ сравнения → вариант, по порядку появления. */
+type Variants = Map<string, Variant>;
 
 interface Group {
   /** Колонка-атрибут → варианты значения (все — «одно и то же» по правилам сравнения). */
-  scalar: Map<string, Variant[]>;
+  scalar: Map<string, Variants>;
   /** Текстовый список → значения по порядку появления. */
-  multi: Map<string, Variant[]>;
+  multi: Map<string, Variants>;
+  /** Колонка ФИО → посчитанное decisive(); слияние его сбрасывает. */
+  names: Map<string, readonly Variant[]>;
 }
 
 const valueKey = (field: LeakField, value: string): string => (field === 'bdays' || field === 'ddays' ? listDate(value) ?? attrValueKey(field, value) : attrValueKey(field, value));
 
 const nameTokens = (key: string) => key.split(/[\s.,]+/).filter(Boolean);
 
-/** Одно ли это значение: ключи равны; ФИО — ещё и когда одно — начало другого по словам. */
-function sameValue(field: LeakField, a: string, b: string): boolean {
-  if (a === b) return true;
-  if (field !== 'names') return false;
-  const [x, y] = [nameTokens(a), nameTokens(b)];
-  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
-  return short.length > 0 && short.every((t, i) => t === long[i]);
+/** Одно начинается с другого по словам (или совпадает с ним). */
+function samePrefix(x: readonly string[], y: readonly string[]): boolean {
+  const n = Math.min(x.length, y.length);
+  if (!n) return false;
+  for (let i = 0; i < n; i++) if (x[i] !== y[i]) return false;
+  return true;
 }
 
-function variantsOf(field: LeakField, values: readonly string[] | undefined): Variant[] {
-  const out: Variant[] = [];
+function variantsOf(field: LeakField, values: readonly string[] | undefined): Variants {
+  const out: Variants = new Map();
   for (const raw of values ?? []) {
     const text = raw.trim();
     const key = text ? valueKey(field, text) : '';
     if (!key) continue;
-    const had = out.find((v) => v.key === key);
+    const had = out.get(key);
     if (had) had.count++;
-    else out.push({ key, text, count: 1 });
+    else out.set(key, { key, text, count: 1, tokens: field === 'names' ? nameTokens(key) : [] });
   }
   return out;
 }
 
-function addVariants(into: Variant[], from: readonly Variant[]): void {
-  for (const v of from) {
-    const had = into.find((x) => x.key === v.key);
-    if (had) had.count += v.count;
-    else into.push({ ...v });
-  }
+/**
+ * Варианты ФИО, по которым строка сравнивается с другими: неполное написание («Иванов»), когда в строке есть более
+ * полное с тем же началом («Иванов Иван»), не в счёт: оно — начало любого «Иванов …» и связало бы строку с чужой
+ * («Иванов Пётр»). Сравнение идёт по самым полным написаниям.
+ */
+function decisive(g: Group, columnId: string, list: Variants): readonly Variant[] {
+  const known = g.names.get(columnId);
+  if (known) return known;
+  const all = [...list.values()];
+  const out = all.filter((v) => !all.some((x) => x.tokens.length > v.tokens.length && v.tokens.every((w, k) => w === x.tokens[k])));
+  g.names.set(columnId, out);
+  return out;
 }
 
-/**
- * Варианты значения, по которым строка сравнивается с другими. У ФИО неполное написание («Иванов»), когда в строке
- * есть более полное с тем же началом («Иванов Иван»), не в счёт: оно — начало любого «Иванов …» и связало бы строку
- * с чужой («Иванов Пётр»). Сравнение идёт по самым полным написаниям.
- */
-function decisive(field: LeakField, list: readonly Variant[]): readonly Variant[] {
-  if (field !== 'names' || list.length < 2) return list;
-  const tokens = list.map((v) => nameTokens(v.key));
-  return list.filter((_v, i) => !tokens.some((t, j) => j !== i && t.length > tokens[i]!.length && tokens[i]!.every((w, k) => w === t[k])));
+/** Есть ли у двух наборов общий ключ. */
+function intersects(x: Variants, y: Variants): boolean {
+  const [small, big] = x.size <= y.size ? [x, y] : [y, x];
+  for (const key of small.keys()) if (big.has(key)) return true;
+  return false;
 }
 
 /** Сколько слов в самом полном ФИО записи: записи с полным ФИО разбираются раньше записей с одной фамилией. */
 function nameWords(g: Group, cols: readonly ListResultColumn[]): number {
   let n = 0;
-  for (const c of cols) if (!c.multi && c.field === 'names') for (const v of g.scalar.get(c.id) ?? []) n = Math.max(n, nameTokens(v.key).length);
+  for (const c of cols) if (!c.multi && c.field === 'names') for (const v of g.scalar.get(c.id)?.values() ?? []) n = Math.max(n, v.tokens.length);
   return n;
 }
 
-/** Сколько колонок-атрибутов совпало; -1 — есть колонка, где значения у обоих есть и они разные. */
-function shared(a: Group, b: Group, cols: readonly ListResultColumn[]): number {
+/** Сколько колонок-атрибутов (scalars) совпало; -1 — есть колонка, где значения у обоих есть и они разные. */
+function shared(a: Group, b: Group, scalars: readonly ListResultColumn[]): number {
   let n = 0;
-  for (const c of cols) {
-    if (c.multi) continue;
-    const [x, y] = [a.scalar.get(c.id), b.scalar.get(c.id)];
-    if (!x?.length || !y?.length) continue;
-    const [dx, dy] = [decisive(c.field, x), decisive(c.field, y)];
-    if (!dx.some((p) => dy.some((q) => sameValue(c.field, p.key, q.key)))) return -1;
+  for (const c of scalars) {
+    const x = a.scalar.get(c.id);
+    const y = x && b.scalar.get(c.id);
+    if (!x || !y) continue;
+    if (c.field === 'names') {
+      const dy = decisive(b, c.id, y);
+      if (!decisive(a, c.id, x).some((p) => dy.some((q) => p.key === q.key || samePrefix(p.tokens, q.tokens)))) return -1;
+    } else if (!intersects(x, y)) return -1;
     n++;
   }
   return n;
@@ -460,42 +469,116 @@ function shared(a: Group, b: Group, cols: readonly ListResultColumn[]): number {
 /** Сколько значений текстовых списков у двух строк общие — довод при равенстве по колонкам-атрибутам. */
 function sharedMulti(a: Group, b: Group): number {
   let n = 0;
-  for (const [id, x] of a.multi) {
-    const y = b.multi.get(id);
-    if (y) for (const p of x) if (y.some((q) => q.key === p.key)) n++;
+  for (const [id, x] of b.multi) {
+    const y = a.multi.get(id);
+    if (!y) continue;
+    const [small, big] = x.size <= y.size ? [x, y] : [y, x];
+    for (const key of small.keys()) if (big.has(key)) n++;
   }
   return n;
 }
 
 function merge(into: Group, from: Group): void {
-  for (const [id, list] of from.scalar) {
-    const had = into.scalar.get(id);
-    if (had) addVariants(had, list);
-    else into.scalar.set(id, list.map((v) => ({ ...v })));
+  for (const part of ['scalar', 'multi'] as const) {
+    for (const [id, list] of from[part]) {
+      const had = into[part].get(id);
+      if (!had) {
+        into[part].set(id, list);
+        continue;
+      }
+      for (const v of list.values()) {
+        const same = had.get(v.key);
+        if (same) same.count += v.count;
+        else had.set(v.key, v);
+      }
+    }
   }
-  for (const [id, list] of from.multi) {
-    const had = into.multi.get(id);
-    if (had) addVariants(had, list);
-    else into.multi.set(id, list.map((v) => ({ ...v })));
-  }
+  into.names.clear();
 }
 
 function groupOf(t: LeakTuple, cols: readonly ListResultColumn[]): Group | null {
-  const g: Group = { scalar: new Map(), multi: new Map() };
+  const g: Group = { scalar: new Map(), multi: new Map(), names: new Map() };
   for (const c of cols) {
     // В текстовом списке «;» — разделитель: внутри значения он заменяется сразу, чтобы одинаковые значения совпали.
     const list = variantsOf(c.field, c.multi ? t[c.field]?.map(textListItemText) : t[c.field]);
-    if (list.length) (c.multi ? g.multi : g.scalar).set(c.id, list);
+    if (list.size) (c.multi ? g.multi : g.scalar).set(c.id, list);
   }
   return g.scalar.size || g.multi.size ? g : null;
 }
 
 /** Значение колонки-атрибута: у ФИО — самое полное (больше слов), затем самое частое, затем первое. */
-function pick(field: LeakField, list: readonly Variant[]): string {
-  let best = list[0]!;
-  const words = (v: Variant) => (field === 'names' ? nameTokens(v.key).length : 0);
-  for (const v of list) if (words(v) > words(best) || (words(v) === words(best) && v.count > best.count)) best = v;
-  return best.text.slice(0, LIST_MAX_CELL);
+function pick(list: Variants): string {
+  let best: Variant | null = null;
+  for (const v of list.values()) {
+    if (!best || v.tokens.length > best.tokens.length || (v.tokens.length === best.tokens.length && v.count > best.count)) best = v;
+  }
+  return best!.text.slice(0, LIST_MAX_CELL);
+}
+
+/**
+ * Указатель строк по значениям колонок-атрибутов: с какими строками запись вообще может совпасть. Без него каждая
+ * запись сравнивалась бы с каждой строкой, и тысячи записей занимали бы сервер на секунды. Строка годится записи,
+ * если в каждой колонке у неё либо нет значения, либо есть общее; для отбора берётся колонка, по которой таких строк
+ * меньше всего, остальные проверяет shared(). ФИО — по первому слову: у совпавших ФИО оно одно.
+ */
+class GroupIndex {
+  private byKey = new Map<string, Map<string, Set<Group>>>();
+  private empty = new Map<string, Set<Group>>();
+
+  constructor(private scalars: readonly ListResultColumn[]) {
+    for (const c of scalars) {
+      this.byKey.set(c.id, new Map());
+      this.empty.set(c.id, new Set());
+    }
+  }
+
+  private keys(c: ListResultColumn, list: Variants): Iterable<string> {
+    return c.field === 'names' ? new Set([...list.values()].map((v) => v.tokens[0] ?? '')) : list.keys();
+  }
+
+  /** Новая строка или строка, в которую влилась другая: значения у строки только прибавляются. */
+  add(g: Group): void {
+    for (const c of this.scalars) {
+      const list = g.scalar.get(c.id);
+      if (!list) {
+        this.empty.get(c.id)!.add(g);
+        continue;
+      }
+      this.empty.get(c.id)!.delete(g);
+      const map = this.byKey.get(c.id)!;
+      for (const key of this.keys(c, list)) {
+        const set = map.get(key);
+        if (set) set.add(g);
+        else map.set(key, new Set([g]));
+      }
+    }
+  }
+
+  remove(g: Group): void {
+    for (const c of this.scalars) {
+      this.empty.get(c.id)!.delete(g);
+      const list = g.scalar.get(c.id);
+      if (list) for (const key of this.keys(c, list)) this.byKey.get(c.id)!.get(key)?.delete(g);
+    }
+  }
+
+  /** Строки, среди которых все совместимые с g; null — отобрать нечем (у g нет колонок-атрибутов). Могут повторяться. */
+  candidates(g: Group): Set<Group>[] | null {
+    let best: Set<Group>[] | null = null;
+    let size = Infinity;
+    for (const c of this.scalars) {
+      const list = g.scalar.get(c.id);
+      if (!list) continue;
+      const sets = [this.empty.get(c.id)!];
+      for (const key of this.keys(c, list)) {
+        const set = this.byKey.get(c.id)!.get(key);
+        if (set) sets.push(set);
+      }
+      const n = sets.reduce((sum, s) => sum + s.size, 0);
+      if (n < size) [best, size] = [sets, n];
+    }
+    return best;
+  }
 }
 
 /**
@@ -517,33 +600,58 @@ export function aggregateLeakTuples(leaks: readonly LeakCard[], cols: readonly L
   const words = new Map(tuples.map((g) => [g, nameWords(g, cols)]));
   tuples.sort((a, b) => b.scalar.size - a.scalar.size || words.get(b)! - words.get(a)!);
 
-  const groups: Group[] = [];
+  const scalars = cols.filter((c) => !c.multi);
+  const index = new GroupIndex(scalars);
+  /** Строка → её номер по порядку появления; после слияния двух строк остаётся меньший. */
+  const order = new Map<Group, number>();
   for (const t of tuples) {
     let best: Group | null = null;
     let bestScore = -1;
-    for (const g of groups) {
-      const n = shared(g, t, cols);
+    for (const set of index.candidates(t) ?? [order.keys()]) for (const g of set) {
+      const n = shared(g, t, scalars);
       if (n < 0) continue;
       const score = n * 1000 + Math.min(999, sharedMulti(g, t));
-      if (score > bestScore) {
+      if (score > bestScore || (score === bestScore && order.get(g)! < order.get(best!)!)) {
         best = g;
         bestScore = score;
       }
     }
     if (best) merge(best, t);
-    else groups.push(t);
+    else {
+      best = t;
+      order.set(t, order.size);
+    }
+    index.add(best);
   }
   // Строки, ставшие совместимыми после слияний (например, запись с двумя написаниями ФИО связала две строки).
-  for (let changed = true; changed;) {
-    changed = false;
-    for (let i = 0; i < groups.length && !changed; i++) for (let j = i + 1; j < groups.length; j++) {
-      if (shared(groups[i]!, groups[j]!, cols) < 0) continue;
-      merge(groups[i]!, groups[j]!);
-      groups.splice(j, 1);
-      changed = true;
-      break;
+  // Порядок — как при переборе пар с начала после каждого слияния: несовместимые пары, которых слияние не коснулось,
+  // остаются несовместимыми, поэтому перепроверяется только изменившаяся строка.
+  /** Самая ранняя строка, совместимая с g, с номером меньше (before) или больше его собственного. */
+  const match = (g: Group, before: boolean): Group | null => {
+    const own = order.get(g)!;
+    let found: Group | null = null;
+    let at = Infinity;
+    for (const set of index.candidates(g) ?? [order.keys()]) for (const x of set) {
+      const n = order.get(x)!;
+      if (x === g || n >= at || n < own !== before || shared(g, x, scalars) < 0) continue;
+      found = x;
+      at = n;
+    }
+    return found;
+  };
+  for (const start of [...order.keys()]) {
+    if (!order.has(start)) continue;
+    let g = start;
+    for (let other = match(g, false); other; other = match(g, true) ?? match(g, false)) {
+      const [into, from] = order.get(g)! < order.get(other)! ? [g, other] : [other, g];
+      index.remove(from);
+      order.delete(from);
+      merge(into, from);
+      index.add(into);
+      g = into;
     }
   }
+  const groups = [...order.keys()];
 
   return groups.map((g) => {
     const cells: Record<string, string> = {};
@@ -551,10 +659,10 @@ export function aggregateLeakTuples(leaks: readonly LeakCard[], cols: readonly L
       if (c.multi) {
         const list = g.multi.get(c.id);
         // Элемент длиннее ячейки в список не попал бы — обрезается.
-        if (list?.length) cells[c.id] = joinTextList(list.map((v) => v.text.slice(0, LIST_MAX_CELL)));
+        if (list) cells[c.id] = joinTextList([...list.values()].map((v) => v.text.slice(0, LIST_MAX_CELL)));
       } else {
         const list = g.scalar.get(c.id);
-        if (list?.length) cells[c.id] = pick(c.field, list);
+        if (list) cells[c.id] = pick(list);
       }
     }
     return cells;

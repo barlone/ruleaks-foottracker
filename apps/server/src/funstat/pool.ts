@@ -115,9 +115,12 @@ export class FunstatPool {
     return (await this.tokens()).some((t) => funstatInWork(t));
   }
 
-  /** Проверить токен (и выключенный, и просроченный): запрос занимает место в его лимите, как и прочие. */
+  /**
+   * Проверить токен (и выключенный, и просроченный): запрос занимает место в его лимите, как и прочие. В очереди
+   * проверка не стоит — она ждёт именно этот токен, и пока он на паузе, остальные запросы шли бы мимо свободных.
+   */
   async check(token: FunstatTokenRecord): Promise<FunstatCheck> {
-    await this.acquire({ only: token });
+    if (!(await this.reserve(token))) return { state: 'error', code: 429, error: 'токен на паузе: слишком много запросов, повторите проверку позже' };
     const a = await funstatRequest(this.cfg, CHECK_PATH, {}, token.token);
     if (a.ok) this.success(this.runtime(token.id), a.body);
     return checkOfAnswer(a);
@@ -172,10 +175,39 @@ export class FunstatPool {
   }
 
   /**
-   * Дождаться очереди и свободного токена и отметить отправку: запрос должен уйти сразу после ответа.
-   * only — именно этот токен (проверка); avoid — токены, которые брать, только если нет других.
+   * Место в лимите именно этого токена, мимо очереди: ближайшее свободное время занимается сразу, чтобы поток
+   * запросов пула не отодвигал его снова и снова. false — токен на паузе дольше, чем готов ждать один вызов.
    */
-  private async acquire(o: { only?: FunstatTokenRecord; deadline?: number; avoid?: ReadonlySet<string>; signal?: AbortSignal }): Promise<FunstatTokenRecord> {
+  private async reserve(token: FunstatTokenRecord): Promise<boolean> {
+    const deadline = Date.now() + MAX_WAIT_MS;
+    const r = this.runtime(token.id);
+    const slot = this.freeAt(token, Date.now());
+    if (slot > deadline) return false;
+    r.nextAt = slot + WINDOW_MS / token.rateLimit;
+    for (;;) {
+      const now = Date.now();
+      // Пока ждали, токен могли поставить на паузу или заполнить его секунду.
+      const at = Math.max(slot, this.blockedUntil(token, now));
+      if (at <= now) {
+        this.sentBy(r, now);
+        return true;
+      }
+      if (at > deadline) return false;
+      await sleep(Math.min(at - now, 1000));
+    }
+  }
+
+  private sentBy(r: Runtime, now: number) {
+    r.sent.push(now);
+    r.requests++;
+    r.lastUsedAt = now;
+  }
+
+  /**
+   * Дождаться очереди и свободного токена и отметить отправку: запрос должен уйти сразу после ответа.
+   * avoid — токены, которые брать, только если нет других.
+   */
+  private async acquire(o: { deadline?: number; avoid?: ReadonlySet<string>; signal?: AbortSignal }): Promise<FunstatTokenRecord> {
     const before = this.tail;
     let release!: () => void;
     // Следующий ждёт и нас, и тех, кто перед нами: отменённый выходит из очереди раньше, чем до него дошли.
@@ -183,7 +215,7 @@ export class FunstatPool {
     try {
       await abortable(before, o.signal);
       for (;;) {
-        const list = o.only ? [o.only] : (await this.tokens()).filter((t) => funstatInWork(t));
+        const list = (await this.tokens()).filter((t) => funstatInWork(t));
         if (!list.length) {
           alert('funstat:no-tokens', 'API FunStat: в пуле нет ни одного годного токена — запросы к FunStat не выполняются');
           throw new FunstatError('NO_TOKENS');
@@ -198,9 +230,7 @@ export class FunstatPool {
         if (at <= now) {
           const r = this.runtime(token.id);
           r.nextAt = Math.max(r.nextAt, now - LAG_MS) + WINDOW_MS / token.rateLimit;
-          r.sent.push(now);
-          r.requests++;
-          r.lastUsedAt = now;
+          this.sentBy(r, now);
           return token;
         }
         // Не дольше секунды за раз: таблицу токенов могли изменить.
@@ -213,11 +243,16 @@ export class FunstatPool {
 
   /** Когда этим токеном можно слать запрос; now — уже можно. */
   private freeAt(t: FunstatTokenRecord, now: number): number {
+    return Math.max(now, this.runtime(t.id).nextAt, this.blockedUntil(t, now));
+  }
+
+  /** До какого времени токен занят помимо равномерного расписания: пауза или заполненная секунда. */
+  private blockedUntil(t: FunstatTokenRecord, now: number): number {
     const r = this.runtime(t.id);
     r.sent = r.sent.filter((at) => now - at < WINDOW_MS);
     // Секунда заполнена: ждать, пока из окна выйдет столько отправок, чтобы осталось меньше лимита.
     const full = r.sent.length >= t.rateLimit ? r.sent[r.sent.length - t.rateLimit]! + WINDOW_MS : 0;
-    return Math.max(now, r.nextAt, r.pausedUntil, full);
+    return Math.max(r.pausedUntil, full);
   }
 
   private success(r: Runtime, body: unknown) {

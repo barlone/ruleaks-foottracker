@@ -11,6 +11,7 @@ import { t, tn } from '../../lib/i18n.ts';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { attrGlyph } from '../../lib/attrGlyphs.ts';
 import { defaultTargets, fileColumns, guessHeader, planImport, type ImportTarget } from './importXlsx.ts';
+import { useRowQueue } from './rowQueue.ts';
 import { columnTitle, columnTypeLabel, rowsLimitText, type ListData } from './lists.ts';
 import { BadXlsx, readXlsx, type XlsxSheet } from './xlsxRead.ts';
 
@@ -24,6 +25,7 @@ const CHUNK = 1000;
 
 export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; onClose: () => void; onDone: () => void }) {
   const utils = trpc.useUtils();
+  const queue = useRowQueue(list.id);
   const process = useProcess();
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,11 +77,12 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
     try {
       await process.run(
         t('Импорт из Excel'),
-        async (p) => {
+        // После ещё не отправленных правок строк и вместо перезагрузок списка на ходу (rowQueue.ts).
+        (p) => queue.run(async () => {
           if (plan.created.length) {
             p.set({ status: t('Добавляю колонки в список…') });
             const saved = await utils.client.lists.saveColumns.mutate({ id, version: list.version, columns: [...list.columns, ...plan.created.map((c) => c.column)] }, { signal: p.signal });
-            utils.lists.get.setData({ id }, saved);
+            queue.patch(() => saved);
             // Колонки уже в списке: повтор после ошибки или отмены не заведёт их второй раз.
             setChosen(targets.map((target, i): ImportTarget => {
               const made = plan.created.find((c) => c.index === cols[i]!.index);
@@ -92,7 +95,7 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
             const rows = plan.rows.slice(i, i + CHUNK).map((cells, k) => ({ id: rowIds[i + k]!, cells }));
             await utils.client.lists.addRows.mutate({ id, rows }, { signal: p.signal });
           }
-        },
+        }),
         { cancellable: true },
       );
       toast(tn(total, 'Импортирована {n} строка|Импортированы {n} строки|Импортировано {n} строк'));
@@ -100,7 +103,7 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
     } catch (e) {
       toast(isCancelled(e) ? t('Импорт прерван: уже добавленные строки остались в списке') : errorText(e), 'error');
     } finally {
-      void utils.lists.get.invalidate({ id });
+      queue.reload();
       void utils.lists.list.invalidate();
     }
   };

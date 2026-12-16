@@ -424,8 +424,9 @@ export interface SearchRepo {
   update(id: string, patch: Partial<SearchJob> & Partial<SearchJobInternals>): Promise<void>;
   listRecent(userId: string, section: SearchSection, limit: number): Promise<SearchJob[]>;
   /**
-   * Очистка истории раздела. Снимки, прикреплённые к досье, в PostgreSQL-адаптере остаются (pinned);
-   * сохранённые для редактирования данные удаляются вместе со строкой истории.
+   * Очистка истории раздела: поиски удаляются вместе с найденным и с сохранёнными для редактирования данными. Снимки,
+   * прикреплённые к досье, в PostgreSQL-адаптере остаются (pinned) и только скрываются из истории. Ответ — сколько
+   * строк убрано из истории.
    */
   clear(userId: string, section: SearchSection): Promise<number>;
   /**

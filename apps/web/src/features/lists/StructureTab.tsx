@@ -4,7 +4,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities';
 import clsx from 'clsx';
 import { ArrowRight, GripVertical, Plus, Trash2 } from 'lucide-react';
-import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_COLUMNS, newId, retypedListColumns, type ListColumn } from '@ft/shared';
+import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_COLUMNS, newId, retypedListColumns, rowsForColumns, type ListColumn } from '@ft/shared';
 import { Button, Empty, Input, WarnNote } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
@@ -13,6 +13,7 @@ import { t, tn } from '../../lib/i18n.ts';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { attrGlyph } from '../../lib/attrGlyphs.ts';
+import { useRowQueue } from './rowQueue.ts';
 import { StructureTemplateButtons } from './StructureTemplates.tsx';
 import { columnTitle, columnTypeLabel, type ListData } from './lists.ts';
 
@@ -21,6 +22,7 @@ import { columnTitle, columnTypeLabel, type ListData } from './lists.ts';
 
 export function StructureTab({ list, editable, onOpenData }: { list: ListData; editable: boolean; onOpenData: () => void }) {
   const utils = trpc.useUtils();
+  const queue = useRowQueue(list.id);
   const [draft, setDraft] = useState<ListColumn[] | null>(null);
   /** Только что добавленная колонка: фокус — в её название. */
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -30,15 +32,22 @@ export function StructureTab({ list, editable, onOpenData }: { list: ListData; e
 
   const save = trpc.lists.saveColumns.useMutation({
     onSuccess: (l) => {
-      utils.lists.get.setData({ id: list.id }, l);
+      // Строки, добавленные за время сохранения, ещё не на сервере: на экране остаются они, а не ответ.
+      queue.patch((prev) => (queue.hasNext() ? { ...l, rows: rowsForColumns(prev.rows, prev.columns, l.columns) } : l));
       void utils.lists.list.invalidate();
       setDraft(null);
     },
     onError: (e) => {
       toast(errorText(e), 'error');
-      void utils.lists.get.invalidate({ id: list.id });
+      queue.reload();
     },
   });
+  /** Ждём, пока уйдут правки строк: ответ сервера должен их уже содержать. */
+  const [saving, setSaving] = useState(false);
+  const onSave = (columns: ListColumn[]) => {
+    setSaving(true);
+    void queue.run(() => save.mutateAsync({ id: list.id, version: list.version, columns })).catch(() => {}).finally(() => setSaving(false));
+  };
 
   /** Сколько строк заполнено в каждой колонке. */
   const filled = useMemo(() => {
@@ -117,7 +126,7 @@ export function StructureTab({ list, editable, onOpenData }: { list: ListData; e
             {dirty ? (
               <>
                 <Button variant="ghost" onClick={() => setDraft(null)}>{t('Отмена')}</Button>
-                <Button variant="primary" disabled={save.isPending} onClick={() => save.mutate({ id: list.id, version: list.version, columns: draft! })}>
+                <Button variant="primary" disabled={saving} onClick={() => onSave(draft!)}>
                   {t('Сохранить структуру')}
                 </Button>
               </>

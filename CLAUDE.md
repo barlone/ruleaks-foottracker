@@ -256,8 +256,8 @@ obvious from the schema:
   `PdfFrame`: the data URL becomes a `blob:` of type `application/pdf` after a `%PDF-` signature check and goes to an
   iframe (browser viewer) — hence `frame-src blob:` in the nginx CSP. A PDF cannot be the cover, is not in the image
   lightbox, and the PDF report only lists it by caption.
-- Dossiers/investigations are soft-deleted (`deleted_at`); search history "clear" sets `hidden_at`, and a search that
-  was attached to a dossier as a snapshot is `pinned`.
+- Dossiers/investigations are soft-deleted (`deleted_at`); search history "clear" deletes the rows with their results.
+  A search attached to a dossier as a snapshot is `pinned`: it is only hidden (`hidden_at`), its `saved` copy dropped.
 - Repos that write `created_by`/`granted_by` take an `actorId` argument (memory adapters ignore it).
 - Tags: `tag_texts` (shared, uppercase) → `tags` (per-user dictionary entry: text + color) → `dossier_tags` /
   `investigation_tags`. Objects carry `Tag[]` on read and take `patch.tagIds` on update; `checkTagIds`
@@ -296,7 +296,9 @@ table layouts are referenced by name and registered from `pdf/theme.ts` (`addTab
 `pageBreakBefore` live in the worker. pdfmake is loaded there via `createRequire` with the Roboto TTFs shipped in the
 `pdfmake` package (the CJS module exports an instance, so ESM named imports don't work); `pdf/markdown.ts` (marked lexer
 → pdfmake blocks), `pdf/graph.ts` (graph as SVG from saved node positions). pdfmake's URL and local-file access is
-locked down; only data-URL JPEG/PNG/SVG images render.
+locked down; only data-URL images render. Raster ones go through `pdf/images.ts` `prepareImages` in the worker (`sharp`,
+a native dependency): sound JPEG / plain PNG are embedded as they are, WebP / GIF / AVIF / PNG with alpha / damaged files
+are re-encoded, unreadable ones become «[изображение не читается]» — pdfkit itself would fail the whole report.
 Optional password = native PDF AES-256 encryption. The web uses the same `ExportDialog` with `format="pdf"`.
 `search.exportTgPdf` (`pdf/tgReport.ts`) builds a report from a saved Telegram search snapshot (all or only the selected
 messages, at most `TG_PDF_MAX` = 5000), like the bot's HTML reports. `search.exportAttrPdf` / `search.exportAttrXlsx` export an attribute/geo search result (only the marked values if any,
@@ -324,7 +326,7 @@ the swagger gives no price for the method. A failed source becomes `sources.*.er
 when neither answered. The snapshot has its own shape (`TgNamesResult`), not the gateway's.
 
 Name search (`name` kind, `parseNameQuery` in `@ft/shared` `search.ts` — the rules of the gateway's
-`partNameBDayParams`): up to three name parts, an initial is one letter (`И`, `И.`, `И*`), `*` in the date or instead
+`partNameBDayParams`): any Cyrillic letters (Ukrainian too), hyphen and apostrophe (all its variants become `'`), up to three name parts, an initial is one letter (`И`, `И.`, `И*`), `*` in the date or instead
 of the 2nd/3rd part = not given. A single initial needs a full date of birth (gateway ≥ 1.40), without it only
 «surname + both initials». The address refinement is the query tail `+адрес:слово` (one word, as in the bot's
 `name_refinement.py`; the «Уточнение по адресу» field under the search line is a view of that tail) → param `addrpart`
@@ -390,7 +392,8 @@ The companion bot reports the end (`notify/task.ts`: counters only, no list titl
 ARCHITECTURE.md §5.0.1.
 
 Job progress is advanced only when the browser polls `search.job` (TanStack Query, also in background tabs); a job
-nobody polls stays `running` until `[api] job-timeout-sec`. A server-side poller is planned.
+nobody polls stays `running` until `[api] job-timeout-sec`. `pollEvery` (`features/search/job.ts`, shared by all the search pages)
+keeps polling, slower, after a network / 5xx error and stops on a 4xx. A server-side poller is planned.
 
 Saved-for-editing data (attr search, simple and deep, and geo search): «Сохранить для редактирования» on the result
 bar (`search.save`) copies `result` into `search_jobs.saved`; the original snapshot is never changed (dossiers and
@@ -822,7 +825,9 @@ list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a 
 `applyListTemplate` in `@ft/shared` puts one into the draft, replacing the structure or adding the missing columns — a
 column with the same shown title and type keeps its id, hence its data),
 `DataTab` (Excel-like grid: one active cell, keyboard, paste of a TSV table from the clipboard, windowed rows),
-`lists.ts` (`useListOps`: optimistic cache update + sequential requests). Data-grid column widths come from the
+`lists.ts` (`useListOps`: optimistic cache update + sequential requests), `rowQueue.ts` (the queue, one per list,
+outside components: while it is not empty `lists.get` is not refetched, and whatever replaces the whole list —
+structure, import — goes through `queue.run`; change the cache only with `queue.patch`). Data-grid column widths come from the
 column type (`columnWidth` in `lists.ts`: a date or a number is narrow, a name wider, an address widest; a text /
 text-list column takes the width of the attribute guessed from its title — `guessListField`); the user drags the
 header border (double click fits the content, «Сбросить ширины» returns the defaults) and the widths are remembered
@@ -952,7 +957,8 @@ Second settings tab — «JWT токены FunStat» (`features/admin/FunstatTok
 each token has its own `rate_limit` (requests per second, default 20) and `expires_on` (inclusive, UTC; the dialog fills
 it from the JWT's `exp`). **Every server request to FunStat goes through the pool** — `deps.funstat.get(path, params)`
 (`funstat/pool.ts`, `FunstatPool`; one HTTP request in `funstat/request.ts`): a FIFO queue, the token that is free
-first, even spacing of 1/X s and never more than X sends in any one-second window. 401 → `invalid`, out of work (alert
+first, even spacing of 1/X s and never more than X sends in any one-second window. The admin's token check skips the
+queue and takes a slot of that very token (`reserve`). 401 → `invalid`, out of work (alert
 `funstat:token-out`), another token; 429 → pause; 403 is ambiguous → retried after 1 / 3 / 5 s (as
 `D:\PyProjs\FunStatTgIdsMsgCnts` does); anything else, a lost answer included, is **not** retried — many methods are paid
 (the «COST» in the swagger summaries). Errors are `FunstatError` → `FUNSTAT_*` in `lib/errors.ts`. Admin mutations must

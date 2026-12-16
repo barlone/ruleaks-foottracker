@@ -15,6 +15,7 @@ import { download } from '../../lib/download.ts';
 import { t } from '../../lib/i18n.ts';
 import { DataTab } from './DataTab.tsx';
 import { ImportXlsxDialog } from './ImportXlsxDialog.tsx';
+import { useListQuery, useRowQueue } from './rowQueue.ts';
 import { StructureTab } from './StructureTab.tsx';
 import type { ListData } from './lists.ts';
 
@@ -31,16 +32,16 @@ export function ListPage() {
   const search = useSearch({ from: '/lists/$id' });
   const navigate = useNavigate({ from: '/lists/$id' });
   const me = trpc.auth.me.useQuery();
-  const utils = trpc.useUtils();
-  const q = trpc.lists.get.useQuery({ id });
+  const queue = useRowQueue(id);
+  const q = useListQuery(id);
 
   const onDone = {
     // Свойства и доступ строк не меняют: строки остаются те, что в кэше. Ответ сервера затёр бы строки, которые уже
-    // показаны, но ещё стоят в очереди на отправку (большая вставка идёт частями — lists.ts, useListOps).
-    onSuccess: (l: ListData) => utils.lists.get.setData({ id }, (prev) => (prev ? { ...l, rows: prev.rows } : l)),
+    // показаны, но ещё стоят в очереди на отправку (rowQueue.ts).
+    onSuccess: (l: ListData) => queue.patch((prev) => ({ ...l, rows: prev.rows })),
     onError: (e: unknown) => {
       toast(errorText(e), 'error');
-      void utils.lists.get.invalidate({ id });
+      queue.reload();
     },
   };
   const update = trpc.lists.update.useMutation(onDone);

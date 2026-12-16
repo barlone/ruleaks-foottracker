@@ -8,7 +8,7 @@ import {
 } from '@ft/shared';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
 import { Button, Card, Empty, Input, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
-import { errorText } from '../../lib/errors.ts';
+import { errorText, isTransient } from '../../lib/errors.ts';
 import { t, tj, tx } from '../../lib/i18n.ts';
 import { ago } from '../../lib/format.ts';
 import { toast } from '../../lib/toast.ts';
@@ -20,7 +20,7 @@ import { GoogleDriveResult } from './GoogleDriveResult.tsx';
 import { GoogleGeoResult } from './GoogleGeoResult.tsx';
 import { AccountResult } from './GoogleParts.tsx';
 import { GoogleRunContext, modeInline } from './googleSearch.ts';
-import { useRunOnMount } from './job.ts';
+import { pollEvery, useRunOnMount } from './job.ts';
 
 // «Поиск по Google» — перенос GHunt: сервер собирает сведения (google.start), страница раз в секунду спрашивает ход
 // работы (google.job) и показывает отчёт. Виды поиска — вкладки под заголовком (GOOGLE_MODES, модули GHunt).
@@ -78,7 +78,7 @@ function GoogleSearch({ demoModes }: { demoModes: GoogleModeId[] }) {
   const job = trpc.google.job.useQuery(
     { id: jobId ?? '' },
     // После ошибки (задание пропало — сервер перезапущен) прежние данные остаются в кэше: по ним опрос не продолжаем.
-    { enabled: !!jobId, refetchInterval: (q) => (!q.state.error && q.state.data?.state === 'running' ? 1000 : false), refetchIntervalInBackground: true },
+    { enabled: !!jobId, refetchInterval: (q) => pollEvery(q.state.error, q.state.data?.state === 'running', 1000), refetchIntervalInBackground: true },
   );
   const cancel = trpc.google.cancel.useMutation({
     onSuccess: () => void utils.google.job.invalidate({ id: jobId ?? '' }),
@@ -114,7 +114,7 @@ function GoogleSearch({ demoModes }: { demoModes: GoogleModeId[] }) {
   useRunOnMount(() => run(modeOf(params.mode), params.q!), !!params.q, !!me.data?.access.active);
 
   // Ошибка запроса задания закрывает окно процесса: иначе оно показывало бы устаревшее «выполняется» без выхода.
-  const running = !!jobId && !job.error && j?.state === 'running';
+  const running = !!jobId && (!job.error || isTransient(job.error)) && j?.state === 'running';
   const steps: readonly { id: string; label: string }[] = j ? GOOGLE_STEPS[j.mode] : [];
   const stepLabel = j ? steps.find((s) => s.id === j.step)?.label : undefined;
   const step = j ? (j.step === 'queue' ? t('В очереди: поиски идут по одному') : stepLabel && t(stepLabel)) : undefined;
@@ -193,7 +193,7 @@ function GoogleSearch({ demoModes }: { demoModes: GoogleModeId[] }) {
 }
 
 function GoogleHistory({ activeId, onOpen }: { activeId: string | null; onOpen: (id: string) => void }) {
-  const recent = trpc.google.recent.useQuery(undefined, { refetchInterval: (q) => (!q.state.error && q.state.data?.some((j) => j.state === 'running') ? 3000 : false) });
+  const recent = trpc.google.recent.useQuery(undefined, { refetchInterval: (q) => pollEvery(q.state.error, q.state.data?.some((j) => j.state === 'running'), 3000) });
   const items = recent.data ?? [];
   return (
     <Card title={<><History size={13} /> {t('История')}</>}>

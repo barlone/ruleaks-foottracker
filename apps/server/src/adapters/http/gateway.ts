@@ -207,11 +207,14 @@ export class HttpGateway implements SearchGateway {
     const url = new URL(this.api.baseUrl + path);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     let res: Response;
+    let text: string;
     try {
       res = await fetch(url, {
         headers: { Authorization: token, Accept: 'application/json', ...(seqCode === undefined ? {} : { 'Sequence-Code': String(seqCode) }) },
         signal: AbortSignal.timeout(this.api.timeoutMs),
       });
+      // Тело — здесь же: связь рвётся и время выходит и посреди ответа, это тот же сбой связи.
+      text = await res.text();
     } catch (e) {
       const err = e as Error;
       const timeout = err.name === 'TimeoutError';
@@ -224,7 +227,6 @@ export class HttpGateway implements SearchGateway {
       alert('gateway:503', `API-шлюз не может проверить токен: его БД токенов недоступна (503, ${path})`);
       throw new GatewayError('API-сервер не может проверить токен, повторите позже (503)', '503');
     }
-    const text = await res.text();
     try {
       return JSON.parse(text) as Body;
     } catch {

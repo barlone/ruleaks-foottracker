@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { LIST_MAX_ROWS, applyListCells, listColumnTypeLabel, type LeakField, type ListCellEdit, type ListColumn, type ListRow } from '@ft/shared';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
 import { locale, t } from '../../lib/i18n.ts';
+import { useRowQueue, useRowsPending } from './rowQueue.ts';
 
 // Общее для страниц раздела «Списки»: подписи колонок, ширины, правка строк с оптимистичным обновлением.
 
@@ -127,35 +128,31 @@ const CELLS_CHUNK = 20_000;
 
 /**
  * Правка строк списка. Кеш списка меняется сразу, запросы уходят на сервер по одному и по порядку (иначе две
- * правки одной ячейки могли бы прийти в обратном порядке); большие вставки режутся на части. Ошибка — сообщение
- * и перезагрузка списка с сервера.
+ * правки одной ячейки могли бы прийти в обратном порядке — rowQueue.ts); большие вставки режутся на части.
+ * Ошибка — сообщение и перезагрузка списка с сервера.
  */
 export function useListOps(id: string) {
   const utils = trpc.useUtils();
-  const chain = useRef<Promise<unknown>>(Promise.resolve());
-  const [pending, setPending] = useState(0);
+  const queue = useRowQueue(id);
+  const pending = useRowsPending(id);
 
   const ops = useMemo(() => {
-    const patch = (fn: (l: ListData) => ListData) => utils.lists.get.setData({ id }, (l) => (l ? fn(l) : l));
+    const { patch } = queue;
     // op — одна операция пользователя, порезанная на части: после сбоя части остальные её части не отправляются.
     // Иначе вставка легла бы с дырой (позиции следующих частей рассчитаны на полный набор), а сообщение было бы одно.
     const send = (op: { failed: boolean }, call: () => Promise<{ version: number; updatedAt: string }>) => {
-      setPending((n) => n + 1);
-      chain.current = chain.current
-        .then(() => (op.failed ? null : call()))
-        .then(
-          (stamp) => {
-            if (!stamp) return;
-            patch((l) => ({ ...l, ...stamp }));
-            void utils.lists.list.invalidate();
-          },
-          (e: unknown) => {
-            op.failed = true;
-            toast(errorText(e), 'error');
-            void utils.lists.get.invalidate({ id });
-          },
-        )
-        .finally(() => setPending((n) => n - 1));
+      void queue.run(async () => {
+        if (op.failed) return;
+        try {
+          const stamp = await call();
+          patch((l) => ({ ...l, ...stamp }));
+          void utils.lists.list.invalidate();
+        } catch (e) {
+          op.failed = true;
+          toast(errorText(e), 'error');
+          queue.reload();
+        }
+      });
     };
     return {
       /** Новые строки с позиции at (без неё — в конец). */
@@ -193,7 +190,7 @@ export function useListOps(id: string) {
         send({ failed: false }, () => utils.client.lists.removeRows.mutate({ id, rowIds }));
       },
     };
-  }, [utils, id]);
+  }, [utils, queue, id]);
 
   return { ...ops, saving: pending > 0 };
 }

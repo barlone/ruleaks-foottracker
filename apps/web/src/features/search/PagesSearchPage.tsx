@@ -5,14 +5,14 @@ import { ExternalLink, FolderPlus, History, UserSearch } from 'lucide-react';
 import { BLACKBIRD_URL, HOLEHE_URL, isPagesQuery, PAGES_EMAIL_RE, PAGES_QUERY_MAX, SHERLOCK_URL } from '@ft/shared';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
 import { Button, Card, CopyButton, Empty, Input, Segmented, Spinner, Tag } from '../../components/ui.tsx';
-import { errorText } from '../../lib/errors.ts';
+import { errorText, isTransient } from '../../lib/errors.ts';
 import { ago } from '../../lib/format.ts';
 import { t, tx } from '../../lib/i18n.ts';
 import { toast } from '../../lib/toast.ts';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { AddPagesDialog, type PendingPage } from './AddPagesDialog.tsx';
 import { SearchLayout } from './common.tsx';
-import { useRunOnMount } from './job.ts';
+import { pollEvery, useRunOnMount } from './job.ts';
 
 // «Поиск личных страниц»: имя пользователя → страницы на сайтах и в соцсетях из списка проекта Sherlock.
 // Сайты опрашивает сервер (pages.start), страница раз в секунду спрашивает ход работы (pages.job)
@@ -80,7 +80,7 @@ function PagesSearch({ sites, emailSites }: { sites: number; emailSites: number 
   const job = trpc.pages.job.useQuery(
     { id: jobId ?? '' },
     // После ошибки (задание пропало — сервер перезапущен) прежние данные остаются в кэше: по ним опрос не продолжаем.
-    { enabled: !!jobId, refetchInterval: (q) => (!q.state.error && q.state.data?.state === 'running' ? 1000 : false), refetchIntervalInBackground: true },
+    { enabled: !!jobId, refetchInterval: (q) => pollEvery(q.state.error, q.state.data?.state === 'running', 1000), refetchIntervalInBackground: true },
   );
   const cancel = trpc.pages.cancel.useMutation({
     onSuccess: () => void utils.pages.job.invalidate({ id: jobId ?? '' }),
@@ -107,7 +107,7 @@ function PagesSearch({ sites, emailSites }: { sites: number; emailSites: number 
 
   const j = job.data;
   // Ошибка запроса задания закрывает окно процесса: иначе оно показывало бы устаревшее «выполняется» без выхода.
-  const running = !!jobId && !job.error && j?.state === 'running';
+  const running = !!jobId && (!job.error || isTransient(job.error)) && j?.state === 'running';
 
   return (
     <SearchLayout
@@ -179,7 +179,7 @@ function PagesSearch({ sites, emailSites }: { sites: number; emailSites: number 
 }
 
 function PagesHistory({ activeId, onOpen }: { activeId: string | null; onOpen: (id: string) => void }) {
-  const recent = trpc.pages.recent.useQuery(undefined, { refetchInterval: (q) => (!q.state.error && q.state.data?.some((j) => j.state === 'running') ? 3000 : false) });
+  const recent = trpc.pages.recent.useQuery(undefined, { refetchInterval: (q) => pollEvery(q.state.error, q.state.data?.some((j) => j.state === 'running'), 3000) });
   const items = recent.data ?? [];
   return (
     <Card title={<><History size={13} /> {t('История')}</>}>

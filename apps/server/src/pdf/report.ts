@@ -13,7 +13,7 @@ import { exportFileName } from '../export/build.ts';
 import type { Deps } from '../ports.ts';
 import { fits, rowsFit } from './fit.ts';
 import { graphSvg } from './graph.ts';
-import { IMAGE_HEAD_BYTES, pdfImageKind } from './images.ts';
+import { BAD_IMAGE, IMAGE_HEAD_BYTES, pdfImageKind } from './images.ts';
 import { clean, markdownToPdf, type MdContext } from './markdown.ts';
 import { renderPdf, type PdfJob } from './render.ts';
 import { APP } from './theme.ts';
@@ -108,10 +108,9 @@ export class Report {
         return svg ? { svg, fit } : null;
       }
       if (!base64) return null;
-      // pdfkit понимает только JPEG и PNG: битая картинка не должна сорвать весь отчёт, а PNG с огромным заявленным
-      // размером — развернуться в памяти (images.ts).
+      // Здесь — только формат по первым байтам; проверяет и перекодирует картинку поток вёрстки (images.ts).
       const head = Buffer.from(body.slice(0, Math.ceil(IMAGE_HEAD_BYTES / 3) * 4), 'base64');
-      return pdfImageKind(head) ? { image: url, fit } : null;
+      return pdfImageKind(head) ? { image: url, fit } : { ...BAD_IMAGE };
     } catch {
       return null;
     }

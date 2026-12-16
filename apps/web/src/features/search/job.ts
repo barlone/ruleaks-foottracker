@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { FUZZY_MODES, GEO_MODES, SEARCH_KINDS, TG_MODES, type SearchSection } from '@ft/shared';
 import { trpc } from '../../lib/trpc.ts';
+import { isTransient } from '../../lib/errors.ts';
 import { t } from '../../lib/i18n.ts';
 
 // Общее для разделов поиска без разметки: подпись вида поиска, опрос задачи, запуск поиска из адреса.
@@ -16,14 +17,25 @@ export function kindLabel(section: SearchSection, kind: string): string {
 /** Открыт завершённый поиск с сохранёнными данными — страница показывает их в режиме редактирования. */
 export const isEditingJob = (job: { state: string; saved?: boolean } | undefined): boolean => job?.state === 'done' && !!job.saved;
 
+const RETRY_POLL_MS = 5000;
+
+/**
+ * Пауза до следующего опроса задачи: ms, пока она идёт. Сбой связи (сервер перезапускается) опрос не прекращает, а
+ * только замедляет — иначе поиск остался бы «выполняется» навсегда: шлюз опрашивает сама страница. Отказ по существу
+ * (задачи больше нет) — опрос окончен, хотя прежние данные ещё в кэше.
+ */
+export function pollEvery(error: unknown, running: boolean | undefined, ms: number): number | false {
+  if (error) return isTransient(error) ? RETRY_POLL_MS : false;
+  return running ? ms : false;
+}
+
 /** Опрос задачи, пока шлюз её считает. */
 export function useSearchJob(jobId: string | null) {
   const utils = trpc.useUtils();
   const q = trpc.search.job.useQuery(
     { id: jobId ?? '' },
     // И в фоне: тяжёлый поиск идёт минутами, пользователь тем временем на другой вкладке.
-    // После ошибки (задача пропала, сервер перезапущен) прежние данные остаются в кэше — опрос по ним не продолжаем.
-    { enabled: !!jobId, refetchInterval: (q) => (!q.state.error && q.state.data?.state === 'running' ? 1500 : false), refetchIntervalInBackground: true },
+    { enabled: !!jobId, refetchInterval: (q) => pollEvery(q.state.error, q.state.data?.state === 'running', 1500), refetchIntervalInBackground: true },
   );
   // Задача завершилась — обновить историю, чтобы там не осталось индикатора «выполняется».
   const state = q.data?.state;

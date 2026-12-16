@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { parentPort } from 'node:worker_threads';
 import type { TDocumentDefinitions, TFontDictionary } from 'pdfmake/interfaces';
 import { EMOJI_DIR, EMOJI_FONT, emojiFontDef } from './emoji.ts';
+import { prepareImages } from './images.ts';
 import type { PdfJob, WorkerRequest, WorkerResponse } from './render.ts';
 import { APP, MINT, TABLE_LAYOUTS } from './theme.ts';
 
@@ -80,6 +81,7 @@ function document(job: PdfJob): TDocumentDefinitions {
 const port = parentPort!;
 port.on('message', async ({ id, job }: WorkerRequest) => {
   try {
+    await prepareImages(job.content);
     const buf = await pdfmake.createPdf(document(job)).getBuffer();
     // Копия в своём ArrayBuffer: Buffer из пула нельзя передать (transfer) целиком.
     const data = new Uint8Array(buf);

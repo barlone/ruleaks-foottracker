@@ -126,6 +126,15 @@ export function errorText(e: unknown): string {
   return String(e);
 }
 
+/**
+ * Сбой связи или самого сервера (перезапуск, обрыв, 5xx): запрос можно повторить. Отказ по существу (4xx: задачи нет,
+ * сессия истекла) от повтора не изменится.
+ */
+export function isTransient(e: unknown): boolean {
+  const status = e instanceof TRPCClientError ? (e.data as { httpStatus?: number } | null | undefined)?.httpStatus : undefined;
+  return !status || status >= 500;
+}
+
 export function errorCode(e: unknown): string | null {
   return e instanceof TRPCClientError ? e.message.split(':')[0]! : null;
 }

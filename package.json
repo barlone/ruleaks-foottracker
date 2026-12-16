@@ -24,5 +24,9 @@
     "@types/node": "^26.6.4",
     "concurrently": "^10.0.5",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "glob": "^14.0.9",
+    "postcss-selector-parser": "^6.1.5"
   }
 }

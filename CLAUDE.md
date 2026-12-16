@@ -300,6 +300,12 @@ the `@ft/shared` catalogs, resolves a Telegram user from ID / @nick (`search_ids
 `choose`) / phone (raw phone search → first `tgids`), and stores each job as a snapshot (`SearchJob`, with per-section
 history and `clearHistory`). The gateway keeps results only minutes, hence snapshots.
 
+Telegram mode `byname` («Пользователи по имени», `search/tgNames.ts`): the gateway's `search_ids.byname` (API 17, inline,
+whole display name, ≤ 1000 users; `SearchGateway.tgUsersByName`) and, when the pool has a usable token, FunStat's
+`users/name_usage`, run in parallel and merged by Telegram ID. One FunStat request per search (page of 100, ≤ 20 s) —
+the swagger gives no price for the method. A failed source becomes `sources.*.error` in the result; the job fails only
+when neither answered. The snapshot has its own shape (`TgNamesResult`), not the gateway's.
+
 Name search (`name` kind, `parseNameQuery` in `@ft/shared` `search.ts` — the rules of the gateway's
 `partNameBDayParams`): up to three name parts, an initial is one letter (`И`, `И.`, `И*`), `*` in the date or instead
 of the 2nd/3rd part = not given. A single initial needs a full date of birth (gateway ≥ 1.40), without it only
@@ -928,7 +934,7 @@ first, even spacing of 1/X s and never more than X sends in any one-second windo
 `funstat:token-out`), another token; 429 → pause; 403 is ambiguous → retried after 1 / 3 / 5 s (as
 `D:\PyProjs\FunStatTgIdsMsgCnts` does); anything else, a lost answer included, is **not** retried — many methods are paid
 (the «COST» in the swagger summaries). Errors are `FunstatError` → `FUNSTAT_*` in `lib/errors.ts`. Admin mutations must
-call `deps.funstat.invalidate()` / `forget(id)`. `[funstat-api]`: `api-url`, `timeout-sec`. `routers/funstat.ts` `userCounts` (`funstat/counts.ts`: the free `messages_count` + `groups_count?onlyMsg=true`, answers cached 1 h in memory, errors not; `null` = no usable token) feeds the «В FunStat сообщений …, групп …» line under the result of the Telegram «Комментарии» search; the query goes with `trpc: { context: { alone: true } }` — outside the tRPC batch (`main.tsx`), so a slow answer holds nobody up;
+call `deps.funstat.invalidate()` / `forget(id)`. `[funstat-api]`: `api-url`, `timeout-sec`. `routers/funstat.ts` `userCounts` (`funstat/counts.ts`: the free `messages_count` + `groups_count?onlyMsg=true`, answers cached 1 h in memory, errors not; `null` = no usable token) feeds the «В FunStat сообщений …, групп …» line under the result of the Telegram «Комментарии» search; the query goes with `trpc: { context: { alone: true } }` — outside the tRPC batch (`main.tsx`), so a slow answer holds nobody up; the other user of the pool is the Telegram «Пользователи по имени» search (`search/tgNames.ts`);
 the token check works on production with a real token (2026-12-15), 429 / 403 were only seen on a fake server. Tests: `apps/server/tests/funstat.test.ts`.
 Bot notifications: port `UserNotifier` (`deps.notifier`) — `PgNotifier` inserts into the bot's queue
 `bot_notifications` + `pg_notify` in one query, `LogNotifier` without `[project-db]`, `null` in solo modes. `share`

@@ -217,6 +217,14 @@ const en: Record<string, string> = {
   'найден по {via}': 'found by {via}',
   'Отчёт по результату поиска в PDF': 'Search result report in PDF',
 
+  'Поиск идёт по базе комментариев, а если администратор добавил токены FunStat — и в FunStat; найденные в обоих источниках сводятся по Telegram ID.': 'The search covers the comment database and, if the administrator has added FunStat tokens, FunStat too; users found in both are merged by Telegram ID.',
+  'База': 'Database',
+  'Пользователей с таким именем не найдено': 'No users with this name',
+  'без имени': 'no name',
+  'бот': 'bot',
+  'пользователей: {n}': 'users: {n}',
+  'Все пользователи ({n})': 'All users ({n})',
+
   // TgResults.tsx
   'Фильтр по тексту комментария': 'Filter by comment text',
   'Сбросить фильтр': 'Clear the filter',

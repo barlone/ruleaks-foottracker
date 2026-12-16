@@ -903,10 +903,10 @@ export interface TgMode {
   id: string;
   label: string;
   path: string;
-  /** user — нужен пользователь (ID, @ник или телефон), text — выражение полнотекстового поиска. */
-  input: 'user' | 'text';
-  /** Форма ответа: комментарии одного пользователя, многих, или счётчики активности. */
-  result: 'comments' | 'multi' | 'month' | 'week';
+  /** user — нужен пользователь (ID, @ник или телефон), text — выражение полнотекстового поиска, name — отображаемое имя. */
+  input: 'user' | 'text' | 'name';
+  /** Форма ответа: комментарии одного пользователя, многих, счётчики активности или список пользователей. */
+  result: 'comments' | 'multi' | 'month' | 'week' | 'users';
   hint: string;
 }
 
@@ -922,11 +922,14 @@ export const TG_MODES = [
   { id: 'week_activity', label: 'Активность по часам', path: tg('comments.week_activity'), input: 'user', result: 'week', hint: 'Распределение по дням недели и часам — помогает оценить часовой пояс и режим дня' },
   // Шлюз ищет через websearch_to_tsquery('russian', …) — синтаксис «как в поисковиках», не to_tsquery (см. tsquery.ts).
   { id: 'fulltext', label: 'Полнотекстовый поиск', path: tg('comments.fulltext_search'), input: 'text', result: 'multi', hint: 'Поиск по тексту комментариев: слова через пробел — все сразу, or — любое из, -слово — исключить, "фраза в кавычках" — слова подряд; окончания не важны' },
+  // Отвечает сразу, без задачи; сервер добавляет найденных в FunStat (apps/server/src/search/tgNames.ts).
+  { id: 'byname', label: 'Пользователи по имени', path: tg('search_ids.byname'), input: 'name', result: 'users', hint: 'Пользователи с таким отображаемым именем (не ником): имя нужно полностью, как в профиле, — регистр не важен, порядок слов важен' },
 ] as const satisfies readonly TgMode[];
 
 export type TgModeId = (typeof TG_MODES)[number]['id'];
 export const TG_MODE_IDS = TG_MODES.map((m) => m.id) as [TgModeId, ...TgModeId[]];
 export const TG_BYNIK_PATH = tg('search_ids.bynik');
+export const TG_BYNAME_PATH = tg('search_ids.byname');
 
 export function findTgMode(id: string): TgMode | undefined {
   return TG_MODES.find((m) => m.id === id);
@@ -941,6 +944,29 @@ export function parseTgUser(raw: string): { kind: 'tgid' | 'nik' | 'phone'; valu
   const nik = v.replace(/^@/, '').replace(/^https?:\/\/t\.me\//i, '');
   if (/^[A-Za-z][A-Za-z0-9_]{3,31}$/.test(nik)) return { kind: 'nik', value: nik };
   return null;
+}
+
+/** Отображаемое имя для поиска: причина отказа или null. Имя из одних разделителей шлюз не ищет (nameSeparators). */
+export function tgNameProblem(raw: string): string | null {
+  return /[^\s().,#-]/.test(raw) ? null : 'Укажите отображаемое имя — в нём должны быть буквы, цифры или эмодзи';
+}
+
+/** Пользователь, найденный по отображаемому имени. */
+export interface TgNamedUser {
+  id: string;
+  /** Имя, как оно записано в источниках; различаются — все. */
+  names: string[];
+  /** Ник без @ — его знает только FunStat. */
+  nik?: string;
+  bot?: boolean;
+  /** Где найден: base — база шлюза. */
+  in: ('base' | 'funstat')[];
+}
+/** Сколько нашёл источник; error — он не ответил: текст шлюза или код FUNSTAT_…. */
+export interface TgNamesSource { found: number; truncated?: boolean; error?: string }
+/** Снимок поиска «Пользователи по имени». funstat: null — годных токенов FunStat нет, он не опрашивался. */
+export interface TgNamesResult {
+  job: { users: TgNamedUser[]; sources: { base: TgNamesSource; funstat: TgNamesSource | null } };
 }
 
 /** TCmntsMsg / TCmntsGrp / TCmntsUser шлюза (service/tgcomments/model.go). */

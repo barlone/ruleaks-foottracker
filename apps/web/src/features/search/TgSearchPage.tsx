@@ -1,20 +1,20 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { AtSign, CalendarDays, Clock, FileText, MessageSquare, Reply, ReplyAll, Send, SmilePlus, TextSearch, UserRound, type LucideIcon } from 'lucide-react';
+import { AtSign, CalendarDays, Clock, FileText, MessageSquare, Reply, ReplyAll, Send, SmilePlus, TextSearch, UserRound, UserSearch, type LucideIcon } from 'lucide-react';
 import {
-  TG_MODES, checkFulltext, findTgMode, fulltextHighlight, parseTgUser,
-  type TgComment, type TgGroup, type TgModeId, type TgMonthActivity, type TgUser, type TgUserMsgs, type TgWeekActivity,
+  TG_MODES, checkFulltext, findTgMode, fulltextHighlight, parseTgUser, tgNameProblem,
+  type TgComment, type TgGroup, type TgModeId, type TgMonthActivity, type TgNamesResult, type TgNamesSource, type TgUser, type TgUserMsgs, type TgWeekActivity,
 } from '@ft/shared';
 import { Button, Card, Empty, Input, Spinner, Tag } from '../../components/ui.tsx';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
-import { errorText } from '../../lib/errors.ts';
+import { codeText, errorText } from '../../lib/errors.ts';
 import { fmtUtc } from '../../lib/format.ts';
 import { currentLang, locale, t, tn, tx } from '../../lib/i18n.ts';
 import { TgPdfDialog } from './TgPdfDialog.tsx';
 import { AddToDossierDialog, type PendingPost, type PendingValue } from './AddToDossierDialog.tsx';
 import { JobStatus, ModeTabs, ResultBar, SearchLayout } from './common.tsx';
 import { useRunOnMount, useSearchJob } from './job.ts';
-import { CommentList, MonthActivity, MultiUserList, WeekActivity } from './TgResults.tsx';
+import { CommentList, MonthActivity, MultiUserList, NamedUserList, WeekActivity } from './TgResults.tsx';
 import { ckey, commentToPost, commentsPeriod } from './tgPosts.ts';
 import { TrackButton } from '../trackings/TrackButton.tsx';
 
@@ -40,6 +40,7 @@ const MODE_ICONS: Record<TgModeId, LucideIcon> = {
   month_activity: CalendarDays,
   week_activity: Clock,
   fulltext: TextSearch,
+  byname: UserSearch,
 };
 
 /** «Поиск в Telegram» — /tgsearch бота. */
@@ -78,6 +79,7 @@ export function TgSearchPage() {
 
   useRunOnMount(() => run(params.mode as TgModeId, params.q!), !!(params.q && params.mode), !!me.data?.access.active);
 
+  const badName = info.input === 'name' && value.trim() ? tgNameProblem(value) : null;
   const who = info.input === 'user' && value.trim() ? parseTgUser(value) : null;
   // Полнотекстовый: как выражение поймёт поиск (websearch_to_tsquery в PostgreSQL) и что в нём не сработает.
   // Разбор — через 300 мс после последнего нажатия, чтобы не мешать набору.
@@ -114,7 +116,7 @@ export function TgSearchPage() {
         >
           <div className="flex gap-3 max-md:flex-col">
             <div className="relative flex-1">
-              {info.input === 'user' ? (
+              {info.input !== 'text' ? (
                 <UserRound size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mint/70" />
               ) : (
                 <Send size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-mint/70" />
@@ -123,12 +125,12 @@ export function TgSearchPage() {
                 autoFocus
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
-                placeholder={info.input === 'user' ? '1143789744 · @nickname · +7 916 123-45-67' : FULLTEXT_EXAMPLE}
+                placeholder={info.input === 'user' ? '1143789744 · @nickname · +7 916 123-45-67' : info.input === 'name' ? t('Иван Петров') : FULLTEXT_EXAMPLE}
                 className="h-12 pl-10 font-mono text-base"
                 disabled={disabled}
               />
             </div>
-            <Button type="submit" variant="primary" className="h-12 px-6" disabled={disabled || !value.trim() || start.isPending || (info.input === 'user' && !who) || !!ft?.errors.length}>
+            <Button type="submit" variant="primary" className="h-12 px-6" disabled={disabled || !value.trim() || start.isPending || (info.input === 'user' && !who) || !!badName || !!ft?.errors.length}>
               {start.isPending ? <Spinner className="border-mint-ink/30 border-t-mint-ink" /> : t('Искать')}
             </Button>
           </div>
@@ -154,6 +156,7 @@ export function TgSearchPage() {
                 <Tag tone="warn">{t('нужен Telegram ID, @ник или телефон')}</Tag>
               )
             )}
+            {badName && <Tag tone="warn">{t(badName)}</Tag>}
             {start.error && <Tag tone="danger">{errorText(start.error)}</Tag>}
           </div>
           {ft && (
@@ -175,7 +178,9 @@ export function TgSearchPage() {
         <TgJobView job={job.data} loading={job.isLoading} error={job.error ? errorText(job.error) : null} onRun={onRun} />
       ) : (
         <Empty>
-          {t('Пользователя можно указать по ID, @нику или телефону — ник и телефон сервер переведёт в Telegram ID так же, как это делает бот.')}
+          {info.input === 'name'
+            ? t('Поиск идёт по базе комментариев, а если администратор добавил токены FunStat — и в FunStat; найденные в обоих источниках сводятся по Telegram ID.')
+            : t('Пользователя можно указать по ID, @нику или телефону — ник и телефон сервер переведёт в Telegram ID так же, как это делает бот.')}
         </Empty>
       )}
     </SearchLayout>
@@ -204,6 +209,12 @@ function FunstatLine({ tgid }: { tgid: string }) {
       {t('В FunStat сообщений {messages}, групп {groups}', { messages: messages.toLocaleString(locale()), groups: groups.toLocaleString(locale()) })}
     </div>
   );
+}
+
+/** Итог источника в поиске по имени: сколько нашёл или почему не ответил. */
+function NameSource({ label, source }: { label: string; source: TgNamesSource }) {
+  if (source.error) return <span className="text-warn">{label}: {/^FUNSTAT_/.test(source.error) ? codeText(source.error) : tx(source.error)}</span>;
+  return <span>{label}: {source.found.toLocaleString(locale())}{source.truncated && t(' (не все)')}</span>;
 }
 
 /** Результат поиска; memo — набор текста в поле поиска его не перерисовывает. */
@@ -266,8 +277,10 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
   ];
 
   let body;
+  /** Строка под итогом. */
+  let note = job.kind === 'comments' && job.params.tgid ? <FunstatLine tgid={job.params.tgid} /> : undefined;
   let summary = '';
-  /** Сообщений в результате — для окна PDF; у активности их нет. */
+  /** Сообщений (в поиске по имени — пользователей) в результате — для окна PDF; у активности их нет. */
   let total: number | null = null;
   if (mode.result === 'comments') {
     const comments = (res.comments as TgComment[] | undefined) ?? [];
@@ -312,6 +325,18 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
       />
       </>
     );
+  } else if (mode.result === 'users') {
+    const found = (res as Partial<TgNamesResult['job']>).users ?? [];
+    const { base, funstat } = (res as Partial<TgNamesResult['job']>).sources ?? {};
+    total = found.length;
+    summary = tn(found.length, '{n} пользователь|{n} пользователя|{n} пользователей') + (base?.truncated || funstat?.truncated ? t(' (не все)') : '');
+    note = (
+      <div className="mt-1 flex flex-wrap gap-x-3">
+        {base && <NameSource label={t('База')} source={base} />}
+        {funstat && <NameSource label="FunStat" source={funstat} />}
+      </div>
+    );
+    body = <NamedUserList key={job.id} users={found} picked={new Set(users.keys())} onPickUser={pickUser} onUserComments={(id) => onRun('comments', id)} />;
   } else if (mode.result === 'month') {
     summary = t('активность по месяцам');
     body = <MonthActivity years={(res.years as TgMonthActivity | undefined) ?? {}} />;
@@ -330,10 +355,10 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
       )}
       <ResultBar
         summary={summary}
-        note={job.kind === 'comments' && job.params.tgid ? <FunstatLine tgid={job.params.tgid} /> : undefined}
+        note={note}
         selected={posts.size + users.size}
         onAdd={() => setDialog(true)}
-        // Отслеживается пользователь, по которому шёл поиск; у полнотекстового его нет.
+        // Отслеживается пользователь, по которому шёл поиск; у полнотекстового и поиска по имени его нет.
         lead={job.params.tgid ? <TrackButton tgid={job.params.tgid} /> : undefined}
         extra={
           <Button size="sm" onClick={() => setPdfOpen(true)} title={t('Отчёт по результату поиска в PDF')}>
@@ -341,7 +366,7 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
           </Button>
         }
       />
-      <TgPdfDialog jobId={job.id} total={total} selected={[...posts.keys()]} open={pdfOpen} onOpenChange={setPdfOpen} />
+      <TgPdfDialog jobId={job.id} total={total} unit={mode.result === 'users' ? 'users' : 'messages'} selected={mode.result === 'users' ? [...users.keys()] : [...posts.keys()]} open={pdfOpen} onOpenChange={setPdfOpen} />
       {body}
       <AddToDossierDialog
         open={dialog}

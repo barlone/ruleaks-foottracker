@@ -147,6 +147,9 @@ const en: Record<string, string> = {
   'Полнотекстовый поиск': 'Full-text search',
   'Поиск по тексту комментариев: слова через пробел — все сразу, or — любое из, -слово — исключить, "фраза в кавычках" — слова подряд; окончания не важны':
     'Search comment text: words separated by spaces — all of them, or — any of them, -word — exclude, "quoted phrase" — words in a row; word endings don’t matter',
+  'Пользователи по имени': 'Users by name',
+  'Пользователи с таким отображаемым именем (не ником): имя нужно полностью, как в профиле, — регистр не важен, порядок слов важен': 'Users with this display name (not nickname): the name is needed in full, as in the profile — case doesn’t matter, word order does',
+  'Укажите отображаемое имя — в нём должны быть буквы, цифры или эмодзи': 'Enter a display name — it must contain letters, digits or emoji',
   // FUZZY_MODES
   'Маска email': 'Email mask',
   '? — один любой символ, * — любая последовательность. Примеры: nero??@mail.ru · nero01@*.ru · nero??@*':

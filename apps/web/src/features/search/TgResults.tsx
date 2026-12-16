@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import clsx from 'clsx';
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CornerDownRight, ExternalLink, MessagesSquare, Search as SearchIcon, User, X } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
-import { WEEK_DAYS, highlightParts, type FtHighlight, type TgComment, type TgGroup, type TgMonthActivity, type TgUser, type TgUserMsgs, type TgWeekActivity } from '@ft/shared';
+import { WEEK_DAYS, highlightParts, type FtHighlight, type TgComment, type TgGroup, type TgMonthActivity, type TgNamedUser, type TgUser, type TgUserMsgs, type TgWeekActivity } from '@ft/shared';
 import { Card, Empty, Segmented, Tag } from '../../components/ui.tsx';
 import { fmtUtc } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
@@ -327,6 +327,55 @@ export function MultiUserList({
         );
       })}
       <Pager {...paging} total={total} />
+    </div>
+  );
+}
+
+/** Пользователи, найденные по отображаемому имени: база шлюза и FunStat. */
+export function NamedUserList({ users, picked, onPickUser, onUserComments }: {
+  users: TgNamedUser[];
+  picked: Set<string>;
+  onPickUser: (tgid: string, label: string) => void;
+  onUserComments: (tgid: string) => void;
+}) {
+  const paging = usePaging(users.length, users);
+  if (!users.length) return <Empty>{t('Пользователей с таким именем не найдено')}</Empty>;
+  return (
+    <div ref={paging.anchor} className="scroll-mt-16 space-y-3">
+      <Pager {...paging} total={users.length} />
+      <div className="divide-y divide-line-soft rounded-xl border border-line-soft">
+        {users.slice(paging.from, paging.to).map((u) => {
+          const on = picked.has(u.id);
+          return (
+            <div key={u.id} className={clsx('flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 transition', on ? 'bg-mint/5' : 'hover:bg-mint/[0.03]')}>
+              <button
+                type="button"
+                onClick={() => onPickUser(u.id, u.names[0] ?? u.id)}
+                title={t('Отметить Telegram ID для досье')}
+                aria-pressed={on}
+                className={clsx('grid size-4 shrink-0 cursor-pointer place-items-center rounded border', on ? 'border-mint bg-mint text-mint-ink' : 'border-line')}
+              >
+                {on && <Check size={11} strokeWidth={3} />}
+              </button>
+              <span className="min-w-40 flex-1 break-words text-sm font-semibold">{u.names.join(' / ') || t('без имени')}</span>
+              {u.bot && <Tag tone="warn">{t('бот')}</Tag>}
+              {u.nik && (
+                <a href={`https://t.me/${u.nik}`} target="_blank" rel="noreferrer noopener" className="font-mono text-xs text-dim hover:text-mint">@{u.nik}</a>
+              )}
+              <span className="font-mono text-xs text-mint">ID {u.id}</span>
+              {u.in.includes('base') && <Tag tone="dim">{t('База')}</Tag>}
+              {u.in.includes('funstat') && <Tag tone="info">FunStat</Tag>}
+              <button type="button" onClick={() => onUserComments(u.id)} title={t('Все комментарии пользователя')} className="cursor-pointer text-mute hover:text-mint">
+                <MessagesSquare size={15} />
+              </button>
+              <Link to="/search" search={{ kind: 'tgid', q: u.id }} title={t('Поиск по атрибутам')} className="text-mute hover:text-mint">
+                <SearchIcon size={15} />
+              </Link>
+            </div>
+          );
+        })}
+      </div>
+      <Pager {...paging} total={users.length} />
     </div>
   );
 }

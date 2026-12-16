@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { funstatClaims, funstatExpired, maskFunstatToken, newId, parseFunstatToken } from '@ft/shared';
+import { funstatClaims, funstatExpired, maskFunstatToken, newId, parseFunstatToken, tgNameProblem } from '@ft/shared';
 import type { Deps } from '../src/ports.ts';
 import { MemoryFunstatTokens } from '../src/adapters/memory/funstatTokens.ts';
 import { PgFunstatTokens } from '../src/adapters/postgres/funstatTokens.ts';
@@ -12,6 +12,8 @@ import { cluster } from './cluster.ts';
 
 process.env.FT_CONFIG = resolve('apps/server/tests/test.ini');
 const { adminRouter } = await import('../src/routers/admin.ts');
+const { tgUsersByName } = await import('../src/search/tgNames.ts');
+const { GatewayError } = await import('../src/ports.ts');
 
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
 const jwt = (uid: string, exp = 1_827_602_876) => `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ uid, exp })}.sig-${uid}`;
@@ -203,4 +205,64 @@ test('funstat: user counts are cached for an hour, errors are not', async (t) =>
   await assert.rejects(counts(pool, '1'), code('API', 500));
   broken = false;
   assert.deepEqual(await counts(pool, '1'), { messages: 241, groups: 14 });
+});
+
+test('telegram users by name: gateway and FunStat merged by ID, a failed source does not hide the other', async (t) => {
+  let reply: (res: ServerResponse) => unknown = (res) => ok(res, {
+    success: true, tech: {},
+    data: { total: 3, isLastPage: false, data: [
+      { id: 2, first_name: 'Иван', last_name: 'Петров ', userName: '@ivan', is_bot: false },
+      { id: 3, first_name: 'Иван', last_name: null, userName: null, is_bot: true },
+    ] },
+  });
+  const { pool, add, seen } = await setup(t, (_u, _req, res) => void reply(res));
+  let base = async () => ({ users: [{ id: '1', name: 'Иван Петров' }, { id: '2', name: 'иван-петров' }], truncated: false });
+  const deps = { gateway: { tgUsersByName: () => base() }, funstat: pool };
+  const run = async (ms?: number) => {
+    const r = await tgUsersByName(deps, 'tok', 'Иван Петров', ms);
+    return 'error' in r ? r.error : r.result.job;
+  };
+  const only = await run();
+  assert.ok(typeof only === 'object' && only.sources.funstat === null && only.users.length === 2, 'без токенов FunStat не опрашивается');
+  assert.equal(seen.length, 0);
+
+  await add('a');
+  pool.invalidate();
+  assert.deepEqual(await run(), {
+    users: [
+      { id: '1', names: ['Иван Петров'], in: ['base'] },
+      { id: '2', names: ['иван-петров', 'Иван Петров'], nik: 'ivan', in: ['base', 'funstat'] },
+      { id: '3', names: ['Иван'], bot: true, in: ['funstat'] },
+    ],
+    sources: { base: { found: 2 }, funstat: { found: 2, truncated: true } },
+  });
+  const url = new URL(seen[0]!.url, 'http://x');
+  assert.equal(url.pathname, '/api/v1/users/name_usage');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { name: 'Иван Петров', page: '1', pageSize: '100' });
+
+  const good = reply;
+  for (const [answer, error] of [
+    [(res: ServerResponse) => refuse(res, 500), 'FUNSTAT_API'],
+    [(res: ServerResponse) => ok(res, { success: true, tech: {}, data: { data: [{ id: 'x' }] } }), 'FUNSTAT_PARSE'],
+    [() => {}, 'FUNSTAT_TIMEOUT'],
+  ] as const) {
+    reply = answer;
+    const r = await run(300);
+    assert.ok(typeof r === 'object');
+    assert.deepEqual(r.sources, { base: { found: 2 }, funstat: { found: 0, error } });
+  }
+  base = async () => { throw new GatewayError('шлюз лежит'); };
+  assert.equal(await run(300), 'шлюз лежит');
+  reply = (res) => ok(res, { success: true, tech: {} });
+  assert.deepEqual(await run(), { users: [], sources: { base: { found: 0, error: 'шлюз лежит' }, funstat: { found: 0 } } });
+  reply = good;
+  const r = await run();
+  assert.ok(typeof r === 'object' && r.users.length === 2);
+  base = async () => { throw new TypeError('bug'); };
+  await assert.rejects(run(), TypeError);
+});
+
+test('telegram display name: separators alone are refused', () => {
+  for (const bad of ['', ' ', '.', '-(.,)#']) assert.ok(tgNameProblem(bad));
+  for (const good of ['Иван', 'J', '🔥', '李']) assert.equal(tgNameProblem(good), null);
 });

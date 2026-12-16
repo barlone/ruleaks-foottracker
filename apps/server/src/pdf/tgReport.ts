@@ -1,7 +1,7 @@
 import type { Content } from 'pdfmake/interfaces';
 import {
   TG_PDF_MAX, WEEK_DAYS, findTgMode, fulltextHighlight, highlightParts, tgTimeToIso,
-  type FtHighlight, type SearchJob, type TgComment, type TgGroup, type TgMonthActivity, type TgPdfRequest, type TgUserMsgs, type TgWeekActivity,
+  type FtHighlight, type SearchJob, type TgComment, type TgGroup, type TgMonthActivity, type TgNamedUser, type TgNamesResult, type TgPdfRequest, type TgUserMsgs, type TgWeekActivity,
 } from '@ft/shared';
 import type { Deps } from '../ports.ts';
 import { EMOJI_FONT, emojiRuns, hasEmoji, withEmoji } from './emoji.ts';
@@ -23,6 +23,7 @@ const QUOTE_MAX = 500;
 /** Сообщение короче — неразрывный блок; длиннее — может переходить на следующую страницу
  *  (неразрывный блок выше страницы pdfmake не может разместить и теряет). */
 const UNBREAKABLE_MAX = 1200;
+const NAME_SOURCES: Record<TgNamedUser['in'][number], string> = { base: 'база', funstat: 'FunStat' };
 const ckey = (c: TgComment) => `${c.grp_id}:${c.msg_id}`;
 
 class TgReport {
@@ -111,6 +112,29 @@ class TgReport {
     });
   }
 
+  /** Найденные по отображаемому имени — таблицей. */
+  users(list: TgNamedUser[]): Content[] {
+    const cell = (text: string, link?: string): Content => ({ ...(withEmoji(text) as object), ...(link ? { link, color: '#1a5fb4' } : {}) }) as Content;
+    return [{
+      table: {
+        headerRows: 1,
+        widths: ['*', 110, 80, 90],
+        body: [
+          ['Имя', 'Ник', 'Telegram ID', 'Источник'].map((text) => ({ text, style: 'th' })),
+          ...list.map((u) => [
+            cell(u.names.join(' / ') + (u.bot ? ' (бот)' : '')),
+            u.nik ? cell(`@${u.nik}`, `https://t.me/${u.nik}`) : cell(''),
+            cell(u.id),
+            cell(u.in.map((s) => NAME_SOURCES[s]).join(', ')),
+          ]),
+        ],
+        dontBreakRows: true,
+      },
+      layout: 'lightHorizontalLines',
+      fontSize: 8.5,
+    }];
+  }
+
   month(years: TgMonthActivity): Content[] {
     const ys = Object.keys(years).sort();
     const rows = ys.map((y) => {
@@ -163,7 +187,16 @@ class TgReport {
   }
 }
 
-/** Отчёт по снимку поиска в Telegram; only — ключи отмеченных сообщений (иначе все, не больше TG_PDF_MAX). */
+/** Какой источник ответил не полностью или не ответил вовсе. */
+function namesNote({ sources }: Partial<TgNamesResult['job']>): string {
+  const notes = (['base', 'funstat'] as const).flatMap((k) => {
+    const s = sources?.[k];
+    return s?.error ? [`${NAME_SOURCES[k]}: нет ответа`] : s?.truncated ? [`${NAME_SOURCES[k]}: показаны не все`] : [];
+  });
+  return notes.length ? `; ${notes.join(', ')}` : '';
+}
+
+/** Отчёт по снимку поиска в Telegram; only — ключи отмеченных сообщений, у поиска по имени — ID пользователей (иначе все, не больше TG_PDF_MAX). */
 export async function tgSearchPdf(deps: Deps, userId: string, job: SearchJob, req: TgPdfRequest) {
   const r = new Report(deps, userId, { ...req, id: job.id, options: { photos: false, related: false, sources: false } });
   const t = new TgReport(r, job);
@@ -193,6 +226,12 @@ export async function tgSearchPdf(deps: Deps, userId: string, job: SearchJob, re
       }
     }
     body = users.length ? t.byUser(users) : [{ text: 'Сообщений нет', style: 'muted' }];
+  } else if (mode.result === 'users') {
+    const found = (res as Partial<TgNamesResult['job']>).users ?? [];
+    const list = found.filter((u) => !only || only.has(u.id));
+    total = list.length;
+    included = Math.min(total, TG_PDF_MAX);
+    body = list.length ? t.users(list.slice(0, TG_PDF_MAX)) : [{ text: 'Пользователей нет', style: 'muted' }];
   } else if (mode.result === 'month') {
     body = t.month((res.years as TgMonthActivity | undefined) ?? {});
   } else {
@@ -203,7 +242,7 @@ export async function tgSearchPdf(deps: Deps, userId: string, job: SearchJob, re
   const title = `${mode.label}: ${job.query}`;
   const extra: [string, Content][] = [
     ['Режим', { text: mode.label }],
-    [mode.input === 'text' ? 'Выражение' : 'Запрос', { text: clean(job.query) }],
+    [mode.input === 'text' ? 'Выражение' : mode.input === 'name' ? 'Имя' : 'Запрос', { text: clean(job.query) }],
     ...(who ? [['Пользователь', { text: who }] as [string, Content]] : []),
     ['Поиск выполнен', { text: r.dateTime(job.startedAt) }],
     ...(mode.result === 'comments' || mode.result === 'multi'
@@ -214,6 +253,7 @@ export async function tgSearchPdf(deps: Deps, userId: string, job: SearchJob, re
           },
         ] as [string, Content]]
       : []),
+    ...(mode.result === 'users' ? [['Пользователей', { text: `${included}${only ? ' — только отмеченные' : ''}${namesNote(res as Partial<TgNamesResult['job']>)}` }] as [string, Content]] : []),
   ];
   return r.render(title, 'search', [{ text: clean(title), style: 'h1', margin: [0, 0, 0, 8] }, ...body], extra);
 }

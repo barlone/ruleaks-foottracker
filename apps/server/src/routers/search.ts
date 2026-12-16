@@ -2,7 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
   FUZZY_MODE_IDS, GEO_RADIUS_MAX_M, GEO_RADIUS_PATH, SEARCH_KINDS, STEP2_FIELDS, STEP2_KINDS, SearchSectionSchema, TG_MODE_IDS,
-  checkFulltext, checkMask, detectKind, nameQueryProblem, rawSearchPath, geoQuery, findFuzzyMode, findKind, findTgMode, normalizePlateMask, parseTgUser, removeSavedValues, restoreSavedValues, searchParams,
+  checkFulltext, checkMask, detectKind, nameQueryProblem, rawSearchPath, geoQuery, findFuzzyMode, findKind, findTgMode, normalizePlateMask, parseTgUser, tgNameProblem, removeSavedValues, restoreSavedValues, searchParams,
   AttrPdfRequest, AttrXlsxRequest, TgPdfRequest, type LeakCard, type SearchJob, type SearchSection,
 } from '@ft/shared';
 import { appConfig } from '../config.ts';
@@ -13,6 +13,7 @@ import { loadAttrJob } from '../export/attrPick.ts';
 import { attrSearchXlsx } from '../xlsx/attrBook.ts';
 import { step2Begin, step2Of, step2Run } from '../search/step2.ts';
 import { waitDone } from '../search/wait.ts';
+import { tgUsersByName } from '../search/tgNames.ts';
 
 // Сайт — посредник между браузером и шлюзом: токен пользователя не покидает сервер,
 // опрос job.results ведёт сервер, а результат сохраняется снимком (у шлюза он живёт минуты).
@@ -250,6 +251,15 @@ export const searchRouter = router({
       const mode = findTgMode(input.mode)!;
       const params: Record<string, string> = {};
       const extra: Record<string, string> = {};
+      if (mode.input === 'name') {
+        const bad = tgNameProblem(input.value);
+        if (bad) throw new TRPCError({ code: 'BAD_REQUEST', message: bad });
+        // Шлюз отвечает сразу, без задачи: поиск завершён, как только ответили он и FunStat.
+        const ans = await tgUsersByName(ctx.deps, tok, input.value);
+        return ctx.deps.searches.create({
+          ...base, ...ans, kind: mode.id, deep: false, params: {}, state: 'error' in ans ? 'failed' : 'done', gatewayJobId: null, gatewayService: 'tgcmnts',
+        });
+      }
       if (mode.input === 'text') {
         // Заведомо пустой запрос (одни стоп-слова, одни исключения, меньше 3 букв) не тратит запрос к шлюзу.
         const check = checkFulltext(input.value);

@@ -82,6 +82,16 @@ export class MemoryGateway implements SearchGateway {
     return /multi/i.test(nik) ? [id(0), id(3), id(7)] : [id(0)];
   }
 
+  /** dev: имя с «none» — никого, с «many» — много и не все. */
+  async tgUsersByName(_token: string, name: string) {
+    await sleep(300);
+    if (/none/i.test(name)) return { users: [], truncated: false };
+    const many = /many/i.test(name);
+    const h = hash(name.toLowerCase());
+    const users = Array.from({ length: many ? 1000 : 3 + (h % 5) }, (_, i) => ({ id: String(100000000 + ((h + i * 7919) % 900000000)), name }));
+    return { users, truncated: many };
+  }
+
   async trackings(token: string): Promise<TgTracking[]> {
     await sleep(200);
     return [...(this.tracked.get(token) ?? [])].map(([tgid, x]) => ({

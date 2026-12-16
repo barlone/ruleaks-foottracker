@@ -79,6 +79,12 @@ export interface GatewayStats {
   pollMs: number;
 }
 
+/** Пользователь Telegram, найденный по отображаемому имени. */
+export interface TgNameMatch {
+  id: string;
+  name: string;
+}
+
 export interface SearchGateway {
   /** Счётчики времени по токену; null — запросов этим токеном не было (или клиент их не ведёт). */
   stats?(token: string): GatewayStats | null;
@@ -86,6 +92,8 @@ export interface SearchGateway {
   poll(token: string, service: 'ruleaks' | 'tgcmnts', jobId: string): Promise<GatewayAnswer>;
   /** search_ids.bynik: Telegram ID по нику (отвечает сразу, без job.results). */
   tgIdsByNik(token: string, nik: string): Promise<string[]>;
+  /** search_ids.byname: пользователи по отображаемому имени целиком (отвечает сразу). truncated — отданы не все. Отказ — GatewayError. */
+  tgUsersByName(token: string, name: string): Promise<{ users: TgNameMatch[]; truncated: boolean }>;
   // Отслеживания пользователей Telegram (/tgcmnts/v1/trackings.*) — свои у каждого токена. Отказ — GatewayError.
   trackings(token: string): Promise<TgTracking[]>;
   /**

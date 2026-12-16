@@ -1,4 +1,4 @@
-import { TG_BYNIK_PATH, type TgTracking, type TgTrackingChange } from '@ft/shared';
+import { TG_BYNAME_PATH, TG_BYNIK_PATH, type TgTracking, type TgTrackingChange } from '@ft/shared';
 import { alert } from '../../alerting.ts';
 import type { AppConfig } from '@ft/config';
 import { GatewayError, type GatewayAnswer, type GatewayStats, type SearchGateway } from '../../ports.ts';
@@ -26,6 +26,8 @@ interface Body {
   error?: { code?: number | string; text?: string };
   job?: { id?: number | string; state?: string };
   ids?: (number | string)[];
+  users?: { name: string; tgid: number }[];
+  truncated?: boolean;
   trackings?: { tgid: number; created_at: string; frozen: boolean; notify_alias?: string; comments_taked_at: string; likes_taked_at: string }[];
   changes?: { tgid: number; comments_changed_at?: string; likes_changed_at?: string; user_attrs_changed_at?: string }[];
   'sequence-code'?: number;
@@ -316,6 +318,11 @@ export class HttpGateway implements SearchGateway {
   async tgIdsByNik(token: string, nik: string): Promise<string[]> {
     const body = await this.call(token, TG_BYNIK_PATH, { nik });
     return [...new Set((body.ids ?? []).map(String))];
+  }
+
+  async tgUsersByName(token: string, name: string) {
+    const body = await this.call(token, TG_BYNAME_PATH, { name });
+    return { users: (body.users ?? []).map((u) => ({ id: String(u.tgid), name: u.name })), truncated: body.truncated === true };
   }
 
   async trackings(token: string): Promise<TgTracking[]> {

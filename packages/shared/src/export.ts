@@ -267,7 +267,7 @@ export const TgPdfRequest = z.object({
   author: z.string().trim().max(256),
   note: z.string().trim().max(4000),
   password: z.string().max(256),
-  /** Только отмеченные сообщения — ключи «группа:сообщение»; нет — все. */
+  /** Только отмеченные: сообщения — ключи «группа:сообщение», пользователи по имени — Telegram ID; нет — все. */
   only: z.array(z.string().max(64)).max(50_000).optional(),
   timeZone: z.string().max(64).default('UTC'),
 });

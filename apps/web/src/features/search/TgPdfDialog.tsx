@@ -15,12 +15,14 @@ import { t } from '../../lib/i18n.ts';
 // на это время поверх окна — окно процесса (тысячи сообщений верстаются до минуты).
 
 export function TgPdfDialog({
-  jobId, total, selected, open, onOpenChange,
+  jobId, total, unit = 'messages', selected, open, onOpenChange,
 }: {
   jobId: string;
-  /** Сообщений в результате; null — активность (сообщений нет). */
+  /** Сообщений или пользователей в результате; null — активность (выбирать нечего). */
   total: number | null;
-  /** Ключи отмеченных сообщений «группа:сообщение». */
+  /** Что в результате: сообщения или пользователи (поиск по имени). */
+  unit?: 'messages' | 'users';
+  /** Ключи отмеченных сообщений «группа:сообщение» либо ID отмеченных пользователей. */
   selected: string[];
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -52,7 +54,7 @@ export function TgPdfDialog({
       const r = await process.run(
         t('Отчёт поиска в PDF'),
         (p) => {
-          p.set({ status: t('Сервер формирует отчёт…'), detail: t('сообщений: {n}', { n: Math.min(count, TG_PDF_MAX) }) });
+          p.set({ status: t('Сервер формирует отчёт…'), detail: t(unit === 'users' ? 'пользователей: {n}' : 'сообщений: {n}', { n: Math.min(count, TG_PDF_MAX) }) });
           return client.search.exportTgPdf.mutate(
             {
               jobId, author, note, password,
@@ -111,7 +113,7 @@ export function TgPdfDialog({
           <div className="space-y-2 text-sm">
             <label className="flex cursor-pointer items-center gap-2">
               <input type="radio" checked={!onlySelected} onChange={() => setOnlySelected(false)} className="accent-[var(--color-mint)]" />
-              {t('Все сообщения ({n})', { n: total })}
+              {unit === 'users' ? t('Все пользователи ({n})', { n: total }) : t('Все сообщения ({n})', { n: total })}
             </label>
             <label className={selected.length ? 'flex cursor-pointer items-center gap-2' : 'flex items-center gap-2 opacity-40'}>
               <input type="radio" disabled={!selected.length} checked={onlySelected} onChange={() => setOnlySelected(true)} className="accent-[var(--color-mint)]" />

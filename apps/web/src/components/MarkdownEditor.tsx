@@ -112,13 +112,14 @@ export function MarkdownEditor({
 
   // Внешняя смена значения (другой объект, откат) — без зацикливания на собственных правках.
   useEffect(() => {
-    if (editor && value !== editor.getMarkdown()) editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
+    // Уничтоженный редактор команд не принимает (React пересоздал эффекты): useEditor сейчас даст новый — с value.
+    if (editor && !editor.isDestroyed && value !== editor.getMarkdown()) editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
   }, [value, editor]);
 
   // autofocus TipTap срабатывает до вставки в DOM диалога — фокусируем после монтирования.
   useEffect(() => {
     if (!editor || !autoFocus) return;
-    const timer = setTimeout(() => editor.commands.focus('end'), 30);
+    const timer = setTimeout(() => !editor.isDestroyed && editor.commands.focus('end'), 30);
     return () => clearTimeout(timer);
   }, [editor, autoFocus]);
 

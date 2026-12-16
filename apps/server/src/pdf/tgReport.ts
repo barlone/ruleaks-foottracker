@@ -5,6 +5,7 @@ import {
 } from '@ft/shared';
 import type { Deps } from '../ports.ts';
 import { EMOJI_FONT, emojiRuns, hasEmoji, withEmoji } from './emoji.ts';
+import { fits, rowsFit } from './fit.ts';
 import { clean } from './markdown.ts';
 import { Report } from './report.ts';
 
@@ -20,9 +21,6 @@ const DAYS_RU = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const HIGHLIGHT_BG = '#f2d27a';
 /** Цитата, на которую отвечали, — до 500 символов (на сайте она тоже сокращена). */
 const QUOTE_MAX = 500;
-/** Сообщение короче — неразрывный блок; длиннее — может переходить на следующую страницу
- *  (неразрывный блок выше страницы pdfmake не может разместить и теряет). */
-const UNBREAKABLE_MAX = 1200;
 const NAME_SOURCES: Record<TgNamedUser['in'][number], string> = { base: 'база', funstat: 'FunStat' };
 const ckey = (c: TgComment) => `${c.grp_id}:${c.msg_id}`;
 
@@ -74,8 +72,8 @@ class TgReport {
         margin: [0, 3, 0, 0],
       });
     }
-    const short = c.text.length + Math.min(c.r2text.length, QUOTE_MAX) < UNBREAKABLE_MAX;
-    return { stack: parts, margin: [0, 0, 0, 7], unbreakable: short };
+    // Короткое сообщение не делится между страницами.
+    return { stack: parts, margin: [0, 0, 0, 7], unbreakable: fits(parts) };
   }
 
   /** Заголовок раздела не остаётся один внизу страницы: склеен с первым сообщением (если оно короткое). */
@@ -115,20 +113,22 @@ class TgReport {
   /** Найденные по отображаемому имени — таблицей. */
   users(list: TgNamedUser[]): Content[] {
     const cell = (text: string, link?: string): Content => ({ ...(withEmoji(text) as object), ...(link ? { link, color: '#1a5fb4' } : {}) }) as Content;
+    const widths = ['*', 110, 80, 90];
+    const rows = list.map((u) => [
+      cell(u.names.join(' / ') + (u.bot ? ' (бот)' : '')),
+      u.nik ? cell(`@${u.nik}`, `https://t.me/${u.nik}`) : cell(''),
+      cell(u.id),
+      cell(u.in.map((s) => NAME_SOURCES[s]).join(', ')),
+    ]);
     return [{
       table: {
         headerRows: 1,
-        widths: ['*', 110, 80, 90],
+        widths,
         body: [
           ['Имя', 'Ник', 'Telegram ID', 'Источник'].map((text) => ({ text, style: 'th' })),
-          ...list.map((u) => [
-            cell(u.names.join(' / ') + (u.bot ? ' (бот)' : '')),
-            u.nik ? cell(`@${u.nik}`, `https://t.me/${u.nik}`) : cell(''),
-            cell(u.id),
-            cell(u.in.map((s) => NAME_SOURCES[s]).join(', ')),
-          ]),
+          ...rows,
         ],
-        dontBreakRows: true,
+        dontBreakRows: rowsFit(rows, widths),
       },
       layout: 'lightHorizontalLines',
       fontSize: 8.5,

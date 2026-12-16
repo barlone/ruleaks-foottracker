@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import clsx from 'clsx';
 import { Minus, Pencil, Plus } from 'lucide-react';
-import { hypothesisScore, newId, type Hypothesis, type HypothesisStatus } from '@ft/shared';
+import { hypothesisScore, hypothesisStamp, newId, type Hypothesis, type HypothesisStatus } from '@ft/shared';
 import { MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
 import { Button, ConfirmDeleteBtn, Dialog, Empty, Field, Input, Select, Tag } from '../../components/ui.tsx';
 import { trpc, type RouterInputs, type RouterOutputs } from '../../lib/trpc.ts';
@@ -39,6 +39,7 @@ export function HypothesesPanel({ inv, editable }: { inv: Inv; editable: boolean
     onError: (e: unknown) => toast(errorText(e), 'error'),
   };
   const upsert = trpc.investigations.upsertHypothesis.useMutation(opts);
+  const evidenceOf = trpc.investigations.setEvidence.useMutation(opts);
   const remove = trpc.investigations.removeHypothesis.useMutation(opts);
   const [editing, setEditing] = useState<Hypothesis | 'new' | null>(null);
   const factById = new Map(inv.facts.map((f) => [f.id, f]));
@@ -49,7 +50,7 @@ export function HypothesesPanel({ inv, editable }: { inv: Inv; editable: boolean
     // Отметка сразу в кэш: следующая быстрая отметка берёт гипотезу уже с ней, а не из ответа, который ещё в пути
     // (иначе вторая отметка затирала первую).
     utils.investigations.get.setData({ id: inv.id }, (prev) => (prev ? { ...prev, hypotheses: prev.hypotheses.map((x) => (x.id === h.id ? { ...x, evidence } : x)) } : prev));
-    upsert.mutate({ id: inv.id, hypothesis: { ...h, evidence } }, { onError: () => void utils.investigations.get.invalidate({ id: inv.id }) });
+    evidenceOf.mutate({ id: inv.id, hypothesisId: h.id, factId, stance }, { onError: () => void utils.investigations.get.invalidate({ id: inv.id }) });
   };
 
   return (
@@ -140,7 +141,7 @@ export function HypothesesPanel({ inv, editable }: { inv: Inv; editable: boolean
             key={editing === 'new' ? 'new' : editing.id}
             h={editing === 'new' ? null : editing}
             onSave={async (hypothesis) => {
-              await upsert.mutateAsync({ id: inv.id, hypothesis });
+              await upsert.mutateAsync({ id: inv.id, hypothesis, base: editing === 'new' ? undefined : hypothesisStamp(editing) });
               setEditing(null);
             }}
           />

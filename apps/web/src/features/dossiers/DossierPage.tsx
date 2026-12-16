@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -11,10 +11,11 @@ import {
   ATTR_PAIRS, ATTR_TYPES, DOSSIER_MEDIA_MAX_BYTES, pairAllowed, LEAK_FIELDS, MEDIA_FILE_MAX_BYTES, attrCopyValue, attrDisplayValue, attrTypeLabel, dossierMediaBytes, FIELD_TO_KIND,
   POST_KIND_LABELS, findDuplicate, newId, type DossierItem, type LeakField, type SearchSection,
   MEDIA_ACCEPT, SERVER_MEDIA_MAX_BYTES, isLocalPdf, isPdfUrl, parseEmail, stripHighlight, type ArchiveFormat, type ArchiveTarget,
+  itemStamp,
 } from '@ft/shared';
 import { kindLabel } from '../search/job.ts';
 import { ValueActions } from '../search/ValueActions.tsx';
-import { MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
+import { ChangedNote, MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
 import { ExportDialog } from '../../components/ExportDialog.tsx';
 import { ColorMark } from '../../components/ColorMark.tsx';
 import { ObjectActions } from '../../components/ObjectActions.tsx';
@@ -114,6 +115,14 @@ export function DossierPage() {
       void utils.dossiers.invalidate();
     },
   });
+  // Вид (свёрнуто, цвет, пара) — отдельно от содержимого: страница, открытая до чужой правки, не вернёт прежний текст.
+  const setView = trpc.dossiers.setItemView.useMutation({
+    ...onDone,
+    onSuccess: (saved) => {
+      utils.dossiers.get.setData({ id }, (prev) => (prev ? { ...prev, ...saved } : prev));
+      void utils.dossiers.invalidate();
+    },
+  });
   const removeItem = trpc.dossiers.removeItem.useMutation(onDone);
   const reorder = trpc.dossiers.reorderItems.useMutation(onDone);
   const setVisibility = trpc.dossiers.setVisibility.useMutation(onDone);
@@ -121,7 +130,8 @@ export function DossierPage() {
   const unshare = trpc.dossiers.unshare.useMutation(onDone);
   const remove = trpc.dossiers.remove.useMutation({ onSuccess: () => navigate({ to: '/dossiers' }) });
 
-  const [editSummary, setEditSummary] = useState<string | null>(null);
+  /** base — сводка на момент открытия редактора: изменилась — перед сохранением предупреждаем. */
+  const [editSummary, setEditSummary] = useState<{ text: string; base: string } | null>(null);
   const [editTitle, setEditTitle] = useState<string | null>(null);
   // weblink — ссылка на внешний сайт (раздел «Ссылки»): тот же элемент link, но kind = 'web'.
   const [adding, setAdding] = useState<null | 'attribute' | 'link' | 'weblink' | 'media' | 'note' | 'post'>(null);
@@ -227,12 +237,13 @@ export function DossierPage() {
           <Card compact
             title={t('Сводка')}
             actions={editable && editSummary === null && (
-              <Button size="sm" variant="ghost" onClick={() => setEditSummary(d.summaryMd)}><Pencil size={13} /> {t('Править')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setEditSummary({ text: d.summaryMd, base: d.summaryMd })}><Pencil size={13} /> {t('Править')}</Button>
             )}
           >
             {editSummary !== null ? (
               <div className="space-y-3">
-                <MarkdownEditor value={editSummary} onChange={setEditSummary} autoFocus />
+                <MarkdownEditor value={editSummary.text} onChange={(text) => setEditSummary((prev) => prev && { ...prev, text })} autoFocus />
+                {d.summaryMd !== editSummary.base && <ChangedNote current={d.summaryMd} />}
                 <div className="flex justify-end gap-2">
                   <Button variant="ghost" size="sm" onClick={() => setEditSummary(null)}>{t('Отмена')}</Button>
                   <Button
@@ -240,9 +251,9 @@ export function DossierPage() {
                     size="sm"
                     disabled={update.isPending}
                     // Редактор закрывается только после ответа: при отказе (объект изменил кто-то другой) текст остаётся.
-                    onClick={() => update.mutate({ id, version: d.version, patch: { summaryMd: editSummary } }, { onSuccess: () => setEditSummary(null) })}
+                    onClick={() => update.mutate({ id, version: d.version, patch: { summaryMd: editSummary.text } }, { onSuccess: () => setEditSummary(null) })}
                   >
-                    {t('Сохранить')}
+                    {d.summaryMd !== editSummary.base ? t('Заменить чужую правку') : t('Сохранить')}
                   </Button>
                 </div>
               </div>
@@ -306,7 +317,7 @@ export function DossierPage() {
             onAdd={() => setAdding('weblink')}
             onEdit={setEditingLink}
             onRemove={(itemId) => removeItem.mutate({ id, itemId })}
-            onUpdate={(item) => updateItem.mutateAsync({ id, item }).then(() => undefined)}
+            onUpdate={(item, base) => updateItem.mutateAsync({ id, item, base: itemStamp(base) }).then(() => undefined)}
           />
 
           {d.kind === 'person' && (
@@ -328,8 +339,8 @@ export function DossierPage() {
                 notes={items('note')}
                 editable={editable}
                 onReorder={(ids) => reorder.mutate({ id, orderedIds: ids })}
-                onSave={(n, markdown) => updateItem.mutateAsync({ id, item: { ...n, markdown } }).then(() => undefined)}
-                onCollapse={(n, collapsed) => updateItem.mutate({ id, item: { ...n, collapsed: collapsed || undefined } })}
+                onSave={(n, markdown) => updateItem.mutateAsync({ id, item: { ...n, markdown }, base: itemStamp(n) }).then(() => undefined)}
+                onCollapse={(n, collapsed) => setView.mutate({ id, itemId: n.id, view: { collapsed } })}
                 onRemove={(itemId) => removeItem.mutate({ id, itemId })}
               />
             </div>
@@ -348,8 +359,8 @@ export function DossierPage() {
               onReorder={(ids) => reorder.mutate({ id, orderedIds: ids })}
               onEdit={setEditingAttr}
               onRemove={(itemId) => removeItem.mutate({ id, itemId })}
-              onColor={(a, color) => updateItem.mutate({ id, item: { ...a, color } })}
-              onLink={(a, parentId) => updateItem.mutate({ id, item: { ...a, parentId } })}
+              onColor={(a, color) => setView.mutate({ id, itemId: a.id, view: { color: color ?? null } })}
+              onLink={(a, parentId) => setView.mutate({ id, itemId: a.id, view: { parentId: parentId ?? null } })}
             />
           </Card>
 
@@ -412,7 +423,7 @@ export function DossierPage() {
         onClose={() => setEditingMedia(null)}
         onSave={async (item) => {
           const before = d.items.find((i) => i.id === item.id);
-          const saved = await updateItem.mutateAsync({ id, item });
+          const saved = await updateItem.mutateAsync({ id, item, base: itemStamp(editingMedia!) });
           // Заменили картинку, которая была обложкой: обложка привязана к прежнему файлу — переносим её на новый.
           if (before?.type === 'media' && before.url !== item.url && !isLocalPdf(item) && d.coverMediaUrl === before.url) {
             await update.mutateAsync({ id, version: saved.version, patch: { coverMediaUrl: item.url } });
@@ -424,13 +435,13 @@ export function DossierPage() {
         attr={editingAttr}
         existing={d.items}
         onClose={() => setEditingAttr(null)}
-        onSave={(item) => updateItem.mutateAsync({ id, item }).then(() => setEditingAttr(null))}
+        onSave={(item) => updateItem.mutateAsync({ id, item, base: itemStamp(editingAttr!) }).then(() => setEditingAttr(null))}
       />
       <EditLinkDialog
         link={editingLink}
         existing={d.items}
         onClose={() => setEditingLink(null)}
-        onSave={(item) => updateItem.mutateAsync({ id, item }).then(() => setEditingLink(null))}
+        onSave={(item) => updateItem.mutateAsync({ id, item, base: itemStamp(editingLink!) }).then(() => setEditingLink(null))}
       />
       <AddItemDialog dossierId={id} kind={adding} existing={d.items} archive={archiveCfg} drive={archiveDrive} onClose={() => setAdding(null)} onAdd={add} />
 
@@ -719,7 +730,7 @@ function NotesList({ notes, editable, onReorder, onSave, onCollapse, onRemove }:
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>
         {ids.map((x) => {
           const n = byId.get(x)!;
-          return <NoteCard key={n.id} note={n} editable={editable} forceCollapsed={dragging} onSave={(md) => onSave(n, md)} onCollapse={(v) => onCollapse(n, v)} onRemove={() => onRemove(n.id)} />;
+          return <NoteCard key={n.id} note={n} editable={editable} forceCollapsed={dragging} onSave={(md, opened) => onSave(opened, md)} onCollapse={(v) => onCollapse(n, v)} onRemove={() => onRemove(n.id)} />;
         })}
       </SortableContext>
     </DndContext>
@@ -731,7 +742,8 @@ function NoteCard({ note, editable, forceCollapsed, onSave, onCollapse, onRemove
   editable: boolean;
   /** Временно свёрнута, пока переставляют другую заметку; своё состояние сохраняется. */
   forceCollapsed: boolean;
-  onSave: (markdown: string) => Promise<void>;
+  /** opened — заметка, какой она была, когда открыли правку. */
+  onSave: (markdown: string, opened: Of<'note'>) => Promise<void>;
   onCollapse: (collapsed: boolean) => void;
   onRemove: () => void;
 }) {
@@ -748,6 +760,7 @@ function NoteCard({ note, editable, forceCollapsed, onSave, onCollapse, onRemove
   const collapsed = ownCollapsed || forceCollapsed;
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: note.id, disabled: !editable || !ownCollapsed });
   const [draft, setDraft] = useState<string | null>(null);
+  const opened = useRef(note);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const firstLine = stripHighlight(note.markdown).split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) ?? '';
@@ -757,7 +770,7 @@ function NoteCard({ note, editable, forceCollapsed, onSave, onCollapse, onRemove
     setSaving(true);
     setError(null);
     try {
-      await onSave(draft);
+      await onSave(draft, opened.current);
       setDraft(null);
     } catch (e) {
       setError(errorText(e));
@@ -794,6 +807,8 @@ function NoteCard({ note, editable, forceCollapsed, onSave, onCollapse, onRemove
               type="button"
               onClick={() => {
                 setCollapsed(false);
+                opened.current = note;
+                setError(null);
                 setDraft(note.markdown);
               }}
               title={t('Править')}
@@ -811,7 +826,7 @@ function NoteCard({ note, editable, forceCollapsed, onSave, onCollapse, onRemove
           {error && <WarnNote>{error}</WarnNote>}
           <div className="flex justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => setDraft(null)} disabled={saving}>{t('Отмена')}</Button>
-            <Button variant="primary" size="sm" onClick={save} disabled={saving || draft === note.markdown}>{t('Сохранить')}</Button>
+            <Button variant="primary" size="sm" onClick={save} disabled={saving || draft === opened.current.markdown}>{t('Сохранить')}</Button>
           </div>
         </div>
       ) : (

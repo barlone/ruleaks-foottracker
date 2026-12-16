@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { Link } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { MARK_CLOSE_RE, MARK_OPEN_RE, highlightKey } from '@ft/shared';
-import { Spinner, Textarea } from './ui.tsx';
+import { Spinner, Textarea, WarnNote } from './ui.tsx';
 import { t } from '../lib/i18n.ts';
 import type { MarkdownEditorProps } from './MarkdownEditor.tsx';
 
@@ -43,6 +43,19 @@ function remarkHighlight() {
     node.children = out;
   };
   return (tree: unknown) => walk(tree as MdNode);
+}
+
+/** Под открытым редактором: текст тем временем изменил кто-то другой. Показывает, что сохранение заменит. */
+export function ChangedNote({ current }: { current: string }) {
+  return (
+    <WarnNote>
+      {t('Пока вы правили, этот текст изменил кто-то другой. Сохранение заменит его вашим — перенесите нужное к себе.')}
+      <details className="mt-1.5">
+        <summary className="cursor-pointer">{t('Показать текущий текст')}</summary>
+        <div className="mt-1.5 max-h-60 overflow-auto rounded-md bg-bg-soft p-2 text-text"><MarkdownView source={current} /></div>
+      </details>
+    </WarnNote>
+  );
 }
 
 export function MarkdownView({ source, className }: { source: string; className?: string }) {

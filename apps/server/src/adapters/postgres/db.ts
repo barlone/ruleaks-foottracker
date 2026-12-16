@@ -15,6 +15,11 @@ export type Q = Pick<pg.Pool, 'query'>;
 export async function tx<T>(pool: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
   if ('release' in pool) return fn(pool);
   const c = await pool.connect();
+  // У выданного соединения пул свой обработчик снимает: без этого обрыв посреди транзакции стал бы необработанным
+  // исключением, и остановился бы весь сервер. Запрос при обрыве и так отклоняется — ошибка придёт вызвавшему.
+  let lost: Error | undefined;
+  const onLost = (e: Error) => { lost = e; };
+  c.on('error', onLost);
   try {
     await c.query('BEGIN');
     const r = await fn(c);
@@ -29,7 +34,9 @@ export async function tx<T>(pool: Db, fn: (c: Tx) => Promise<T>): Promise<T> {
     await c.query('ROLLBACK').catch(() => {});
     throw e;
   } finally {
-    c.release();
+    // Оборванное соединение пул выбрасывает. Свой обработчик снимаем после возврата: release уже поставил обработчик пула.
+    c.release(lost);
+    c.off('error', onLost);
   }
 }
 

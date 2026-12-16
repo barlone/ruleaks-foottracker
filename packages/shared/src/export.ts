@@ -66,6 +66,9 @@ export const ExportDossierItem = z.discriminatedUnion('type', [
     thumb: ExportImage.optional(),
     caption: z.string().optional(),
     album: z.string().optional(),
+    /** Необязательные дополнения v1: плеер Google Диска (видео, PDF) и признак документа PDF. */
+    embedUrl: z.string().optional(),
+    format: z.literal('pdf').optional(),
   }),
   z.object({ ...itemBase, type: z.literal('note'), markdown: z.string() }),
   z.object({
@@ -106,6 +109,11 @@ export const ExportDossier = z.object({
   cover: ExportImage.nullable(),
   /** Для группы — участники, вошедшие в файл. */
   members: z.array(Key),
+  /**
+   * Сколько участников в файл не вошло (экспортирующий не мог их читать или досье — не корень файла). Необязательное
+   * дополнение v1: при перезаписи таких участников у получателя не убирают; 0 — состав в файле полный.
+   */
+  membersOmitted: z.number().int().min(0).optional(),
   /** Элементы в порядке показа. */
   items: z.array(ExportDossierItem),
   updatedAt: z.string(),

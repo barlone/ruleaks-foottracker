@@ -2,7 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
   AttributeItem, DossierItem, DossierKind, DossierVisibility, ExportRequest, LinkItem, PdfRequest, MediaItem, NoteItem, PostItem, ShareRole,
-  SnapshotItem, DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, findDuplicate, itemIdentity, itemImages, markDuplicates, mediaBytes, newId, serverMediaRef,
+  SnapshotItem, DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, findDuplicate, itemIdentity, itemImages, itemStamp, markDuplicates, mediaBytes, newId, serverMediaRef,
   pairAllowed, type Dossier,
 } from '@ft/shared';
 import { dropDossierStore, finishDeletes } from '../archive/store.ts';
@@ -12,6 +12,7 @@ import { exportDossier } from '../export/build.ts';
 import { dossierPdf } from '../pdf/report.ts';
 import { Conflict, VersionConflict } from '../ports.ts';
 import { activeProcedure, authedProcedure, exportProcedure, packageProcedure, router, type Ctx } from '../trpc.ts';
+import { Base, checkBase } from './stamps.ts';
 import { TagIds, checkTagIds } from './tags.ts';
 import { confirmedRecipient, notifyShared } from '../notify/share.ts';
 import { ShareTargetInput } from '@ft/shared';
@@ -145,6 +146,10 @@ export async function saveItems(deps: Deps, d: Dossier, actor: string, items: Do
   return result.saved;
 }
 
+/** Поля вида (setItemView) — как стоят в базе. */
+const viewOf = (i: DossierItem) =>
+  i.type === 'attribute' ? { color: i.color, parentId: i.parentId } : i.type === 'note' ? { collapsed: i.collapsed } : {};
+
 export const dossiersRouter = router({
   list: authedProcedure
     .input(z.object({
@@ -242,20 +247,47 @@ export const dossiersRouter = router({
     return { ...withRole(ctx, saved), skipped };
   }),
 
-  updateItem: activeProcedure.input(z.object({ id: z.string(), item: DossierItem })).mutation(async ({ ctx, input }) => {
+  /** base — отпечаток элемента, каким его видел редактор (itemStamp): элемент с тех пор изменили — ITEM_CHANGED. */
+  updateItem: activeProcedure.input(z.object({ id: z.string(), item: DossierItem, base: Base })).mutation(async ({ ctx, input }) => {
     const d = await load(ctx, input.id, 'edit');
     const before = d.items.find((i) => i.id === input.item.id);
+    checkBase(input.base, before && itemStamp(before));
     if (!before || before.type !== input.item.type) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_ID' });
     // Значение не менялось — не дубликат: старые повторы, появившиеся до этой проверки, можно править.
     if (before && itemIdentity(before) !== itemIdentity(input.item) && findDuplicate(d.items, input.item)) {
       throw new Conflict('DUPLICATE_ITEM');
     }
-    checkMediaLimits(d, [input.item], input.item.id);
-    checkAttrParent(d, input.item, input.item.id);
+    // Вид и место правят отдельно (setItemView, reorderItems): в открытой давно форме они могли устареть.
+    const item = input.base === undefined ? input.item : { ...input.item, ...viewOf(before), position: before.position } as DossierItem;
+    checkMediaLimits(d, [item], item.id);
+    checkAttrParent(d, item, item.id);
     // Архивы ссылки остаются те, что записал сервер.
-    const linked = input.item.type === 'link' ? { ...withoutArchives(input.item), archives: before?.type === 'link' ? before.archives : undefined } : input.item;
+    const linked = item.type === 'link' ? { ...withoutArchives(item), archives: before?.type === 'link' ? before.archives : undefined } : item;
     return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, [linked], before));
   }),
+
+  /**
+   * Вид элемента: свёрнута ли заметка, цветная метка и родитель атрибута (null — убрать). Содержимое берётся из базы —
+   * страница, открытая до чужой правки, не вернёт прежний текст.
+   */
+  setItemView: activeProcedure
+    .input(z.object({
+      id: z.string(), itemId: z.string(),
+      view: z.union([
+        z.object({ collapsed: z.boolean() }).strict(),
+        z.object({ color: AttributeItem.shape.color.unwrap().nullable() }).strict(),
+        z.object({ parentId: z.string().max(64).nullable() }).strict(),
+      ]),
+    }))
+    .mutation(async ({ ctx, input: { id, itemId, view } }) => {
+      const d = await load(ctx, id, 'edit');
+      const before = d.items.find((i) => i.id === itemId);
+      if (!before || before.type !== ('collapsed' in view ? 'note' : 'attribute')) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_ID' });
+      const patch = Object.fromEntries(Object.entries(view).map(([k, v]) => [k, v || undefined]));
+      const item = { ...before, ...patch } as DossierItem;
+      checkAttrParent(d, item, item.id);
+      return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, [item], before));
+    }),
 
   removeItem: activeProcedure.input(z.object({ id: z.string(), itemId: z.string() })).mutation(async ({ ctx, input }) => {
     const d = await load(ctx, input.id, 'edit');

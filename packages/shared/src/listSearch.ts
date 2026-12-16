@@ -5,7 +5,7 @@ import {
   LIST_MAX_CELL, LIST_TEXTLIST, joinTextList, listConditionColumns, listRowAdmitted, listSearchVariants, textListItemText,
   type ListColumn, type ListRow, type ListRowFilter, type ListSearchVariant,
 } from './lists.ts';
-import { LEAK_FIELDS, parseNameQuery, type LeakCard, type LeakField, type LeakTuple, type SearchKindId } from './search.ts';
+import { LEAK_FIELDS, parseNameQuery, tgIdOf, type LeakCard, type LeakField, type LeakTuple, type SearchKindId } from './search.ts';
 
 // «Поиск списком» (вкладка поиска по атрибутам): для каждой строки исходного списка делаются поиски по выбранным
 // вариантам, записи всех утечек сводятся в строки списка результатов. Здесь — общее для сервера и страницы:
@@ -205,6 +205,12 @@ export function listRowQueries(row: ListRow, variants: readonly ListSearchVarian
     const column = v.columns[0]!;
     const value = (row.cells[column] ?? '').trim();
     if (!value) continue;
+    if (v.kind === 'tgid') {
+      // Ник вместо ID искать нечем: шлюз ищет только по числу, а цифры из ника — чужой ID.
+      const id = tgIdOf(value);
+      if (id) out.push({ variant: v.id, kind: v.kind, value: id });
+      continue;
+    }
     if (v.kind !== 'name') {
       out.push({ variant: v.id, kind: v.kind, value });
       continue;

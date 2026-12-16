@@ -10,6 +10,7 @@ import clsx from 'clsx';
 import { ArrowLeft, Expand, FolderOpen, ImageOff, ImagePlus, LayoutGrid, LogIn, Maximize, MoreHorizontal, Network, Plus, SquareDashedMousePointer, Trash2, X } from 'lucide-react';
 import {
   CREDIBILITY_LABELS, NODE_DOSSIER_KIND, NODE_TYPE_LABELS, newId, type Fact, type GraphEdge, type GraphNode, type NodeType,
+  contentStamp,
 } from '@ft/shared';
 import { Button, Field, Input, Select, Spinner, Tag, Textarea } from '../../components/ui.tsx';
 import { SquareCropDialog } from '../../components/SquareCropDialog.tsx';
@@ -223,6 +224,18 @@ function MenuItem({ icon, danger, onClick, children }: { icon: React.ReactNode; 
   );
 }
 
+interface ServerGraph { nodes: GraphNode[]; edges: GraphEdge[] }
+
+/** Один ли это граф. Порядок не важен; удалённый факт исчезает из связей сам — это не правка графа. */
+function sameGraph(a: ServerGraph, b: ServerGraph, facts: Fact[]) {
+  const known = new Set(facts.map((f) => f.id));
+  const key = (g: ServerGraph) => {
+    const byId = (x: { id: string }, y: { id: string }) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
+    return contentStamp([[...g.nodes].sort(byId), [...g.edges].sort(byId).map((e) => ({ ...e, factIds: e.factIds.filter((f) => known.has(f)).sort() }))]);
+  };
+  return key(a) === key(b);
+}
+
 const nodeTypes = { entity: EntityNodeView };
 const NO_COVERS: Record<string, string> = {};
 const MENU_WIDTH = 224;
@@ -266,6 +279,14 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
   // Номер правки, сохранение которой сервер отверг: тот же граф повторно не отправляется — только после новой
   // правки (иначе отказ по содержимому, истёкшая сессия или недоступный сервер крутили бы запросы и сообщения по кругу).
   const failedSeq = useRef(-1);
+  // Граф, каким его в последний раз отдал сервер: по нему видно, менял ли граф кто-то другой или версия выросла от
+  // правки рядом (название, факты).
+  const serverGraph = useRef<ServerGraph>({ nodes: srcNodes, edges: srcEdges });
+  // Сбой связи или сервера — не отказ: тот же граф отправляется снова, с растущей паузой. retry будит автосохранение.
+  const [retry, setRetry] = useState(0);
+  const failures = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(retryTimer.current), []);
   // Идущее сохранение и последнее состояние — для сохранения при уходе со страницы (см. эффект ниже).
   const inFlight = useRef<Promise<unknown> | null>(null);
   const latest = useRef({ nodes, edges, dirty, editable });
@@ -297,14 +318,27 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
   const save = trpc.investigations.saveGraph.useMutation({
     onSuccess: (inv) => {
       versionRef.current = inv.version;
+      serverGraph.current = { nodes: inv.nodes, edges: inv.edges };
       utils.investigations.get.setData({ id: investigationId }, inv);
       failedSeq.current = -1;
+      failures.current = 0;
       if (sentSeq.current === editSeq.current) setDirty(false);
     },
     onError: (e) => {
-      toast(errorText(e), 'error');
+      const code = errorCode(e);
+      const status = e.data?.httpStatus;
+      const transient = status === undefined || status >= 500;
+      // О версии сообщаем, только если граф и правда изменили (см. приём версии ниже); о сбое связи — один раз.
+      if (code !== 'VERSION_CONFLICT' && !(transient && failures.current > 0)) toast(errorText(e), 'error');
       failedSeq.current = sentSeq.current;
-      if (errorCode(e) === 'VERSION_CONFLICT') {
+      if (transient) {
+        clearTimeout(retryTimer.current);
+        retryTimer.current = setTimeout(() => {
+          failedSeq.current = -1;
+          setRetry((n) => n + 1);
+        }, Math.min(60_000, 5000 * 2 ** failures.current++));
+      }
+      if (code === 'VERSION_CONFLICT') {
         conflict.current = true;
         setConflicts((n) => n + 1);
         void utils.investigations.get.invalidate({ id: investigationId });
@@ -315,8 +349,19 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
   // Пришла новая версия с сервера (чужая правка, факты) — принимаем, если нет несохранённых изменений
   // или наша версия отвергнута (конфликт): тогда несохранённое заменяется серверным, как и говорит сообщение об ошибке.
   useEffect(() => {
-    if (version !== versionRef.current && (!dirty || conflict.current)) {
+    // Граф на сервере тот же, выросла только версия: несохранённое остаётся и уходит уже с новой версией.
+    const same = sameGraph(serverGraph.current, { nodes: srcNodes, edges: srcEdges }, facts);
+    if (version !== versionRef.current && dirty && same) {
       versionRef.current = version;
+      serverGraph.current = { nodes: srcNodes, edges: srcEdges };
+      conflict.current = false;
+      failedSeq.current = -1;
+      setRetry((n) => n + 1);
+    }
+    if (version !== versionRef.current && (!dirty || conflict.current)) {
+      if (conflict.current) toast(errorText(new Error('VERSION_CONFLICT')), 'error');
+      versionRef.current = version;
+      serverGraph.current = { nodes: srcNodes, edges: srcEdges };
       conflict.current = false;
       // Узла, внутри которого мы были, в новой версии может не быть — тогда возвращаемся наверх.
       const lvl = srcNodes.some((n) => n.id === levelRef.current && !n.parentId) ? levelRef.current : null;
@@ -346,7 +391,7 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
     }, 1200);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirty, nodes, edges, saving]);
+  }, [dirty, nodes, edges, saving, retry]);
 
   // Уход из редактора (другая вкладка расследования, переход в досье, пункт меню) с несохранённой правкой: таймер
   // автосохранения уже не сработает, поэтому граф отправляется здесь — после идущего сохранения, с его версией.

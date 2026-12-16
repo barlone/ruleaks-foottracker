@@ -172,6 +172,9 @@ const parseValue = (v: string): unknown => (/^-?\d{16,}$/.test(v) ? v : JSON.par
 export const router = createRouter({
   routeTree,
   defaultPreload: 'intent',
+  // Другой объект на той же странице (/dossiers/A → /dossiers/B) — страница заново: иначе открытый редактор с текстом из A
+  // остался бы на странице B и сохранился бы в B. Смена ?параметров страницу не пересоздаёт.
+  defaultRemountDeps: ({ params }) => params,
   parseSearch: parseSearchWith(parseValue),
   stringifySearch: stringifySearchWith(JSON.stringify, parseValue),
 });

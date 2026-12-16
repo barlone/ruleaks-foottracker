@@ -10,6 +10,7 @@ import type { z } from 'zod';
 import { CommitUnknown } from '../adapters/postgres/db.ts';
 import { Conflict, VersionConflict, type StoredArchiveFile, type Deps, type DossierContent, type InvestigationContent } from '../ports.ts';
 import { ImportError, MAX_UNPACKED, type ExportPackage } from './read.ts';
+import { keepDossier, keepInvestigation, lostArchives } from './merge.ts';
 import { discardImportFiles, finishDeletes, offloadDossierMedia, type StoredMedia } from '../archive/store.ts';
 
 // Импорт файла экспорта в базу от имени пользователя. Объекты сопоставляются по сквозному uid среди живых объектов
@@ -32,7 +33,8 @@ export interface ImportPreview {
   searches: number;
   media: number;
   mediaBytes: number;
-  removedArchives: { title: string; url: string; at: string; files: string[] }[];
+  /** Архивы ссылок, которых нет в файле; drive — файлы лежат на Google Диске и там останутся. */
+  removedArchives: { title: string; url: string; at: string; files: string[]; drive: boolean }[];
 }
 
 async function matches(deps: Deps, userId: string, pkg: ExportPackage) {
@@ -77,15 +79,10 @@ export async function previewPackage(deps: Deps, userId: string, pkg: ExportPack
   };
   const inv = pkg.investigation;
   const removedArchives: ImportPreview['removedArchives'] = [];
-  for (const { id, title } of m.dossiers.values()) {
-    const current = await deps.dossiers.get(id);
-    for (const item of current?.items ?? []) {
-      if (item.type !== 'link') continue;
-      for (const a of item.archives ?? []) {
-        const files = a.files.filter(f => f.storeId).map(f => f.name);
-        if (files.length) removedArchives.push({ title, url: item.url, at: a.at, files });
-      }
-    }
+  for (const d of pkg.dossiers) {
+    const found = d.uid ? m.dossiers.get(d.uid) : undefined;
+    const current = found && await deps.dossiers.get(found.id);
+    if (current) removedArchives.push(...lostArchives(current, d).map((a) => ({ title: found.title, ...a })));
   }
   const preview: ImportPreview = {
     root: { type: pkg.meta.root.type, title: pkg.meta.root.title },
@@ -176,11 +173,13 @@ async function writePackage(
 
   // Досье: сначала id всех (на них ссылаются тексты, участники групп, узлы графа), потом содержимое.
   const overwritten = new Set<string>();
+  const inFile = new Set<string>();
   for (const d of pkg.dossiers) {
     const found = d.uid ? m.dossiers.get(d.uid) : undefined;
     if (found) overwritten.add(found.id);
     const id = found?.id ?? (await deps.dossiers.create({ ownerId: userId, kind: d.kind, title: d.title, summaryMd: '', uid: d.uid })).id;
     conv.dossierIds.set(d.key, id);
+    inFile.add(id);
   }
   const inv = pkg.investigation;
   if (inv) {
@@ -189,12 +188,16 @@ async function writePackage(
   }
   for (const d of pkg.dossiers) {
     const dossierId = conv.dossierIds.get(d.key)!;
-    const { tags, ...converted } = conv.dossier(d);
+    const { tags, ...fromFile } = conv.dossier(d);
+    let converted = fromFile;
     // Большие медиафайлы из файла — в хранилище сервера (если у импортирующего есть квота), а не в базу.
     // Только файлы прежних элементов, без незаконченных загрузок и параллельных сохранений.
     if (overwritten.has(dossierId)) {
       const previous = await deps.dossiers.get(dossierId);
+      const merged = previous && keepDossier(previous, fromFile, d, inFile);
+      if (merged) converted = merged.content;
       const ids = previous?.items.flatMap((i) => {
+        if (merged?.kept.has(i.id)) return [];
         if (i.type === 'link') return (i.archives ?? []).flatMap((a) => a.files.flatMap((f) => f.storeId ?? []));
         if (i.type === 'media') return serverMediaRef(i.url)?.fileId ?? [];
         return [];
@@ -232,7 +235,9 @@ async function writePackage(
 
   if (inv) {
     const id = conv.investigationId!;
-    const { tags, ...content } = conv.investigation(inv);
+    const { tags, ...fromFile } = conv.investigation(inv);
+    const previous = m.investigation && await deps.investigations.get(id);
+    const content = previous ? keepInvestigation(previous, fromFile) : fromFile;
     await deps.investigations.replaceContent(id, { ...content, tagIds: await tagIds(tags) }, userId);
     return { type: 'investigation', id };
   }

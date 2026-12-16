@@ -26,7 +26,8 @@ Related projects (separate repos, read them when integrating):
 ```bash
 npm install
 npm run dev            # server (tsx watch, :3001) + web (Vite, :5173, proxies /trpc, /geo, /scans, /site-archive, /user-files → server); same as run-devel.cmd
-npm run typecheck      # tsc --noEmit in every workspace; there are no tests or linter yet
+npm run typecheck      # tsc --noEmit in every workspace; there is no linter yet
+npm test               # node:test, apps/server/tests; the PostgreSQL variants need FT_TEST_PG_BIN (PostgreSQL 18 bin directory)
 npm run i18n-check [-- <path part>]   # every Russian UI string has an English translation and goes through t()
 npm run build          # web production build (apps/web/dist)
 npm run typecheck -w @ft/server   # one workspace
@@ -194,7 +195,17 @@ Adding PostgreSQL storage means new repo adapters + a branch in `deps.ts`; route
   investigations may be `public` and `investigations.get` is a public procedure — `present()` strips shares and links to
   dossiers the viewer cannot read.
 - **Optimistic locking**: dossiers/investigations carry `version`; repos throw `VersionConflict` → tRPC `CONFLICT`.
-  The graph editor saves the whole graph (`saveGraph`) debounced, with the version.
+  The graph editor saves the whole graph (`saveGraph`) debounced, with the version. When only the version grew (title,
+  a fact) and the server's graph is the one the editor already knows (`sameGraph`), unsaved changes stay and go out with
+  the new version; they are replaced only when someone else changed the graph. A network / 5xx failure is retried.
+- **Entry stamps** (`@ft/shared` `stamp.ts`): `updateItem`, `upsertFact`, `upsertHypothesis` take `base` — a hash of the
+  entry as the user saw it when the editor opened; it differs from the stored one → `CONFLICT ITEM_CHANGED`
+  (`routers/stamps.ts`). The object's version is useless for this: it grows with every edit next to the entry. View
+  fields (`collapsed`, `color`, `parentId`) are outside the stamp and change only through `dossiers.setItemView`; facts'
+  marks on a hypothesis — through `investigations.setEvidence`. Never send a whole entry to change one flag. Long texts
+  (summary, descriptions) keep the opened text in the draft state and show `ChangedNote` when it changed.
+- Page state belongs to one object: `defaultRemountDeps` in `router.tsx` remounts the page when the route *params*
+  change (`/dossiers/A` → `/dossiers/B`), otherwise an open draft would be saved into the other object.
 
 ### PostgreSQL store
 
@@ -214,7 +225,7 @@ obvious from the schema:
   Embedded media are capped (`@ft/shared` `media.ts`: 1 MiB per file, 5 MiB per dossier, external URLs are free);
   `checkMediaLimits` in `routers/dossiers.ts` throws `BAD_REQUEST MEDIA_TOO_LARGE` / `MEDIA_QUOTA`, the web pre-checks
   files and tells the user to keep big files on their Google Drive and add a link (when they have no server quota).
-  Import is not capped (big files it could not put into the server storage stay embedded).
+  Import obeys the same limits: big files go to the importer's server storage, no quota for them — the import is refused.
   Server-stored media (`@ft/shared` `media.ts`: `SERVER_MEDIA_PATH`, `serverMediaRef` / `serverMediaUrl`,
   `SERVER_MEDIA_MAX_BYTES` = 25 MiB, `SERVER_MEDIA_TYPES`; `isLocalPdf` = a PDF the browser viewer opens — embedded
   or server-stored): `user-files.ts` — `POST /user-files/media/<dossier>` (raw body, `Content-Length` required;
@@ -269,6 +280,11 @@ Import (`routers/imports.ts`: `upload` chunks → `inspect` → `commit`; files 
 matches objects by `uid` among the importer's own live objects and fully overwrites them (`replaceContent` in the
 repos; the dialog lists them first), otherwise creates private copies with that `uid`. tRPC reserves procedure names
 like `apply`/`call`. Details: ARCHITECTURE.md §7.1.
+Overwriting keeps what the file does not carry (`export/merge.ts`): group members outside the file (`membersOmitted`),
+page archives (the link keeps its id — archive files are bound to it), attribute colours and pairs, collapsed notes,
+links to dossiers outside the file; a new item field that is not exported must be added there. The file is parsed in
+a worker thread (`export/parse.ts`), all its JSON is capped at 32 MiB and 3 million values (`MAX_JSON_*` in `read.ts`,
+the exporter checks the same).
 
 ### PDF report
 
@@ -290,7 +306,8 @@ under a random owner password even without an open password), `xlsx/` is an own 
 layout; ARCHITECTURE.md §7.3).
 Emoji render with monochrome Noto Emoji
 (`@fontsource/noto-emoji`, the WOFF file — pdfkit fails on WOFF2) via `pdf/emoji.ts`; the dossier report's `clean()`
-strips emoji instead. Keep messages longer than a page breakable: an `unbreakable` block taller than a page is lost.
+strips emoji instead. Keep messages longer than a page breakable: an `unbreakable` block or a
+`dontBreakRows` row taller than a page is silently lost, so set either only through `fits` / `rowsFit` (`pdf/fit.ts`).
 
 ### Search (bot parity)
 
@@ -989,7 +1006,7 @@ is gone.
   `?from=<group id>`; member links carry the same `from`. `/dossiers/$id?from=` shows «← в группу …» right of the
   title (`BackToGroup`), like `/search?from=` shows the way back to the dossier.
 - Dossier notes (`NotesList` in `DossierPage.tsx`, dnd-kit): a collapsed note shows a four-dot handle; while one is
-  dragged every note is force-collapsed (`forceCollapsed`, own state kept) and the order goes to `reorderItems`. The collapsed state is stored in the note itself (`NoteItem.collapsed`, saved by `updateItem` on
+  dragged every note is force-collapsed (`forceCollapsed`, own state kept) and the order goes to `reorderItems`. The collapsed state is stored in the note itself (`NoteItem.collapsed`, saved by `setItemView` on
   every toggle when the user may edit; UI-only — not exported, not in PDF), so it survives reopening the dossier.
 - Graph notes (`investigations/GraphEditor.tsx`): a node's «Пояснение» is `props.note` (so it travels with `props`
   in export), an edge's is `GraphEdge.label` (≤ 2000); both are 3-row textareas in the side panel. The graph shows an

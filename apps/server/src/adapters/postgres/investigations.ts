@@ -187,9 +187,9 @@ export class PgInvestigations implements InvestigationRepo {
     return this.reload(id);
   }
 
-  async upsertFact(id: string, fact: Fact, actorId: string) {
+  async upsertFact(id: string, fact: Fact, actorId: string, expected?: number) {
     await tx(this.db, async (c) => {
-      await lockAndBump(c, 'investigations', id);
+      await lockAndBump(c, 'investigations', id, expected);
       await writeFact(c, id, fact, actorId);
     });
     return this.reload(id);
@@ -203,9 +203,9 @@ export class PgInvestigations implements InvestigationRepo {
     return this.reload(id);
   }
 
-  async upsertHypothesis(id: string, h: Hypothesis, actorId: string) {
+  async upsertHypothesis(id: string, h: Hypothesis, actorId: string, expected?: number) {
     await tx(this.db, async (c) => {
-      await lockAndBump(c, 'investigations', id);
+      await lockAndBump(c, 'investigations', id, expected);
       await writeHypothesis(c, id, h, actorId);
     });
     return this.reload(id);

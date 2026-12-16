@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { applyPackage, previewPackage, type ImportPlan } from './import.ts';
 import type { Deps } from '../ports.ts';
-import { ImportError, MAX_IMPORT_BYTES, MAX_TOTAL_BYTES, MAX_UNPACKED, readPackage, type ExportPackage } from './read.ts';
+import { ImportError, MAX_IMPORT_BYTES, MAX_TOTAL_BYTES, MAX_UNPACKED, type ExportPackage } from './read.ts';
+import { parsePackage } from './parse.ts';
 
 // Загруженные для импорта файлы — в памяти сервера, пока пользователь смотрит, что внутри, и подтверждает импорт.
 // Файл приходит частями (каждая меньше bodyLimit сервера), разобранный пакет хранится до импорта.
@@ -103,7 +104,7 @@ export async function inspectUpload(deps: Deps, userId: string, id: string, pass
   u.busy = true;
   u.size += MAX_UNPACKED;
   try {
-    const pkg = await readPackage(uploadBytes(u), password);
+    const pkg = await parsePackage(uploadBytes(u), password);
     const media = [...pkg.media.values()].reduce((n, m) => n + m.bytes.length, 0);
     // Резерв для строк и объектов JSON, кроме самих бинарных вложений.
     const retained = Math.max(original, media + 3 * (pkg.unpackedBytes - media));

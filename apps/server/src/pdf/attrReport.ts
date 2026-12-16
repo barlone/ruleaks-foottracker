@@ -6,6 +6,7 @@ import {
 import { FIELD_ORDER, fieldLabel, headerRows, pickAttr, sectionTitle, shownValue, step2Label } from '../export/attrPick.ts';
 import type { Deps, ScanMeta } from '../ports.ts';
 import { withEmoji } from './emoji.ts';
+import { rowsFit } from './fit.ts';
 import { pdfImageKind } from './images.ts';
 import { clean } from './markdown.ts';
 import { DocumentBudget } from '../limits.ts';
@@ -19,8 +20,6 @@ import { MINT } from './theme.ts';
 
 /** Иконка «проверенная база» (lucide shield-check), как на странице. */
 const SHIELD = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${MINT}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>`;
-/** Записи не делятся между страницами, если в каждой не больше стольких значений (выше страницы — потерялась бы). */
-const UNBREAKABLE_VALUES = 40;
 /** Картинка скана больше — пропускается (в хранилище бывают многомегабайтные сканы). */
 const SCAN_MAX_BYTES = 8 * 1024 * 1024;
 const SCAN_CONCURRENCY = 4;
@@ -70,14 +69,14 @@ function tuplePairs(t: LeakTuple, twoCols: boolean): Content {
 
 function leakCard(card: LeakCard, twoCols: boolean): Content {
   const tuples = card.tuples ?? [];
-  const small = tuples.every((t) => FIELD_ORDER.reduce((n, f) => n + (t[f]?.length ?? 0), t.step2?.length ?? 0) <= UNBREAKABLE_VALUES);
+  const rows: Content[][] = tuples.map((t) => [tuplePairs(t, twoCols)]);
   return {
     table: {
       widths: ['*'],
       headerRows: 1,
       keepWithHeaderRows: 1,
-      dontBreakRows: small,
-      body: [[cardHead(card.leak, `${tuples.length} зап.`, card.trusted)], ...tuples.map((t) => [tuplePairs(t, twoCols)])],
+      dontBreakRows: rowsFit(rows, ['*']),
+      body: [[cardHead(card.leak, `${tuples.length} зап.`, card.trusted)], ...rows],
     },
     layout: 'ftCard',
     margin: [0, 0, 0, 10],
@@ -88,33 +87,30 @@ function leakCard(card: LeakCard, twoCols: boolean): Content {
 function deepCards(rows: DeepRow[], byId: Map<number, DeepRow>): Content[] {
   const groups = new Map<string, DeepRow[]>();
   for (const r of rows) groups.set(r.prm, [...(groups.get(r.prm) ?? []), r]);
-  return [...groups].map(([prm, list]) => ({
-    table: {
-      widths: ['*'],
-      headerRows: 1,
-      keepWithHeaderRows: 1,
-      dontBreakRows: true,
-      body: [
-        [cardHead(fieldLabel(prm), String(list.length))],
-        ...list.map((r) => {
-          const parent = r.link4_id > 0 ? byId.get(r.link4_id) : undefined;
-          const via: Content[] = r.link4_id > 0
-            ? [{
-                columns: [
-                  { width: 7, svg: VIA, margin: [0, 0.5, 0, 0] },
-                  { width: '*', text: printable(`найдено через ${fieldLabel(r.link4)}${parent ? `  ${shownValue(parent.prm, parent.val)}` : ''}`), fontSize: 7, color: '#888' },
-                ],
-                columnGap: 3,
-                margin: [8, 1, 0, 0],
-              }]
-            : [];
-          return [{ stack: [value(prm, r.val), ...via] }];
-        }),
-      ],
-    },
-    layout: 'ftCardList',
-    margin: [0, 0, 0, 10],
-  }));
+  return [...groups].map(([prm, list]) => {
+    const body: Content[][] = list.map((r) => {
+      const parent = r.link4_id > 0 ? byId.get(r.link4_id) : undefined;
+      const via: Content[] = r.link4_id > 0
+        ? [{
+            columns: [
+              { width: 7, svg: VIA, margin: [0, 0.5, 0, 0] },
+              { width: '*', text: printable(`найдено через ${fieldLabel(r.link4)}${parent ? `  ${shownValue(parent.prm, parent.val)}` : ''}`), fontSize: 7, color: '#888' },
+            ],
+            columnGap: 3,
+            margin: [8, 1, 0, 0],
+          }]
+        : [];
+      return [{ stack: [value(prm, r.val), ...via] }];
+    });
+    return {
+      table: {
+        widths: ['*'], headerRows: 1, keepWithHeaderRows: 1, dontBreakRows: rowsFit(body, ['*']),
+        body: [[cardHead(fieldLabel(prm), String(list.length))], ...body],
+      },
+      layout: 'ftCardList',
+      margin: [0, 0, 0, 10],
+    };
+  });
 }
 
 // ---------- Сканы документов и фотографии ----------

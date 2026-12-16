@@ -37,6 +37,30 @@ export const MAX_ENTRIES = 20_000;
  */
 export const MAX_UNPACKED = 128 * 1024 * 1024;
 
+/**
+ * Предел на весь JSON файла (всё, кроме media/): в отличие от картинок, его приходится разбирать, а разобранное
+ * занимает в разы больше памяти, чем текст. Тот же предел соблюдает экспорт (build.ts).
+ */
+export const MAX_JSON_BYTES = 32 * 1024 * 1024;
+/** И на число значений в нём: текст из одних «[]» при том же объёме дал бы десятки миллионов объектов. */
+export const MAX_JSON_VALUES = 3_000_000;
+
+/** Сколько значений в разобранном JSON; дальше limit не считает. Без рекурсии: вложенность выбирает автор файла. */
+export function countValues(root: unknown, limit: number): number {
+  const stack: unknown[] = [root];
+  let n = 1;
+  while (stack.length && n <= limit) {
+    const v = stack.pop();
+    if (!v || typeof v !== 'object') continue;
+    for (const x of Array.isArray(v) ? v : Object.values(v)) {
+      if (x === undefined) continue;
+      n++;
+      if (x && typeof x === 'object') stack.push(x);
+    }
+  }
+  return n;
+}
+
 const isFile = (e: Entry): e is FileEntry => !e.directory;
 
 const tooLarge = () => new ImportError('FILE_TOO_LARGE', 'распакованный объём больше предела');
@@ -48,12 +72,14 @@ const tooLarge = () => new ImportError('FILE_TOO_LARGE', 'распакованн
  */
 class LimitedWriter extends Writer<Uint8Array> {
   private chunks: Uint8Array[] = [];
-  constructor(private readonly budget: { left: number }) {
+  constructor(private readonly budgets: { left: number }[]) {
     super();
   }
   override async writeUint8Array(array: Uint8Array): Promise<void> {
-    this.budget.left -= array.length;
-    if (this.budget.left < 0) throw tooLarge();
+    for (const b of this.budgets) {
+      b.left -= array.length;
+      if (b.left < 0) throw tooLarge();
+    }
     this.chunks.push(array.slice()); // буфер куска zip.js может переиспользовать
   }
   override async getData(): Promise<Uint8Array> {
@@ -61,6 +87,7 @@ class LimitedWriter extends Writer<Uint8Array> {
   }
 }
 
+/** Разбор — процессорное время и память: сервер вызывает его в отдельном потоке (parse.ts). */
 export async function readPackage(bytes: Uint8Array, password: string): Promise<ExportPackage> {
   if (bytes.byteLength > MAX_IMPORT_BYTES) throw tooLarge();
   const zip = new ZipReader(new Uint8ArrayReader(bytes));
@@ -80,8 +107,11 @@ export async function readPackage(bytes: Uint8Array, password: string): Promise<
     // Заявленный объём — быстрый отказ до распаковки; фактический считает LimitedWriter.
     if (entries.reduce((n, e) => n + e.uncompressedSize, 0) > MAX_UNPACKED) throw tooLarge();
     const budget = { left: MAX_UNPACKED };
-    const bytesOf = (e: FileEntry, password: string) => e.getData(new LimitedWriter(budget), { password });
-    const textOf = async (e: FileEntry, password: string) => new TextDecoder().decode(await bytesOf(e, password));
+    const jsonBudget = { left: MAX_JSON_BYTES };
+    let values = MAX_JSON_VALUES;
+    const bytesOf = (e: FileEntry, password: string) => e.getData(new LimitedWriter([budget]), { password });
+    const textOf = async (e: FileEntry, password: string) =>
+      new TextDecoder().decode(await e.getData(new LimitedWriter([budget, jsonBudget]), { password }));
 
     // Версия формата — по имени файла, без расшифровки.
     const versions = entries.flatMap((e) => /^version\.v(\d{1,3})$/.exec(e.filename)?.[1] ?? []).map(Number);
@@ -119,6 +149,8 @@ export async function readPackage(bytes: Uint8Array, password: string): Promise<
         if (err instanceof ImportError) throw err;
         throw new ImportError('BAD_FILE', `не читается ${path}`);
       }
+      values -= countValues(value, values);
+      if (values < 0) throw tooLarge();
       const r = schema.safeParse(value);
       if (!r.success) throw new ImportError('BAD_FILE', `${path}: ${r.error.issues[0]?.message ?? 'неверный формат'}`);
       return r.data;

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { CalendarDays, Pencil, Plus } from 'lucide-react';
-import { nodeTitles, type Fact } from '@ft/shared';
+import { factStamp, nodeTitles, type Fact } from '@ft/shared';
 import { MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
 import { SourceBadge } from '../../components/SourceBadge.tsx';
 import { SourceFields } from '../../components/SourceFields.tsx';
@@ -96,7 +96,7 @@ export function FactsPanel({ inv, editable }: { inv: Inv; editable: boolean }) {
             fact={editing === 'new' ? null : editing}
             nodes={inv.nodes}
             onSave={async (fact) => {
-              await upsert.mutateAsync({ id: inv.id, fact });
+              await upsert.mutateAsync({ id: inv.id, fact, base: editing === 'new' ? undefined : factStamp(editing) });
               setEditing(null);
             }}
           />

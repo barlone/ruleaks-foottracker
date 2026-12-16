@@ -1,5 +1,5 @@
 import { validateContent } from './import.ts';
-import { MAX_ENTRIES, MAX_IMPORT_BYTES, MAX_TOTAL_BYTES, MAX_UNPACKED } from './read.ts';
+import { MAX_ENTRIES, MAX_IMPORT_BYTES, MAX_JSON_BYTES, MAX_JSON_VALUES, MAX_TOTAL_BYTES, MAX_UNPACKED, countValues } from './read.ts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { TextReader, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter, configure } from '@zip.js/zip.js';
@@ -149,6 +149,7 @@ class Builder {
         return {
           ...base, type: i.type, image: this.image(i.url), thumb: i.thumbUrl ? this.image(i.thumbUrl) : undefined,
           caption: i.caption, album: i.album,
+          ...(i.embedUrl ? { embedUrl: i.embedUrl } : {}), ...(i.format ? { format: i.format } : {}),
         };
       case 'note':
         return { ...base, type: i.type, markdown: this.markdown(i.markdown) };
@@ -165,6 +166,7 @@ class Builder {
   }
 
   dossier(d: Dossier): ExportDossier {
+    const members = d.memberIds.flatMap((id) => this.dossierKeys.get(id) ?? []);
     return {
       key: this.dossierKeys.get(d.id)!,
       uid: d.uid,
@@ -173,7 +175,8 @@ class Builder {
       summaryMd: this.markdown(d.summaryMd),
       tags: d.tags.map((t) => ({ text: t.text, color: t.color })),
       cover: d.coverMediaUrl ? this.image(d.coverMediaUrl) : null,
-      members: d.memberIds.flatMap((id) => this.dossierKeys.get(id) ?? []),
+      members,
+      ...(d.kind === 'group' ? { membersOmitted: d.memberIds.length - members.length } : {}),
       items: [...d.items].sort((a, b) => a.position - b.position).map((i) => this.item(i)),
       updatedAt: d.updatedAt,
     };
@@ -298,6 +301,9 @@ class Builder {
     // Те же ограничения, что у получателя, включая оценку памяти разобранных JSON.
     const unpacked = new DocumentBudget(MAX_UNPACKED);
     const retained = new DocumentBudget(MAX_TOTAL_BYTES);
+    const jsonBytes = new DocumentBudget(MAX_JSON_BYTES);
+    const jsonValues = new DocumentBudget(MAX_JSON_VALUES);
+    jsonBytes.take(Buffer.byteLength(version));
     new DocumentBudget(MAX_ENTRIES).take(count);
     unpacked.take(mediaBytes + Buffer.byteLength(version));
     retained.take(mediaBytes + 3 * Buffer.byteLength(version));
@@ -309,6 +315,8 @@ class Builder {
       const text = JSON.stringify(value);
       const bytes = Buffer.byteLength(text);
       unpacked.take(bytes);
+      jsonBytes.take(bytes);
+      jsonValues.take(countValues(value, MAX_JSON_VALUES));
       retained.take(3 * bytes);
       return writer.add(path, new TextReader(text), enc);
     };

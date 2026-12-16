@@ -318,6 +318,15 @@ export function normalizeAddr(raw: string): string {
     .join(' ');
 }
 
+/**
+ * Telegram ID из записи: цифры, в том числе с пробелами («123 456 789») и с «ID» впереди. Ник или ссылка — null:
+ * цифры внутри них (ivan_1985, t.me/ivan99) — не ID, а поиск по ним нашёл бы постороннего.
+ */
+export function tgIdOf(raw: string): string | null {
+  const digits = raw.trim().replace(/^(?:tg\s*)?id\s*[:#№]?\s*/i, '').replace(/(?<=\d)[\s\u00a0-]+(?=\d)/g, ''); // i18n-ignore: «-100…» — группа, не человек
+  return /^\d{1,15}$/.test(digits) ? digits : null;
+}
+
 /** Значение в том виде, в каком его отправляет бот (InputNormalizer.normalize). */
 export function normalizeQuery(kind: string, raw: string): string {
   const v = raw.trim();
@@ -338,7 +347,8 @@ export function normalizeQuery(kind: string, raw: string): string {
     case 'fbid':
       return v.replace(/\D/g, '');
     case 'tgid':
-      return /^@[A-Za-z][A-Za-z0-9_]{3,31}$/.test(v) ? v : v.replace(/\D/g, '');
+      // Не ID и не ник с «@» — как есть: поиск ответит «неверные параметры», а не найдёт постороннего по цифрам из ника.
+      return tgIdOf(v) ?? v;
     case 'fpasp':
     case 'inn':
     case 'snils':

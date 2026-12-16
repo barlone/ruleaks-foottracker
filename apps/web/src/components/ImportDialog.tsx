@@ -227,9 +227,9 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           <p className="text-sm">{t('Объём вложений')} {fmtBytes(preview.mediaBytes)}</p>
           {preview.removedArchives.length > 0 && (
             <div className="text-sm text-danger">
-              <strong>{t('При замене будут удалены архивы с сервера')}</strong>
+              <strong>{t('Ссылок с этими архивами страниц в файле нет — при замене архивы пропадут из досье')}</strong>
               <ul className="max-h-40 overflow-auto break-words">
-                {preview.removedArchives.map((a, i) => <li key={i}>{a.title} · {a.url} · {fmtDate(a.at, true)} · {a.files.join(', ')}</li>)}
+                {preview.removedArchives.map((a, i) => <li key={i}>{a.title} · {a.url} · {fmtDate(a.at, true)} · {a.files.join(', ')}{a.drive && ` · ${t('файлы останутся на Google Диске')}`}</li>)}
               </ul>
             </div>
           )}
@@ -238,6 +238,9 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               <div className="mb-1.5 flex items-center gap-2 font-semibold text-danger"><AlertTriangle size={15} /> {t('Полная перезапись')}</div>
               <p className="text-text">
                 {t('Эти объекты у вас уже есть — из прошлого импорта или это оригиналы, из которых сделан файл. Их содержимое будет полностью заменено данными из файла, правки после экспорта пропадут (видимость и доступы сохранятся):')}
+              </p>
+              <p className="mt-1.5 text-dim">
+                {t('Останется то, чего файл не содержит: участники групп вне файла, архивы страниц, цвета и пары атрибутов, ссылки на досье вне файла.')}
               </p>
               <ul className="mt-2 list-disc space-y-0.5 pl-5">
                 {overwrites.map((o, i) => <li key={i}>{objectName(o.type, o.title)}</li>)}

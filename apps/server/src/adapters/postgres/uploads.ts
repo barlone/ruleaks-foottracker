@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { ImportError, MAX_IMPORT_BYTES, MAX_TOTAL_BYTES, MAX_UNPACKED, readPackage } from '../../export/read.ts';
+import { ImportError, MAX_IMPORT_BYTES, MAX_TOTAL_BYTES, MAX_UNPACKED } from '../../export/read.ts';
+import { parsePackage } from '../../export/parse.ts';
 import { applyPackage, previewPackage } from '../../export/import.ts';
 import type { Deps } from '../../ports.ts';
 import { tx, type Db } from './db.ts';
@@ -50,7 +51,7 @@ export class PgUploads {
   async inspect(deps: Deps, user: string, id: string, password: string) {
     const { row, bytes } = await this.load(user, id);
     if (row.result) throw new ImportError('UPLOAD_EXPIRED');
-    const plan = await previewPackage(deps, user, await readPackage(bytes, password));
+    const plan = await previewPackage(deps, user, await parsePackage(bytes, password));
     const r = await this.db.query(
       `UPDATE import_uploads SET versions=$3, expires_at=${EXPIRES}
        WHERE id=$1 AND user_id=$2 AND parts=$4 AND result IS NULL AND expires_at > clock_timestamp()
@@ -63,7 +64,7 @@ export class PgUploads {
     const { row, bytes } = await this.load(user, id);
     if (row.result) return row.result;
     if (!row.versions) throw new ImportError('UPLOAD_EXPIRED');
-    return applyPackage(deps, user, await readPackage(bytes, password), { versions: row.versions }, id);
+    return applyPackage(deps, user, await parsePackage(bytes, password), { versions: row.versions }, id);
   }
 
   /** В той же транзакции, что и запись импортированных объектов. */

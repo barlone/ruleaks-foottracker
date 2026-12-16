@@ -415,12 +415,12 @@ export class MemoryInvestigations implements InvestigationRepo {
     for (const f of i.facts) f.nodeIds = f.nodeIds.filter((n) => ids.has(n));
     return this.out(i);
   }
-  async upsertFact(id: string, fact: Investigation['facts'][number]) {
+  async upsertFact(id: string, fact: Investigation['facts'][number], _actorId: string, expected?: number) {
     const i = this.must(id);
+    bump(i, expected);
     const idx = i.facts.findIndex((f) => f.id === fact.id);
     if (idx >= 0) i.facts[idx] = fact;
     else i.facts.push(fact);
-    bump(i);
     return this.out(i);
   }
   async removeFact(id: string, factId: string) {
@@ -431,12 +431,12 @@ export class MemoryInvestigations implements InvestigationRepo {
     bump(i);
     return this.out(i);
   }
-  async upsertHypothesis(id: string, h: Investigation['hypotheses'][number]) {
+  async upsertHypothesis(id: string, h: Investigation['hypotheses'][number], _actorId: string, expected?: number) {
     const i = this.must(id);
+    bump(i, expected);
     const idx = i.hypotheses.findIndex((x) => x.id === h.id);
     if (idx >= 0) i.hypotheses[idx] = h;
     else i.hypotheses.push(h);
-    bump(i);
     return this.out(i);
   }
   async removeHypothesis(id: string, hId: string) {

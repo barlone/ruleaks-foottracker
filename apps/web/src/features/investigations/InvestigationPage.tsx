@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { ArrowLeft, Lightbulb, ListChecks, Network, Pencil } from 'lucide-react';
-import { MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
+import { ChangedNote, MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
 import { ExportDialog } from '../../components/ExportDialog.tsx';
 import { ObjectActions } from '../../components/ObjectActions.tsx';
 import { ShareDialog, VisibilityTag } from '../../components/Sharing.tsx';
@@ -49,7 +49,8 @@ export function InvestigationPage() {
   const [sharing, setSharing] = useState(false);
   const [exporting, setExporting] = useState<'file' | 'pdf' | null>(null);
   const [editTitle, setEditTitle] = useState<string | null>(null);
-  const [editDesc, setEditDesc] = useState<string | null>(null);
+  /** base — описание на момент открытия редактора: изменилось — перед сохранением предупреждаем. */
+  const [editDesc, setEditDesc] = useState<{ text: string; base: string } | null>(null);
   const [showDesc, setShowDesc] = useState(false);
 
   if (q.isLoading) return <div className="grid h-64 place-items-center"><Spinner /></div>;
@@ -123,16 +124,17 @@ export function InvestigationPage() {
           <div className="mt-[0.6rem] rounded-xl border border-line-soft p-[0.8rem]">
             {editDesc !== null ? (
               <div className="space-y-2">
-                <MarkdownEditor value={editDesc} onChange={setEditDesc} autoFocus />
+                <MarkdownEditor value={editDesc.text} onChange={(text) => setEditDesc((prev) => prev && { ...prev, text })} autoFocus />
+                {inv.descriptionMd !== editDesc.base && <ChangedNote current={inv.descriptionMd} />}
                 <div className="flex justify-end gap-2">
                   <Button size="sm" variant="ghost" onClick={() => setEditDesc(null)}>{t('Отмена')}</Button>
-                  <Button size="sm" variant="primary" disabled={update.isPending} onClick={() => update.mutate({ id, version: inv.version, patch: { descriptionMd: editDesc } }, { onSuccess: () => setEditDesc(null) })}>{t('Сохранить')}</Button>
+                  <Button size="sm" variant="primary" disabled={update.isPending} onClick={() => update.mutate({ id, version: inv.version, patch: { descriptionMd: editDesc.text } }, { onSuccess: () => setEditDesc(null) })}>{inv.descriptionMd !== editDesc.base ? t('Заменить чужую правку') : t('Сохранить')}</Button>
                 </div>
               </div>
             ) : (
               <div className="flex gap-3">
                 <MarkdownView source={inv.descriptionMd} className="flex-1" />
-                {editable && <button onClick={() => setEditDesc(inv.descriptionMd)} className="cursor-pointer self-start text-mute hover:text-mint"><Pencil size={14} /></button>}
+                {editable && <button onClick={() => setEditDesc({ text: inv.descriptionMd, base: inv.descriptionMd })} className="cursor-pointer self-start text-mute hover:text-mint"><Pencil size={14} /></button>}
               </div>
             )}
           </div>

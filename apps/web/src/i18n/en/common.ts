@@ -1,5 +1,9 @@
 // Английский перевод: общее: оболочка, меню, ошибки сервера (lib/errors.ts), форматирование. Ключ — русский текст из кода (lib/i18n.ts).
 const en: Record<string, string> = {
+  'Заменить чужую правку': 'Replace the other edit',
+  'Показать текущий текст': 'Show the current text',
+  'Пока вы правили, этот текст изменил кто-то другой. Сохранение заменит его вашим — перенесите нужное к себе.': 'Someone else changed this text while you were editing. Saving will replace it with yours — copy over what you need.',
+  'Пока вы правили, эту запись изменил или удалил кто-то другой. Скопируйте свой текст, закройте правку и откройте её заново': 'Someone else changed or deleted this entry while you were editing. Copy your text, close the editor and open it again',
   // AppShell.tsx
   'Поиск по атрибутам': 'Attribute search',
   'телефон · фио · документы': 'phone · name · documents',
@@ -78,7 +82,9 @@ const en: Record<string, string> = {
   'Файл защищён паролем — введите пароль, заданный при экспорте': 'The file is password-protected — enter the password set at export',
   'Проверьте содержимое и ссылки перед экспортом. Импорт этих данных невозможен': 'Check content and links before exporting. This data cannot be imported.',
   'Объём вложений': 'Attachment size',
-  'При замене будут удалены архивы с сервера': 'Replacing these dossiers will delete these archives from the server',
+  'Ссылок с этими архивами страниц в файле нет — при замене архивы пропадут из досье': 'The file has no links with these page archives — replacing will remove the archives from the dossier',
+  'файлы останутся на Google Диске': 'the files will stay on Google Drive',
+  'Останется то, чего файл не содержит: участники групп вне файла, архивы страниц, цвета и пары атрибутов, ссылки на досье вне файла.': 'What the file does not contain is kept: group members outside the file, page archives, attribute colours and pairs, links to dossiers outside the file.',
   'Подтвердить доступ': 'Confirm access',
   'Проверить получателя': 'Check recipient',
   'Проверьте получателя': 'Verify recipient',

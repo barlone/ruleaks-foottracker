@@ -551,9 +551,10 @@ export interface InvestigationRepo {
   update(id: string, version: number, patch: InvestigationPatch): Promise<Investigation>;
   /** Граф сохраняется целиком (редактор шлёт состояние после серии правок). */
   saveGraph(id: string, version: number, nodes: GraphNode[], edges: GraphEdge[]): Promise<Investigation>;
-  upsertFact(id: string, fact: Fact, actorId: string): Promise<Investigation>;
+  /** expected — версия расследования, по которой проверена правка; другая — VersionConflict. */
+  upsertFact(id: string, fact: Fact, actorId: string, expected?: number): Promise<Investigation>;
   removeFact(id: string, factId: string): Promise<Investigation>;
-  upsertHypothesis(id: string, h: Hypothesis, actorId: string): Promise<Investigation>;
+  upsertHypothesis(id: string, h: Hypothesis, actorId: string, expected?: number): Promise<Investigation>;
   removeHypothesis(id: string, hId: string): Promise<Investigation>;
   setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean): Promise<Investigation>;
   remove(id: string): Promise<void>;

@@ -1,7 +1,8 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
-  ExportRequest, Fact, PdfRequest, GraphEdge, GraphNode, Hypothesis, HypothesisArgument, InvestigationVisibility, ShareRole, newId, type Investigation,
+  ExportRequest, Fact, PdfRequest, GraphEdge, GraphNode, Hypothesis, HypothesisArgument, HypothesisStance, InvestigationVisibility, ShareRole,
+  factStamp, hypothesisStamp, newId, type Investigation,
 } from '@ft/shared';
 import { withEdgeSides } from '@ft/shared';
 import { badParentNodes, sameLevelEdges } from '@ft/shared';
@@ -9,6 +10,8 @@ import { can, roleOf, type Action } from '../authz.ts';
 import { exportInvestigation } from '../export/build.ts';
 import { investigationPdf } from '../pdf/report.ts';
 import { activeProcedure, authedProcedure, exportProcedure, packageProcedure, publicProcedure, router, type Ctx } from '../trpc.ts';
+import { VersionConflict } from '../ports.ts';
+import { Base, checkBase } from './stamps.ts';
 import { TagIds, checkTagIds } from './tags.ts';
 import { confirmedRecipient, notifyShared } from '../notify/share.ts';
 import { ShareTargetInput } from '@ft/shared';
@@ -37,6 +40,21 @@ async function present(ctx: Ctx, inv: Investigation) {
 }
 
 const now = () => new Date().toISOString();
+
+/**
+ * Правка факта или гипотезы: сверка с базой и запись — по одной версии расследования. Изменили что-то рядом (например,
+ * автосохранение графа) между чтением и записью — сверяем заново, а не отказываем.
+ */
+async function editEntry(ctx: Ctx, id: string, write: (inv: Investigation) => Promise<Investigation>) {
+  for (let attempt = 1; ; attempt++) {
+    const inv = await load(ctx, id, 'edit');
+    try {
+      return await present(ctx, await write(inv));
+    } catch (e) {
+      if (!(e instanceof VersionConflict) || attempt >= 5) throw e;
+    }
+  }
+}
 
 export const investigationsRouter = router({
   list: authedProcedure
@@ -93,13 +111,13 @@ export const investigationsRouter = router({
     }),
 
   upsertFact: activeProcedure
-    .input(z.object({ id: z.string(), fact: Fact.omit({ id: true, createdAt: true }).extend({ id: z.string().optional() }) }))
-    .mutation(async ({ ctx, input }) => {
-      const inv = await load(ctx, input.id, 'edit');
+    .input(z.object({ id: z.string(), base: Base, fact: Fact.omit({ id: true, createdAt: true }).extend({ id: z.string().optional() }) }))
+    .mutation(({ ctx, input }) => editEntry(ctx, input.id, (inv) => {
       const prev = inv.facts.find((f) => f.id === input.fact.id);
+      checkBase(input.base, prev && factStamp(prev));
       const fact = { ...input.fact, id: prev?.id ?? newId(), createdAt: prev?.createdAt ?? now() };
-      return present(ctx, await ctx.deps.investigations.upsertFact(input.id, fact, ctx.user.id));
-    }),
+      return ctx.deps.investigations.upsertFact(input.id, fact, ctx.user.id, inv.version);
+    })),
 
   removeFact: activeProcedure.input(z.object({ id: z.string(), factId: z.string() })).mutation(async ({ ctx, input }) => {
     await load(ctx, input.id, 'edit');
@@ -109,15 +127,16 @@ export const investigationsRouter = router({
   upsertHypothesis: activeProcedure
     .input(z.object({
       id: z.string(),
+      base: Base,
       hypothesis: Hypothesis.omit({ id: true, createdAt: true, args: true }).extend({
         id: z.string().optional(),
         // Доводы: новому id и время создания даёт сервер; без поля (прежний клиент) доводы остаются как были.
         args: z.array(HypothesisArgument.omit({ id: true, createdAt: true }).extend({ id: z.string().optional() })).max(200).optional(),
       }),
     }))
-    .mutation(async ({ ctx, input }) => {
-      const inv = await load(ctx, input.id, 'edit');
+    .mutation(({ ctx, input }) => editEntry(ctx, input.id, (inv) => {
       const prev = inv.hypotheses.find((h) => h.id === input.hypothesis.id);
+      checkBase(input.base, prev && hypothesisStamp(prev));
       const old = new Map((prev?.args ?? []).map((a) => [a.id, a]));
       const args = input.hypothesis.args
         ? input.hypothesis.args.map((a) => {
@@ -125,9 +144,22 @@ export const investigationsRouter = router({
             return { id: was?.id ?? newId(), stance: a.stance, textMd: a.textMd, createdAt: was?.createdAt ?? now() };
           })
         : prev?.args ?? [];
-      const h = { ...input.hypothesis, args, id: prev?.id ?? newId(), createdAt: prev?.createdAt ?? now() };
-      return present(ctx, await ctx.deps.investigations.upsertHypothesis(input.id, h, ctx.user.id));
-    }),
+      // Отметки фактов редактор гипотезы не меняет: с base берутся те, что стоят сейчас (setEvidence).
+      const evidence = input.base !== undefined && prev ? prev.evidence : input.hypothesis.evidence;
+      const h = { ...input.hypothesis, evidence, args, id: prev?.id ?? newId(), createdAt: prev?.createdAt ?? now() };
+      return ctx.deps.investigations.upsertHypothesis(input.id, h, ctx.user.id, inv.version);
+    })),
+
+  /** Отметить факт подкрепляющим или противоречащим (null — снять отметку); остальное в гипотезе не трогается. */
+  setEvidence: activeProcedure
+    .input(z.object({ id: z.string(), hypothesisId: z.string(), factId: z.string(), stance: HypothesisStance.nullable() }))
+    .mutation(({ ctx, input }) => editEntry(ctx, input.id, (inv) => {
+      const h = inv.hypotheses.find((x) => x.id === input.hypothesisId);
+      if (!h || !inv.facts.some((f) => f.id === input.factId)) throw new TRPCError({ code: 'NOT_FOUND' });
+      const evidence = h.evidence.filter((e) => e.factId !== input.factId);
+      if (input.stance) evidence.push({ factId: input.factId, stance: input.stance });
+      return ctx.deps.investigations.upsertHypothesis(input.id, { ...h, evidence }, ctx.user.id, inv.version);
+    })),
 
   removeHypothesis: activeProcedure.input(z.object({ id: z.string(), hypothesisId: z.string() })).mutation(async ({ ctx, input }) => {
     await load(ctx, input.id, 'edit');
@@ -150,7 +182,7 @@ export const investigationsRouter = router({
       const prevRole = inv.shares.find((s) => s.userId === u.id)?.role ?? null;
       const shares = [...inv.shares.filter((s) => s.userId !== u.id), { userId: u.id, displayName: u.displayName, role: input.role }];
       const next = await ctx.deps.investigations.setShares(input.id, shares, ctx.user.id, inv.version, true);
-      const out = present(ctx, next);
+      const out = await present(ctx, next);
       await notifyShared(ctx, 'investigation', input.id, u.id, input.role, prevRole);
       return out;
     }),

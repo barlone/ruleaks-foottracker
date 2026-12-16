@@ -11,6 +11,7 @@ import { nodeTitles } from '@ft/shared';
 import { can } from '../authz.ts';
 import { exportFileName } from '../export/build.ts';
 import type { Deps } from '../ports.ts';
+import { fits, rowsFit } from './fit.ts';
 import { graphSvg } from './graph.ts';
 import { IMAGE_HEAD_BYTES, pdfImageKind } from './images.ts';
 import { clean, markdownToPdf, type MdContext } from './markdown.ts';
@@ -40,17 +41,17 @@ export function pdfGlyph(url: string) {
 const h2 = (text: string): Content => ({ text, style: 'h2', headlineLevel: 1 });
 const empty = (text = 'нет'): Content => ({ text, style: 'muted' });
 const table = (widths: (string | number)[], header: string[], rows: Content[][]): Content => ({
-  table: { headerRows: 1, widths, body: [header.map((h) => ({ text: h, style: 'th' })), ...rows], dontBreakRows: true },
+  table: { headerRows: 1, widths, body: [header.map((h) => ({ text: h, style: 'th' })), ...rows], dontBreakRows: rowsFit(rows, widths) },
   layout: 'lightHorizontalLines',
   fontSize: 8.5,
   margin: [0, 0, 0, 4],
 });
 
 /** Раздел-таблица: короткая не отрывается от заголовка (длинная может начаться на следующей странице после него). */
-const tableSection = (title: string, widths: (string | number)[], header: string[], rows: Content[][]): Content => ({
-  stack: [h2(title), table(widths, header, rows)],
-  unbreakable: rows.length <= 20,
-});
+const tableSection = (title: string, widths: (string | number)[], header: string[], rows: Content[][]): Content => {
+  const stack = [h2(title), table(widths, header, rows)];
+  return { stack, unbreakable: fits(stack) };
+};
 
 /** Отчёт в работе: что можно читать, какие досье стали разделами, форматирование дат. */
 export class Report {
@@ -221,17 +222,14 @@ export class Report {
           POST_KIND_LABELS[p.kind], PLATFORM[p.platform] ?? p.platform, p.place, p.at ? this.utc(p.at) : 'дата неизвестна',
           p.author ? `автор: ${p.author}` : '',
         ].filter(Boolean).join(' · ');
-        out.push({
-          stack: [
-            { text: clean(head), bold: true, fontSize: 8.5, color: '#444' },
-            ...(p.replyTo ? [{ text: [{ text: 'В ответ на: ', bold: true }, clean(p.replyTo)], style: 'quote' } as Content] : []),
-            ...(p.text ? [{ text: clean(p.text), margin: [0, 1, 0, 0] } as Content] : []),
-            ...(p.url ? [{ text: p.url, link: p.url, color: '#1a6fb5', fontSize: 7.5 } as Content] : []),
-            ...this.sourceLine(p.source),
-          ],
-          margin: [0, 0, 0, 8],
-          unbreakable: (p.text?.length ?? 0) < 1500,
-        });
+        const stack: Content[] = [
+          { text: clean(head), bold: true, fontSize: 8.5, color: '#444' },
+          ...(p.replyTo ? [{ text: [{ text: 'В ответ на: ', bold: true }, clean(p.replyTo)], style: 'quote' } as Content] : []),
+          ...(p.text ? [{ text: clean(p.text), margin: [0, 1, 0, 0] } as Content] : []),
+          ...(p.url ? [{ text: p.url, link: p.url, color: '#1a6fb5', fontSize: 7.5 } as Content] : []),
+          ...this.sourceLine(p.source),
+        ];
+        out.push({ stack, margin: [0, 0, 0, 8], unbreakable: fits(stack) });
       }
     }
 
@@ -310,7 +308,7 @@ export class Report {
         { text: NODE_TYPE_LABELS[n.type], color: '#555' },
         { text: clean(nodeLabel.get(n.id) ?? '—') },
         n.dossierId && this.titles.has(n.dossierId) ? this.link(this.titles.get(n.dossierId)!, n.dossierId) : { text: '' },
-        { text: clean(Object.entries(n.props).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join('\n')), style: 'small' },
+        { text: clean(Object.entries(n.props).filter(([k, v]) => v && k !== 'image').map(([k, v]) => `${k}: ${v}`).join('\n')), style: 'small' },
       ])));
     }
     if (inv.edges.length) {

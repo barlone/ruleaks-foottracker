@@ -34,8 +34,8 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
   onAdd: () => void;
   onEdit: (link: LinkItem) => void;
   onRemove: (itemId: string) => void;
-  /** Сохранить ссылку с изменённым списком снимков. */
-  onUpdate: (link: LinkItem) => Promise<void>;
+  /** Сохранить ссылку с изменённым списком снимков; before — какой она была на экране. */
+  onUpdate: (link: LinkItem, before: LinkItem) => Promise<void>;
 }) {
   const [shotFor, setShotFor] = useState<LinkItem | null>(null);
   const [viewing, setViewing] = useState<{ link: LinkItem; shot: Shot } | null>(null);
@@ -196,7 +196,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
                     {editable && (
                       <button
                         type="button"
-                        onClick={() => void onUpdate({ ...l, shots: l.shots!.filter((_, j) => j !== i) })}
+                        onClick={() => void onUpdate({ ...l, shots: l.shots!.filter((_, j) => j !== i) }, l)}
                         title={t('Удалить снимок')}
                         className="absolute right-1 top-1 grid size-5 cursor-pointer place-items-center rounded border border-line bg-panel/90 text-mute opacity-0 transition hover:text-danger group-hover/shot:opacity-100"
                       >
@@ -217,7 +217,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
             key={shotFor.id}
             used={dossierMediaBytes(items)}
             onSave={async (shot) => {
-              await onUpdate({ ...shotFor, shots: [...(shotFor.shots ?? []), shot] });
+              await onUpdate({ ...shotFor, shots: [...(shotFor.shots ?? []), shot] }, shotFor);
               setShotFor(null);
             }}
           />

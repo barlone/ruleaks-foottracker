@@ -406,6 +406,7 @@ const en: Record<string, string> = {
   'Слова через запятую. Условие выполнено, если в колонке есть хотя бы одно из них — целым словом, а не частью слова, без учёта регистра.': 'Words separated by commas. The condition holds if the column has at least one of them — as a whole word, not a part of a word, case-insensitive.',
   'Колонки-флага для отметки обработанных строк нет в исходном списке.': 'The flag column for marking processed rows is not in the source list.',
   'Исходный список доступен вам только для чтения — поставить флаг в нём нельзя.': 'The source list is read-only for you — a flag cannot be set in it.',
+  'неполных ответов: {n}': 'incomplete answers: {n}',
   'отмечено флагом: {n}': 'flagged: {n}',
   'Если все результаты поиска попали в результирующий список — установить флаг:': 'If all the search results got into the results list — set the flag:',
   'в исходном списке нет колонок «Флаг»': 'the source list has no “Flag” columns',

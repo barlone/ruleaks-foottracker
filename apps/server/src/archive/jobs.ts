@@ -185,6 +185,8 @@ async function run(j: Job) {
         if (++fails < 5) continue;
         throw e;
       }
+      // Отменено, пока служба отвечала: итог уже записан, состояние не трогаем — иначе задание навсегда заняло бы место.
+      if (signal.aborted) return void dropCapture(j);
       j.state = p.stage === 'queued' ? 'queued' : 'capturing';
       for (const f of j.formats) {
         const got = p.parts[f];
@@ -196,6 +198,7 @@ async function run(j: Job) {
         if (part.status === 'ok' && part.file) part.sha256 = await sha256(part.file);
         else if (part.status === 'ok') part.status = 'failed';
       }
+      if (signal.aborted) return void dropCapture(j);
       const anyOk = [...j.parts.values()].some((x) => x.status === 'ok');
       if (!anyOk) {
         finish(j, 'failed', 'ARCHIVE_NO_FILES');
@@ -205,6 +208,7 @@ async function run(j: Job) {
       // Архив сразу уходит туда, куда выбрал пользователь, и записывается в досье; «только скачать» (или Диск не
       // подключён) — файлы ждут скачивания или ручного сохранения из окна итога.
       const to = j.preview ? null : await autoTarget(j);
+      if (signal.aborted) return void dropCapture(j);
       if (to) {
         j.state = 'uploading';
         await upload(j, to);
@@ -259,7 +263,11 @@ async function save(j: Job, to: SaveTarget) {
     await dropCapture(j);
     for (const p of j.parts.values()) p.file = null;
   } catch (e) {
-    if (j.ctrl.signal.aborted) return;
+    if (j.ctrl.signal.aborted) {
+      // Не «сохраняется»: такое задание страница опрашивала бы, а уборка обходила бы бесконечно.
+      j.drive = { status: 'none', error: null, archiveId: null };
+      return;
+    }
     const code = saveErrorCode(e, to);
     console.warn(`site-archive: задание ${j.id}: сохранение (${to}) — ${code}: ${errorLine(e)}`);
     if (code === 'DRIVE_FAILED') alert('drive:upload', `Google Диск: не удалось сохранить архив: ${errorLine(e)}`);
@@ -293,7 +301,7 @@ export function startArchive(userId: string, t: {
 }): ArchiveJobView {
   if (!archiver) throw new ArchiveRefused('ARCHIVE_DISABLED');
   const preview = t.preview === true;
-  const same = mine(userId).find((j) => j.itemId === t.itemId && j.preview === preview && isArchiveActive(j.state));
+  const same = mine(userId).find((j) => j.itemId === t.itemId && j.url === t.url && j.preview === preview && isArchiveActive(j.state));
   if (same) return view(same);
   if (mine(userId).filter((j) => isArchiveActive(j.state)).length >= PER_USER_RUNNING) throw new ArchiveRefused('ARCHIVE_USER_BUSY');
   if ([...jobs.values()].filter((j) => isArchiveActive(j.state)).length >= MAX_RUNNING) throw new ArchiveRefused('ARCHIVE_BUSY');

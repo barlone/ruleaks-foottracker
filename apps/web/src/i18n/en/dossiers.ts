@@ -314,6 +314,7 @@ const en: Record<string, string> = {
   'в новой вкладке': 'in a new tab',
   'архив сохраняется на Диск…': 'saving archive to Drive…',
   'архив: {formats} — не сохранён': 'archive: {formats} — not saved',
+  'Снята другая страница — прежний адрес ссылки: {url}': 'Another page was captured — the previous address of the link: {url}',
   'ещё архивов: {n}': 'more archives: {n}',
   'отключить': 'disconnect',
   'снял {name}': 'by {name}',

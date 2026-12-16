@@ -18,6 +18,14 @@ const ON_PAGE_MS = 150_000;
 /** Отказов шлюза подряд, после которых он считается недоступным и проверка прекращается до следующего раза. */
 const MAX_FAILS = 3;
 
+/** На ком прошлая проверка прервалась: следующая начинается с того, кто за ним, — иначе до остальных очередь не дошла бы. */
+let stoppedAt: string | null = null;
+
+/** Коды шлюза, с которыми он не работает ни для кого: перегрузка, перезапуск, обслуживание или недоступность базы. */
+const GATEWAY_DOWN = new Set(['4', '5', '6', '7', '503']);
+/** Отказ именно этому пользователю (токен не принят, у токена нет прав): шлюз отвечает, остальных проверять можно. */
+const refusedUser = (e: unknown) => e instanceof GatewayError && e.code !== undefined && !GATEWAY_DOWN.has(e.code);
+
 const onPage = new Map<string, number>();
 
 /** Страница «Отслеживания» пользователя спросила, что нового. */
@@ -58,7 +66,10 @@ export async function watchRound(deps: Deps, siteUrl: string, log: (msg: string)
   for (const [id, at] of onPage) if (Date.now() - at > ON_PAGE_MS) onPage.delete(id);
   let fails = 0;
   let notified = 0;
-  for (const { id, tgId } of await deps.users.withToken()) {
+  const users = await deps.users.withToken();
+  const from = users.findIndex((u) => u.id === stoppedAt) + 1;
+  stoppedAt = null;
+  for (const { id, tgId } of [...users.slice(from), ...users.slice(0, from)]) {
     if (stop()) break;
     if (onPage.has(id)) continue;
     try {
@@ -73,7 +84,12 @@ export async function watchRound(deps: Deps, siteUrl: string, log: (msg: string)
       // Отказ одному (токен отозван у шлюза, база сайта не ответила) не мешает проверить остальных.
       log(`отслеживания: проверка пользователя ${id}: ${e instanceof Error ? e.message : String(e)}`);
       if (!(e instanceof GatewayError)) alert('trackings:watch', `фоновая проверка отслеживаний: ${e instanceof Error ? e.message : String(e)}`);
+      if (refusedUser(e)) {
+        fails = 0;
+        continue;
+      }
       if (++fails >= MAX_FAILS) {
+        stoppedAt = id;
         log('отслеживания: отказы подряд, проверка отложена до следующего раза');
         break;
       }

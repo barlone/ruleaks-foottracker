@@ -138,6 +138,12 @@ export class RemoteTasks {
       // Воркер отключился за время ожидания — задание не захватывается: оно стояло бы за ним до конца аренды.
       if (gone()) return [];
       const tasks = await this.deps.tasks.claim(runner, kinds, free, LEASE_MS, { ownerId: worker.ownerId });
+      // Привязку могли отозвать, пока запрос ждал: проверяется после захвата и до открытия задания — в нём токен
+      // шлюза владельца. Захваченное сразу возвращается в очередь.
+      if (tasks.length && !(await this.deps.workers.get(worker.id))) {
+        await this.release(worker, boot);
+        return [];
+      }
       const jobs: WorkerJob[] = [];
       for (const task of tasks) {
         // Своё же задание с истёкшей арендой, а воркер на связи по нему (база была недоступна дольше аренды):
@@ -239,12 +245,12 @@ export class RemoteTasks {
     });
   }
 
-  /** Воркер останавливается штатно: его задания — обратно в очередь, сайт может взять их сразу. */
+  /** Воркер останавливается штатно (или его привязка отозвана): его задания — обратно в очередь, сайт может взять их сразу. */
   async release(worker: WorkerRecord, boot: string): Promise<void> {
     const runner = this.runner(worker, boot);
     for (const [id, e] of this.entries) if (e.runner === runner) this.entries.delete(id);
     await this.deps.tasks.release(runner);
     wakeTasks();
-    this.log(`воркер «${worker.name}» остановлен штатно: его задания возвращены в очередь`);
+    this.log(`воркер «${worker.name}» больше не работает: его задания возвращены в очередь`);
   }
 }

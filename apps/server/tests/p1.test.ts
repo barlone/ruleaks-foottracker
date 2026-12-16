@@ -404,7 +404,7 @@ for (const mode of ['memory', 'postgres']) {
       assert.equal((await run.apply(0, { outcomes: [] }))?.state, 'failed');
       active = true;
       const remote = new RemoteTasks(scope, [{ ...steps, remote: true }], () => {});
-      const worker = { id: newId(), ownerId: owner, capabilities: ['gateway'], name: 'test' } as Parameters<typeof remote.claim>[0];
+      const worker = { ...await d.workers.create({ id: newId(), ownerId: owner, name: 'test', secretHash: '0'.repeat(64), createdBy: owner }), capabilities: ['gateway'] };
       const jobs = await remote.claim(worker, 'test', 1, () => false);
       assert.equal(jobs[0]?.taskId, task.id);
       await d.lists.setShares(target.id, [], editor, shared.version, false);

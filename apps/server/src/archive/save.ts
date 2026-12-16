@@ -75,6 +75,7 @@ export async function saveArchive(deps: Deps, target: SaveTarget, s: SaveInput, 
   const record: LinkArchive = {
     id: archiveId,
     at: s.at,
+    url: s.url,
     by: s.userId,
     byName: user?.displayName,
     storage: target,
@@ -95,6 +96,7 @@ export async function saveArchive(deps: Deps, target: SaveTarget, s: SaveInput, 
   let all: LinkArchive[];
   try {
     // В памяти конкурирующая запись прерывает транзакцию. Повторно читаем ссылку без второй загрузки.
+    signal.throwIfAborted();
     all = await attach().catch((e) => {
       if (e instanceof VersionConflict) return attach();
       throw e;

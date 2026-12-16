@@ -101,11 +101,12 @@ export function useDossierArchives(dossierId: string, enabled: boolean) {
 
 /**
  * Задание для строки ссылки (список отсортирован сервером: новые первыми): идущее, иначе последнее готовое —
- * отменённый или неудавшийся повторный захват не прячет уже снятый архив, — иначе последнее любое.
+ * отменённый или неудавшийся повторный захват не прячет уже снятый архив, — иначе последнее любое. Готовое задание по
+ * прежнему адресу ссылки не показывается: это архив другой страницы.
  */
-export function latestFor(jobs: ArchiveJobView[], itemId: string): ArchiveJobView | null {
+export function latestFor(jobs: ArchiveJobView[], itemId: string, url: string): ArchiveJobView | null {
   // «Открыть с сервера» — не архив: свой ход и плеер в WebLinks.tsx, у ссылки не показывается.
-  const mine = jobs.filter((j) => j.itemId === itemId && !j.preview);
+  const mine = jobs.filter((j) => j.itemId === itemId && !j.preview && (j.url === url || busy(j)));
   return mine.find(busy) ?? mine.find((j) => j.state === 'done') ?? mine[0] ?? null;
 }
 

@@ -60,7 +60,7 @@ function shownLabel(label: string): string {
 function isDefaultRelation(relation: string): boolean {
   const r = relation.trim().toLowerCase();
   // i18n-ignore: сравнение с сохранённым значением
-  return r === 'связь' || r === t('связь').toLowerCase();
+  return !r || r === 'связь' || r === t('связь').toLowerCase();
 }
 
 /** level — id узла, внутри которого сейчас находимся; null — верхний уровень. */
@@ -119,7 +119,7 @@ const fromFlow = (nodes: EntityNode[], edges: RelEdge[]): { nodes: GraphNode[]; 
     position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
   })),
   edges: edges.map((e) => ({
-    id: e.id, source: e.source, target: e.target, relation: e.data?.relation ?? t('связь'), label: e.data?.note,
+    id: e.id, source: e.source, target: e.target, relation: e.data?.relation.trim() ? e.data.relation : t('связь'), label: e.data?.note,
     ...(isSide(e.sourceHandle) && isSide(e.targetHandle) ? { sourceSide: e.sourceHandle, targetSide: e.targetHandle } : {}),
     credibility: e.data?.credibility ?? '6', factIds: e.data?.factIds ?? [],
   })),
@@ -880,7 +880,7 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
                 {shownLabel(nodes.find((n) => n.id === selEdge.source)?.data.label ?? '')} → {shownLabel(nodes.find((n) => n.id === selEdge.target)?.data.label ?? '')}
               </div>
               <Field label={t('Тип связи')}>
-                <Input list="relations" value={selEdge.data?.relation ?? ''} maxLength={64} disabled={!editable} onChange={(e) => patchEdge(selEdge.id, { relation: e.target.value })} />
+                <Input list="relations" value={selEdge.data?.relation ?? ''} placeholder={t('связь')} maxLength={64} disabled={!editable} onChange={(e) => patchEdge(selEdge.id, { relation: e.target.value })} />
                 <datalist id="relations">{RELATIONS.map((r) => <option key={r} value={t(r)} />)}</datalist>
               </Field>
               <Field label={t('Пояснение')}>

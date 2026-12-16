@@ -230,6 +230,9 @@ body {
   pointer-events: none;
   height: 0;
 }
+/* Картинка в редакторе — плашка с подписью (components/mdRaw.ts); таблица — строками Markdown. */
+.tiptap span[data-md-image] { padding: 1px 6px; border: 1px solid var(--color-line); border-radius: 3px; background: var(--color-panel); font-size: 0.85em; }
+.tiptap pre[data-md-table] { white-space: pre; overflow-x: auto; }
 .tiptap ul[data-type='taskList'] { list-style: none; padding-left: 0; }
 .tiptap ul[data-type='taskList'] li { display: flex; gap: 8px; }
 .tiptap ul[data-type='taskList'] li > label { margin-top: 2px; }

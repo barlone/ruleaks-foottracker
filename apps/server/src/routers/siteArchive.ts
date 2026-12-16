@@ -75,7 +75,7 @@ export const siteArchiveRouter = router({
       const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
       if (!item || item.type !== 'link' || !record?.files.some((f) => f.format === 'wacz')) throw new TRPCError({ code: 'NOT_FOUND' });
       const token = playerToken(ctx.user.id, { k: 's', d: d.id, i: item.id, a: record.id }, sa.playerLinkMs);
-      return { url: playerUrl(sa.playerUrl, token, item.url) };
+      return { url: playerUrl(sa.playerUrl, token, record.url ?? item.url) };
     })),
 
   /**

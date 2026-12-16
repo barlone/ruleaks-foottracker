@@ -55,9 +55,9 @@ interface Params {
 }
 
 /** tasks.progress задания: счётчики страницы. */
-type Progress = Pick<ListSearchJobView, 'total' | 'done' | 'lastRow' | 'found' | 'written' | 'skipped' | 'rejected' | 'marked' | 'errors'>;
+type Progress = Pick<ListSearchJobView, 'total' | 'done' | 'lastRow' | 'found' | 'written' | 'skipped' | 'rejected' | 'marked' | 'errors' | 'truncated'>;
 
-const ZERO: Progress = { total: 0, done: 0, lastRow: null, found: 0, written: 0, skipped: 0, rejected: 0, marked: 0, errors: 0 };
+const ZERO: Progress = { total: 0, done: 0, lastRow: null, found: 0, written: 0, skipped: 0, rejected: 0, marked: 0, errors: 0, truncated: 0 };
 
 const progressOf = (task: Task): Progress => ({ ...ZERO, ...(task.progress as Partial<Progress> | null) });
 
@@ -288,7 +288,7 @@ class ListSearchRun implements StepRun {
     const failed = (error: string): StepFailed => ({ state: 'failed', error, progress: this.progress() });
 
     const leaks: LeakCard[] = [];
-    // Все ли поиски строки дали ответ: после сбоя шлюза найденное по строке неполно, и «обработано» ей не ставится.
+    // Все ли поиски строки дали полный ответ: после сбоя шлюза или обрезанного ответа найденное по строке неполно, и «обработано» ей не ставится.
     // Отказ «неверные параметры» сбоем не считается — повтор ничего не изменит.
     let complete = true;
     for (let i = 0; i < row.queries.length; i++) {
@@ -303,6 +303,11 @@ class ListSearchRun implements StepRun {
       if (res.ok) {
         leaks.push(...leaksOf(res.body));
         this.fails = 0;
+        // Шлюз отдал не все записи (предел числа или времени): найденное пишется, но строка обработана не полностью.
+        if ((res.body as { job?: { truncated?: unknown } } | null)?.job?.truncated === true) {
+          v.truncated++;
+          complete = false;
+        }
         continue;
       }
       v.errors++;

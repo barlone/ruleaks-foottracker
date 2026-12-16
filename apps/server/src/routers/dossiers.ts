@@ -2,7 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
   AttributeItem, DossierItem, DossierKind, DossierVisibility, ExportRequest, LinkItem, PdfRequest, MediaItem, NoteItem, PostItem, ShareRole,
-  SnapshotItem, DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, findDuplicate, itemIdentity, itemImages, itemStamp, markDuplicates, mediaBytes, newId, serverMediaRef,
+  SnapshotItem, DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, archivesOf, findDuplicate, itemIdentity, itemImages, itemStamp, markDuplicates, mediaBytes, newId, serverMediaRef,
   pairAllowed, type Dossier,
 } from '@ft/shared';
 import { dropDossierStore, finishDeletes } from '../archive/store.ts';
@@ -262,7 +262,7 @@ export const dossiersRouter = router({
     checkMediaLimits(d, [item], item.id);
     checkAttrParent(d, item, item.id);
     // Архивы ссылки остаются те, что записал сервер.
-    const linked = item.type === 'link' ? { ...withoutArchives(item), archives: before?.type === 'link' ? before.archives : undefined } : item;
+    const linked = item.type === 'link' ? { ...withoutArchives(item), archives: before.type !== 'link' ? undefined : before.url === item.url ? before.archives : archivesOf(before.archives, before.url) } : item;
     return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, [linked], before));
   }),
 

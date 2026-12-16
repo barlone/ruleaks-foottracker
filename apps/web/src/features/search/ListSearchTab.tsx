@@ -276,6 +276,7 @@ function jobStats(job: ListSearchJobView): string {
     job.rejected ? t('отсеяно фильтром: {n}', { n: job.rejected }) : '',
     job.marked ? t('отмечено флагом: {n}', { n: job.marked }) : '',
     job.skipped ? t('пропущено: {n}', { n: job.skipped }) : '',
+    job.truncated ? t('неполных ответов: {n}', { n: job.truncated }) : '',
     job.errors ? t('ошибок: {n}', { n: job.errors }) : '',
   ].filter(Boolean).join(' · ');
 }

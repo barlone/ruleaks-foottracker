@@ -264,6 +264,8 @@ export const LinkArchive = z.object({
   id: Id,
   /** Когда снят (ISO). */
   at: z.string().max(40),
+  /** Адрес снятой страницы. Нет — страница ссылки: запись старая, а адрес ссылки с тех пор не меняли. */
+  url: z.string().max(4096).optional(),
   /** Кто снял архив: его Диск или его квота в хранилище сервера. */
   by: Id,
   /** Где лежат файлы; нет — на Google Диске (записи до появления хранилища сервера). */
@@ -273,6 +275,9 @@ export const LinkArchive = z.object({
   /** Канал выхода службы, через который снята страница (ArchiveChannelRef); нет — с адреса сервера. */
   channel: z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/), label: z.string().max(128) }).optional(),
 });
+
+/** Архивы ссылки, у которой меняют адрес: каждый помнит страницу, с которой снят. */
+export const archivesOf = (archives: z.infer<typeof LinkArchive>[] | undefined, url: string) => archives?.map((a) => ({ ...a, url: a.url ?? url }));
 
 export const LinkItem = z.object({
   ...itemBase,
@@ -438,6 +443,9 @@ export const GraphNode = z.object({
 /** Боковая точка соединения блока. */
 export const EdgeSide = z.enum(['left', 'right']);
 
+/** Тип связи, когда он не указан: пустой база не принимает, и граф не сохранился бы целиком. */
+export const DEFAULT_RELATION = 'связь';
+
 export const GraphEdge = z.object({
   id: Id,
   source: Id,
@@ -449,7 +457,7 @@ export const GraphEdge = z.object({
   sourceSide: EdgeSide.optional(),
   targetSide: EdgeSide.optional(),
   /** Тип связи: родство, работа, владение, участие, контакт… */
-  relation: z.string().max(64),
+  relation: z.string().max(64).transform((s) => (s.trim() ? s : DEFAULT_RELATION)),
   /** Пояснение (многострочное); в графе показываются первые три слова, целиком — при наведении. */
   label: z.string().max(2000).optional(),
   credibility: InfoCredibility.default('6'),

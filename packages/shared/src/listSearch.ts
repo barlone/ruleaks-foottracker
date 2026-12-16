@@ -127,6 +127,8 @@ export interface ListSearchJobView {
   rejected: number;
   /** Поисков, на которые шлюз ответил ошибкой. */
   errors: number;
+  /** Поисков, на которые шлюз отдал не все записи (слишком много или не хватило времени). */
+  truncated: number;
   /** Почему задание остановилось (failed) — по-русски, как отвечает сервер. */
   error: string | null;
   startedAt: string;

@@ -356,7 +356,8 @@ column exists and never doubles a dated search of the same name column), an opti
 row selection — start row, how many rows, admission condition by a flag or a colour-mark column (`ListRowFilter`,
 `planListRows`; rows failing the condition or having no value for the chosen variants are skipped and not counted; optional
 `markColumnId` — a flag column of the source list the job raises on a row once all its searches answered and
-everything found was written, so «флаг снят» as the admission condition resumes a search; needs edit rights on the
+everything found was written (an answer the gateway cut — `job.truncated` — is written but not marked, and counted
+in `truncated`), so «флаг снят» as the admission condition resumes a search; needs edit rights on the
 source) — and the results list (editable ones only,
 not the source; its columns to write into are toggle buttons, all on by default; every chosen text-list column needs
 the leak field it collects — guessed from its title, `guessListField`; a non-empty list needs «очистить» or «дописать в
@@ -688,7 +689,8 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   runs the same queue rules for them: runner name `worker:<id>:<boot>` (`boot` = random per worker process start),
   lease + fencing, `settleTask` for the result and notification, per-task serialization, the `StepRun` kept in
   memory and reopened from the DB after a site restart, a result with an unexpected `seq` (a repeat after a lost
-  answer) just gets the expected unit. `claim` is a long poll (≤ 25 s, woken by `wakeTasks` through `waitQueued`).
+  answer) just gets the expected unit. `claim` is a long poll (≤ 25 s, woken by `wakeTasks` through `waitQueued`);
+  the binding is re-read after a claim, so a worker revoked while it waited gets nothing.
   A personal worker (`owner_id`) claims only its owner's tasks, a shared one (`owner_id NULL`) any — so only an admin
   (`users.isAdmin`, or the solo user) pairs or revokes a shared one (`routers/workers.ts`: `config` → null when
   off, `list`, `pair` → one-time code kept 10 min in memory by `adapters/worker-pairings.ts`, `revoke`).
@@ -748,7 +750,8 @@ the job uploads right after capture (state `uploading`, `ArchiveJobView.drive`),
 «Сохранить на Google Диск» in the result dialog (`siteArchive.saveToDrive`) while the files are still in the service.
 The record is `LinkItem.archives` (`LinkArchive`, item JSONB) written only by `archive/save.ts`: the dossiers router
 strips `archives` from `addItem`/`addItems` and keeps the stored ones on `updateItem` — a client-written record could
-point at another user's file. Routes under `/site-archive/` (already proxied): `google/connect?back=` → Google →
+point at another user's file. `LinkArchive.url` is the captured page (old records get it when the link's address is
+changed, `archivesOf`); when it differs from the link, the UI says the archive is of another page. Routes under `/site-archive/` (already proxied): `google/connect?back=` → Google →
 `google/callback` (signed one-time `state` bound to the user; the only path `same-origin.ts` lets in cross-site),
 `saved/<dossier>/<item>/<archive>/<format>` — any reader of the dossier, streamed from the owner's Drive after checking
 `appProperties` and size, sha256 verified on the fly (mismatch aborts the transfer). `siteArchive.drive` /
@@ -852,6 +855,8 @@ a view); `GatewayError` lives in `ports.ts`. Things that are not obvious:
   `check` every minute (`pageChecked`; a background tab does not poll). `users.settings.trackedKnown` (`<tgid>:<kind>` →
   change time | viewed-up-to point) holds what the user has already seen on the page or been told: a message is sent
   once per tracked user and kind until the data is viewed, not for every new comment. Survives a restart.
+  A refusal to one user (401 and other business codes) does not stop a round; three outages in a row do, and the next
+  round starts with the user after the one it stopped at.
 - `trackings.add` on an existing tracking clears its `notify_alias`, so `add` reads the list first.
 - Times are the gateway database's local time, shown as they come (`fmtUtc`), not converted.
 - `TrackButton` (`features/trackings/`) on the Telegram search result bar adds / removes the searched user; there is
@@ -1009,7 +1014,7 @@ is gone.
   dragged every note is force-collapsed (`forceCollapsed`, own state kept) and the order goes to `reorderItems`. The collapsed state is stored in the note itself (`NoteItem.collapsed`, saved by `setItemView` on
   every toggle when the user may edit; UI-only — not exported, not in PDF), so it survives reopening the dossier.
 - Graph notes (`investigations/GraphEditor.tsx`): a node's «Пояснение» is `props.note` (so it travels with `props`
-  in export), an edge's is `GraphEdge.label` (≤ 2000); both are 3-row textareas in the side panel. The graph shows an
+  in export), an edge's is `GraphEdge.label` (≤ 2000; an empty `relation` becomes «связь» in the schema — the DB refuses an empty one); both are 3-row textareas in the side panel. The graph shows an
   edge as «relation · first three words…» (`edgeLabel`), and hovering a node or edge shows the full note in a tooltip
   positioned inside the editor root (absolute, not fixed — React Flow transforms).
 - Graph node types are `NodeType` in `@ft/shared` and the `node_type` DB enum (a new type needs a migration, plus
@@ -1082,6 +1087,9 @@ is gone.
   chunk, which eager pages with a create dialog would otherwise drag in. `MarkdownView` stays eager.
   If the chunk fails to load (a tab opened before a deploy asks for the old hashed file name, nginx answers 404), the
   wrapper falls back to `PlainEditor` — a textarea over the same Markdown with a note — instead of crashing the dialog.
+- TipTap silently drops Markdown it has no node for. `components/mdRaw.ts` has the nodes for tables (editable Markdown
+  lines) and images (a chip; the file is not loaded); anything else lost on parsing (`losesText` compares the words of
+  the text before and after) switches that editor to `PlainEditor`. A new extension must keep the text intact.
 - Colour highlighting in Markdown is inline HTML `<mark data-color="yellow">…</mark>` with a colour *name* from
   `HIGHLIGHT_COLORS` (`@ft/shared` `highlight.ts`, also the tag regexes). Three places must agree: the TipTap `Highlight`
   mark in `components/MarkdownEditor.tsx` (own marked tokenizer, so Markdown inside the mark survives), the `remarkHighlight`

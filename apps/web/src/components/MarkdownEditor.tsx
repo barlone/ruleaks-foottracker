@@ -11,6 +11,8 @@ import { Bold, Code, Heading2, Highlighter, Italic, List, ListChecks, ListOrdere
 import { HIGHLIGHT_COLORS, HIGHLIGHT_DEFAULT, MARK_SPAN_RE, highlightKey, type HighlightKey } from '@ft/shared';
 import { trpc } from '../lib/trpc.ts';
 import { t } from '../lib/i18n.ts';
+import { MdImage, MdTable, losesText } from './mdRaw.ts';
+import { PlainEditor } from './PlainEditor.tsx';
 
 // Редактор Markdown на TipTap. Сам файл нигде не импортируется напрямую: его подгружает обёртка MarkdownEditor
 // из Markdown.tsx — так TipTap не попадает в стартовый файл сайта.
@@ -51,9 +53,16 @@ interface MentionItem { id: string; title: string; kind: string }
 
 export interface MarkdownEditorProps { value: string; onChange: (md: string) => void; placeholder?: string; className?: string; autoFocus?: boolean }
 
-export function MarkdownEditor({
-  value, onChange, placeholder = t('Текст в Markdown… «@» — упомянуть досье'), className, autoFocus,
-}: MarkdownEditorProps) {
+export function MarkdownEditor(props: MarkdownEditorProps) {
+  // Текст, который редактор с кнопками разобрал бы с потерями, правится простым полем — целиком и без изменений.
+  const [lossy, setLossy] = useState(false);
+  if (!lossy) return <RichEditor {...props} onLossy={() => setLossy(true)} />;
+  return <PlainEditor {...props} note={t('В тексте есть разметка, которую редактор с кнопками не умеет сохранить (например, HTML). Чтобы ничего не потерялось, здесь он правится как Markdown.')} />;
+}
+
+function RichEditor({
+  value, onChange, placeholder = t('Текст в Markdown… «@» — упомянуть досье'), className, autoFocus, onLossy,
+}: MarkdownEditorProps & { onLossy: () => void }) {
   const options = trpc.dossiers.options.useQuery(undefined, { staleTime: 60_000 });
   const itemsRef = useRef<MentionItem[]>([]);
   itemsRef.current = options.data ?? [];
@@ -68,6 +77,8 @@ export function MarkdownEditor({
       StarterKit.configure({ link: { openOnClick: false, autolink: true } }),
       Markdown,
       Highlight,
+      MdTable,
+      MdImage,
       TaskList,
       TaskItem.configure({ nested: true }),
       Placeholder.configure({ placeholder }),
@@ -113,7 +124,10 @@ export function MarkdownEditor({
   // Внешняя смена значения (другой объект, откат) — без зацикливания на собственных правках.
   useEffect(() => {
     // Уничтоженный редактор команд не принимает (React пересоздал эффекты): useEditor сейчас даст новый — с value.
-    if (editor && !editor.isDestroyed && value !== editor.getMarkdown()) editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
+    if (!editor || editor.isDestroyed || value === editor.getMarkdown()) return;
+    editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
+    if (losesText(value, editor.getMarkdown())) onLossy();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, editor]);
 
   // autofocus TipTap срабатывает до вставки в DOM диалога — фокусируем после монтирования.

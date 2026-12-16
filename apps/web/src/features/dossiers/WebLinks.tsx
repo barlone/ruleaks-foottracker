@@ -171,18 +171,19 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
               )}
             </div>
             {archive && (() => {
-              const job = latestFor(jobs, l.id);
+              const job = latestFor(jobs, l.id, l.url);
               return job && <ArchiveChip job={job} onOpen={() => (isArchiveActive(job.state) ? onWatch(job.id) : setResultId(job.id))} />;
             })()}
             {!!l.archives?.length && (
               <SavedArchives
                 dossierId={dossierId}
                 itemId={l.id}
+                linkUrl={l.url}
                 archives={l.archives}
                 editable={editable && !!archive}
                 meId={meId}
                 onRemove={(archiveId) => removeSaved.mutate({ dossierId, itemId: l.id, archiveId })}
-                onView={onView && ((target) => onView(target, l.title || l.url))}
+                onView={onView && ((target, url) => onView(target, url ?? (l.title || l.url)))}
               />
             )}
             {!!l.shots?.length && (

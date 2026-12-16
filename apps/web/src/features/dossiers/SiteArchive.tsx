@@ -370,9 +370,10 @@ export function ArchiveChip({ job, onOpen }: { job: ArchiveJobView; onOpen: () =
 }
 
 /** Сохранённые архивы ссылки (LinkArchive): новые сверху; файлы — с Диска того, кто снял, или из хранилища сервера. */
-export function SavedArchives({ dossierId, itemId, archives, editable, meId, onRemove, onView }: {
-  dossierId: string; itemId: string; archives: LinkArchive[]; editable: boolean; meId: string | null; onRemove: (archiveId: string) => void;
-  onView?: (target: ArchiveViewTarget) => void;
+export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, meId, onRemove, onView }: {
+  dossierId: string; itemId: string; linkUrl: string; archives: LinkArchive[]; editable: boolean; meId: string | null; onRemove: (archiveId: string) => void;
+  /** url — адрес снятой страницы, если он не тот, что у ссылки сейчас. */
+  onView?: (target: ArchiveViewTarget, url?: string) => void;
 }) {
   const [all, setAll] = useState(false);
   const list = [...archives].reverse();
@@ -395,7 +396,7 @@ export function SavedArchives({ dossierId, itemId, archives, editable, meId, onR
                   format={f.format}
                   href={savedFileUrl(dossierId, itemId, a.id, f.format)}
                   inlineHref={savedFileUrl(dossierId, itemId, a.id, f.format, true)}
-                  onView={onView && (() => onView({ dossierId, itemId, archiveId: a.id }))}
+                  onView={onView && (() => onView({ dossierId, itemId, archiveId: a.id }, a.url !== linkUrl ? a.url : undefined))}
                 />
               </span>
             ))}
@@ -410,6 +411,7 @@ export function SavedArchives({ dossierId, itemId, archives, editable, meId, onR
               </span>
             )}
           </div>
+          {a.url && a.url !== linkUrl && <div className="mt-1 wrap-anywhere text-xs text-warn">{t('Снята другая страница — прежний адрес ссылки: {url}', { url: a.url })}</div>}
           {a.files.map((f) => <Sha key={f.format} value={f.sha256} />)}
         </div>
       ))}

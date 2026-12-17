@@ -464,6 +464,9 @@ export const GraphEdge = z.object({
   factIds: z.array(Id).max(5000).default([]),
 });
 
+/** Сколько досье показывает страница «Досье» (с обложками); остальные — поиском по названию и тегам. */
+export const DOSSIERS_SHOWN = 500;
+
 /** Дата, которую примет база: читается и лежит в пределах 0001–9999 годов. */
 const dateText = (v: string | null) => {
   if (v === null) return true;

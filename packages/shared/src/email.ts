@@ -264,7 +264,9 @@ export interface EmailDns {
   /** Сервисы, которым SPF разрешает слать письма от имени домена (include:, redirect=). */
   spfIncludes: { value: string; service: string | null }[];
   dmarc: string | null;
-  /** p= из DMARC; null — DMARC нет. */
+  /** Родительский домен, чья запись DMARC действует (своей у домена почты нет); null — запись своя или её нет. */
+  dmarcDomain: string | null;
+  /** Политика для домена: p= своей записи, sp= (или p=) родительской; null — DMARC нет. */
   dmarcPolicy: 'none' | 'quarantine' | 'reject' | null;
   /** Письмо от имени домена легко подделать: DMARC не применяется (нет или p=none) и SPF не строгий; null — не узнать. */
   spoofable: boolean | null;

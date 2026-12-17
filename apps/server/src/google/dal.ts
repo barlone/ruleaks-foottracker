@@ -31,12 +31,24 @@ const keyOf = (a: Asset) => a.site ?? `${a.pkg}$${a.fp}`;
 /** Подпись «найдено через …» — сайт или имя пакета, как в выводе GHunt. */
 const labelOf = (a: Asset) => a.site ?? a.pkg ?? '';
 
-/** Обработать items по n штук одновременно. */
-async function pool<T>(items: T[], n: number, fn: (item: T) => Promise<void>): Promise<void> {
+/** Обработать items по n штук одновременно. Первая ошибка прерывает идущие запросы, новые не начинаются. */
+async function pool<T>(items: T[], n: number, ctx: Ctx, fn: (item: T, ctx: Ctx) => Promise<void>): Promise<void> {
+  const stop = new AbortController();
+  const inner = { ...ctx, signal: AbortSignal.any([ctx.signal, stop.signal]) };
   let next = 0;
+  let failed: { error: unknown } | null = null;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
-    while (next < items.length) await fn(items[next++]!);
+    while (next < items.length && !inner.signal.aborted) {
+      try {
+        await fn(items[next++]!, inner);
+      } catch (error) {
+        failed ??= { error };
+        stop.abort();
+      }
+    }
   }));
+  if (failed) throw (failed as { error: unknown }).error;
+  ctx.signal.throwIfAborted();
 }
 
 /** apis/digitalassetslinks.py list_statements. Ошибка API (нет файла связей, неверный ввод) — пустой список, как у GHunt. */
@@ -92,7 +104,7 @@ export async function spiderDal(q: DalQuery, query_: string, ctx: Ctx, onPhase: 
       truncated = true;
     }
     scanned += targets.length;
-    await pool(targets, CONCURRENCY, async (t) => {
+    await pool(targets, CONCURRENCY, ctx, async (t, ctx) => {
       const statements = await listStatements(t, ctx);
       for (const st of statements) {
         const target = obj(st.target);
@@ -131,7 +143,7 @@ export async function spiderDal(q: DalQuery, query_: string, ctx: Ctx, onPhase: 
   const packages = [...byName.values()];
   if (packages.length) {
     onPhase('playstore');
-    await pool(packages.slice(0, MAX_PLAY_CHECKS), CONCURRENCY, async (p) => {
+    await pool(packages.slice(0, MAX_PLAY_CHECKS), CONCURRENCY, ctx, async (p, ctx) => {
       p.public = await inPlayStore(p.name, ctx);
     });
   }

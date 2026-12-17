@@ -12,6 +12,7 @@ import { serverMediaRef, withEdgeSides } from '@ft/shared';
 import { openStoredMedia } from '../archive/store.ts';
 import { DocumentBudget } from '../limits.ts';
 import { can } from '../authz.ts';
+import { replaceLinks } from './links.ts';
 import { Conflict, type Deps } from '../ports.ts';
 import { archivePassword } from './password.ts';
 
@@ -120,10 +121,9 @@ class Builder {
 
   /** [@Имя](/dossiers/<id>) → [@Имя](ft:d1); ссылка на объект вне файла остаётся только текстом. */
   markdown(md: string): string {
-    // Текст ссылки — без «[»: иначе на тексте из одних «[» время квадратичное (см. import.ts).
-    return md.replace(/\[([^\][]*)\]\(\/(dossiers|investigations)\/([^)\s/?#]+)\)/g, (all, text: string, kind: string, id: string) => {
-      const key = kind === 'dossiers' ? this.dossierKeys.get(id) : this.root?.type === 'investigation' && this.root.id === id ? 'i1' : undefined;
-      return key ? `[${text}](${EXPORT_LINK_PREFIX}${key})` : text;
+    return replaceLinks(md, /\]\(\/(dossiers|investigations)\/([^)\s/?#]+)\)/g, ([kind, id]) => {
+      const key = kind === 'dossiers' ? this.dossierKeys.get(id!) : this.root?.type === 'investigation' && this.root.id === id ? 'i1' : undefined;
+      return key ? EXPORT_LINK_PREFIX + key : null;
     });
   }
 

@@ -128,7 +128,14 @@ export async function storeFiles(
   const rows = files.map((f) => ({
     id: newId(), tempOwner: temp.owner, ownerId, kind: 'archive' as const, ...place, format: ARCHIVE_FORMAT_EXT[f.format], mime: null, size: f.size, sha256: f.sha256,
   }));
-  await deps.archiveStore.reserve(rows, freeBytes);
+  const ids = rows.map((r) => r.id);
+  temp.begin(ids);
+  try {
+    await deps.archiveStore.reserve(rows, freeBytes);
+  } catch (e) {
+    temp.end(ids);
+    throw e;
+  }
   try {
     await mkdir(join(dir, ownerId), { recursive: true });
     for (const [i, f] of files.entries()) {
@@ -148,12 +155,14 @@ export async function storeFiles(
       if (bytes !== f.size || hash.digest('hex') !== f.sha256) throw new Error('файл в хранилище не совпал с исходным (размер или sha256)');
       await rename(part, path);
     }
-    await deps.archiveStore.commit(rows.map((r) => r.id));
+    await deps.archiveStore.commit(ids);
   } catch (e) {
-    await dropStored(deps, rows.map((r) => r.id)).catch((err) => console.warn('archive: cleanup failed', err));
+    await dropStored(deps, ids).catch((err) => console.warn('archive: cleanup failed', err));
     throw e;
+  } finally {
+    temp.end(ids);
   }
-  return rows.map((r) => r.id);
+  return ids;
 }
 
 /**
@@ -219,7 +228,13 @@ export async function storeMedia(
     id, tempOwner: temp.owner, ownerId, kind: 'media' as const, dossierId: place.dossierId, itemId: place.itemId ?? null, archiveId: null,
     format: 'upload', mime: null, size: declared, sha256: '0'.repeat(64),
   };
-  await deps.archiveStore.reserve([row], freeBytes);
+  temp.begin([id]);
+  try {
+    await deps.archiveStore.reserve([row], freeBytes);
+  } catch (e) {
+    temp.end([id]);
+    throw e;
+  }
   try {
     const hash = createHash('sha256');
     let bytes = 0;
@@ -246,6 +261,8 @@ export async function storeMedia(
   } catch (e) {
     await dropStored(deps, [id]).catch((err) => console.warn('media: cleanup failed', err));
     throw e;
+  } finally {
+    temp.end([id]);
   }
 }
 

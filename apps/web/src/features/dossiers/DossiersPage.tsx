@@ -6,7 +6,8 @@ import { VisibilityTag } from '../../components/Sharing.tsx';
 import { ViewToggle } from '../../components/ListView.tsx';
 import { rememberedScope, tableCls, useListView } from '../../lib/listView.ts';
 import { TagFilter, TagList } from '../../components/Tags.tsx';
-import { Button, Dialog, Empty, Field, Input, Segmented, Spinner, Tag } from '../../components/ui.tsx';
+import { Button, Dialog, Empty, Field, Input, Segmented, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
+import { DOSSIERS_SHOWN } from '@ft/shared';
 import { trpc } from '../../lib/trpc.ts';
 import { ago, fmtDate } from '../../lib/format.ts';
 import { errorText } from '../../lib/errors.ts';
@@ -22,6 +23,7 @@ export function DossiersPage() {
     { scope, title: title.trim() || undefined, tagIds: tagIds.length ? tagIds : undefined },
     { placeholderData: (p) => p },
   );
+  const shown = list.data?.slice(0, DOSSIERS_SHOWN);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [view, setView] = useListView('dossiers');
@@ -58,7 +60,9 @@ export function DossiersPage() {
 
       {list.data?.length === 0 && <Empty>{scope === 'shared' ? t('С вами ещё ничем не поделились') : t('Досье пока нет')}</Empty>}
 
-      {view === 'table' && !!list.data?.length && (
+      {!!list.data && list.data.length > DOSSIERS_SHOWN && <WarnNote>{t('Показаны первые {n} досье по алфавиту — остальные найдите по названию или тегам', { n: DOSSIERS_SHOWN })}</WarnNote>}
+
+      {view === 'table' && !!shown?.length && (
         <div className={tableCls.wrap}>
           <table className={tableCls.table}>
             <thead>
@@ -72,7 +76,7 @@ export function DossiersPage() {
               </tr>
             </thead>
             <tbody>
-              {list.data.map((d) => (
+              {shown.map((d) => (
                 <tr key={d.id} className={tableCls.tr} onClick={() => void navigate({ to: '/dossiers/$id', params: { id: d.id } })}>
                   <td className={tableCls.td}>
                     <div className="flex items-center gap-2.5">
@@ -101,7 +105,7 @@ export function DossiersPage() {
 
       {view === 'grid' && (
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-        {list.data?.map((d, i) => (
+        {shown?.map((d, i) => (
           <Link
             key={d.id}
             to="/dossiers/$id"

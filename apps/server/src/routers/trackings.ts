@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { attrValueKey, TrackedTgId } from '@ft/shared';
 import { GatewayError, type DossierAttr } from '../ports.ts';
 import { activeProcedure, authedProcedure, router, type Ctx } from '../trpc.ts';
-import { checkTrackings, forgetAttrs } from '../trackings/changes.ts';
+import { checkTrackings, dropGone, forgetAttrs } from '../trackings/changes.ts';
 import { pageChecked } from '../trackings/watch.ts';
 
 // «Отслеживания» — /tgcmnts/v1/trackings.* шлюза. Список хранит шлюз (он свой у каждого токена API), на сайте
@@ -31,7 +31,9 @@ async function call<T>(p: Promise<T>): Promise<T> {
 export const trackingsRouter = router({
   /** Отслеживания и доступные пользователю досье, где этот Telegram ID записан атрибутом. */
   list: authedProcedure.query(async ({ ctx }) => {
+    const attrs = (await ctx.deps.users.get(ctx.user.id))?.settings.trackedAttrs ?? {};
     const list = await call(ctx.deps.gateway.trackings(await token(ctx)));
+    await dropGone(ctx.deps, ctx.user.id, attrs, new Set(list.map((x) => x.tgid)));
     const found = new Map<string, Map<string, DossierAttr['dossier']>>();
     for (const { value, dossier } of list.length ? await ctx.deps.dossiers.attrs(ctx.user.id, 'tgids') : []) {
       const id = attrValueKey('tgids', value);

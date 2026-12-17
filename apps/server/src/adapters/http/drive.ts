@@ -189,7 +189,8 @@ export class HttpDriveStorage implements DriveStorage {
       if (!f.trashed) return a.folderId;
     }
     const id = await this.createFolder(userId, this.cfg.folderName, null, { ftRoot: '1' });
-    await this.accounts.save({ ...a, folderId: id });
+    // Пока папка заводилась, Диск могли отключить или подключить другой: запись целиком вернула бы старое подключение.
+    if (!(await this.accounts.setFolder(userId, a.refreshToken, id))) throw new DriveError('NOT_CONNECTED', 'Диск отключён во время сохранения');
     return id;
   }
 

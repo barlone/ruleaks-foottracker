@@ -356,6 +356,7 @@ const en: Record<string, string> = {
   'Хранить файлы на сервере вам не разрешено — это должен разрешить администратор': 'You are not allowed to keep files on the server — the administrator must allow it',
   'Файл не помещается в вашу квоту на сервере — удалите ненужное или попросите администратора увеличить квоту': 'The file does not fit into your server quota — delete what you no longer need or ask the administrator for a bigger quota',
   'Не удалось сохранить файл на сервере — подробности в журнале сервера': 'Could not save the file on the server — see the server log',
+  'Показаны первые {n} досье по алфавиту — остальные найдите по названию или тегам': 'The first {n} dossiers in alphabetical order are shown — find the others by title or tags',
 };
 
 export default en;

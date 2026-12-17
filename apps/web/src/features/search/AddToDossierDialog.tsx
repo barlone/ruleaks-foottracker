@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { Button, Dialog, Field, Input, Select, Segmented, WarnNote } from '../../components/ui.tsx';
@@ -40,6 +40,11 @@ export function AddToDossierDialog({
   const create = trpc.dossiers.create.useMutation();
   const addItems = trpc.dossiers.addItems.useMutation();
   const [busy, setBusy] = useState(false);
+  /** Новое досье, уже созданное этим окном: если добавить в него не удалось, повтор идёт в него же. */
+  const created = useRef<string | null>(null);
+  useEffect(() => {
+    if (open) created.current = null;
+  }, [open]);
 
   const editable = (options.data ?? []).filter((d) => d.role !== 'viewer');
   const nameGuess = values.find((v) => v.key === 'names')?.value ?? '';
@@ -59,8 +64,11 @@ export function AddToDossierDialog({
     try {
       let id = dossierId;
       if (mode === 'new') {
-        const d = await create.mutateAsync({ kind: 'person', title: title || nameGuess || search.query, summaryMd: '' });
-        id = d.id;
+        if (!created.current) {
+          const d = await create.mutateAsync({ kind: 'person', title: title || nameGuess || search.query, summaryMd: '' });
+          created.current = d.id;
+        }
+        id = created.current;
       }
       if (!id) return;
       const capturedAt = new Date().toISOString();

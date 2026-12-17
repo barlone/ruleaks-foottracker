@@ -121,6 +121,11 @@ export class PgTasks implements TaskRepo {
     return !row ? 'lost' : row.cancel_requested ? 'cancel' : 'ok';
   }
 
+  async hold(id: string, runner: string) {
+    const r = await this.db.query(`SELECT 1 FROM tasks WHERE id = $1 AND runner = $2 AND state = 'running' FOR UPDATE`, [id, runner]);
+    return (r.rowCount ?? 0) > 0;
+  }
+
   async finish(id: string, runner: string, end: TaskEnd, notify?: BotNotification) {
     // Итог и уведомление владельцу — одной транзакцией; NOTIFY уходит при фиксации (как в PgNotifier).
     return tx(this.db, async (c) => {

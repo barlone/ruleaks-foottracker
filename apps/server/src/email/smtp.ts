@@ -133,6 +133,8 @@ class Session {
 
 function connect(ip: string, port: number, timeoutMs: number, signal: AbortSignal): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
+    // Отмена до начала: события abort уже не будет, а соединение к серверу цели ушло бы.
+    if (signal.aborted) return reject(signal.reason instanceof Error ? signal.reason : new Error('отменено'));
     const sock = net.connect({ host: ip, port });
     const done = (e?: Error) => {
       clearTimeout(timer);
@@ -246,6 +248,7 @@ export async function checkMailbox(email: string, domain: string, dns: EmailDns,
   for (const host of hosts) {
     if (opts.signal.aborted) throw opts.signal.reason as Error;
     const ips = (await resolve(host)).filter((ip) => opts.resolve || isPublicIp(ip));
+    if (opts.signal.aborted) throw opts.signal.reason as Error;
     if (!ips.length) {
       opts.log(`email: mailbox — ${host}: нет публичного адреса`);
       continue;
@@ -264,7 +267,8 @@ export async function checkMailbox(email: string, domain: string, dns: EmailDns,
     try {
       const r = await talk(s, host, email, domain, opts);
       await s.cmd('QUIT').catch(() => null);
-      opts.log(`email: mailbox — ${host}: ${r.verdict}/${r.reason} ${r.code ?? ''} ${r.reply ?? ''}`);
+      // Текст ответа в журнал не идёт: сервер повторяет в нём проверяемый адрес.
+      opts.log(`email: mailbox — ${host}: ${r.verdict}/${r.reason} ${r.code ?? ''}`.trimEnd());
       return { ...r, mx: host };
     } catch (e) {
       if (opts.signal.aborted) throw opts.signal.reason as Error;

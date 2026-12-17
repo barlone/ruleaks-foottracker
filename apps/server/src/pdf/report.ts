@@ -11,6 +11,7 @@ import { nodeTitles } from '@ft/shared';
 import { can } from '../authz.ts';
 import { exportFileName } from '../export/build.ts';
 import type { Deps } from '../ports.ts';
+import { emojiRuns } from './emoji.ts';
 import { fits, rowsFit } from './fit.ts';
 import { graphSvg } from './graph.ts';
 import { BAD_IMAGE, IMAGE_HEAD_BYTES, pdfImageKind } from './images.ts';
@@ -222,7 +223,7 @@ export class Report {
           p.author ? `автор: ${p.author}` : '',
         ].filter(Boolean).join(' · ');
         const stack: Content[] = [
-          { text: clean(head), bold: true, fontSize: 8.5, color: '#444' },
+          { text: [...(p.kind === 'reaction' && p.emoji ? [...emojiRuns(p.emoji), ' '] : []), clean(head)], bold: true, fontSize: 8.5, color: '#444' } as Content,
           ...(p.replyTo ? [{ text: [{ text: 'В ответ на: ', bold: true }, clean(p.replyTo)], style: 'quote' } as Content] : []),
           ...(p.text ? [{ text: clean(p.text), margin: [0, 1, 0, 0] } as Content] : []),
           ...(p.url ? [{ text: p.url, link: p.url, color: '#1a6fb5', fontSize: 7.5 } as Content] : []),

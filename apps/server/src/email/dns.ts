@@ -143,6 +143,8 @@ const match = (list: [RegExp, string][], s: string) => list.find(([re]) => re.te
 /** TXT-записей показываем не больше, длинные обрезаем: ключи DKIM и подобное в отчёте ни к чему. */
 const MAX_TXT = 40;
 const MAX_TXT_LEN = 500;
+/** Сколько родительских доменов спросить о DMARC. */
+const MAX_DMARC_PARENTS = 4;
 
 type Answer<T> = { value: T; nx: boolean; error?: NodeJS.ErrnoException };
 
@@ -164,6 +166,28 @@ async function ask<T>(run: () => Promise<T>, empty: T): Promise<Answer<T>> {
 export type DnsResolver = Pick<Resolver, 'resolveMx' | 'resolve4' | 'resolve6' | 'resolveNs' | 'resolveTxt' | 'cancel'>;
 const newResolver = (ctx: Ctx): DnsResolver => new Resolver({ timeout: Math.min(ctx.timeoutMs, 5000), tries: 2 });
 
+const dmarcOf = (txt: string[][]) => txt.map((c) => c.join('')).find((t) => /^v=DMARC1/i.test(t)) ?? null;
+
+type Dmarc = { record: string | null; domain: string | null; error: boolean };
+
+/**
+ * Своей записи DMARC нет — действует запись ближайшего родительского домена (RFC 7489 §6.6.3; домены обходятся вверх,
+ * как в DMARCbis: список публичных суффиксов не нужен). Родитель не ответил — политика неизвестна.
+ */
+async function effectiveDmarc(domain: string, own: Answer<string[][]>, resolver: DnsResolver, signal: AbortSignal): Promise<Dmarc> {
+  const record = dmarcOf(own.value);
+  if (record || own.error) return { record, domain: null, error: !!own.error };
+  const labels = domain.split('.');
+  for (let i = Math.max(1, labels.length - MAX_DMARC_PARENTS - 1); i <= labels.length - 2 && !signal.aborted; i++) {
+    const parent = labels.slice(i).join('.');
+    const r = await ask(() => resolver.resolveTxt(`_dmarc.${parent}`), [] as string[][]);
+    if (r.error) return { record: null, domain: null, error: true };
+    const found = dmarcOf(r.value);
+    if (found) return { record: found, domain: parent, error: false };
+  }
+  return { record: null, domain: null, error: false };
+}
+
 export async function domainDns(domain: string, ctx: Ctx, resolver = newResolver(ctx)): Promise<EmailDns> {
   const stop = () => resolver.cancel();
   ctx.signal.addEventListener('abort', stop, { once: true });
@@ -181,7 +205,9 @@ export async function domainDns(domain: string, ctx: Ctx, resolver = newResolver
     const all = Object.values(r);
     // Ошибка — только когда не ответили ни на один запрос.
     if (all.every((x) => x.error)) throw new EmailError('DNS', `DNS ${domain}: ${mx.error!.code ?? ''} ${mx.error!.message}`);
-    return analyze(r);
+    const policy = await effectiveDmarc(domain, dmarc, resolver, ctx.signal);
+    if (ctx.signal.aborted) throw ctx.signal.reason as Error;
+    return analyze(r, policy);
   } finally {
     ctx.signal.removeEventListener('abort', stop);
   }
@@ -189,8 +215,8 @@ export async function domainDns(domain: string, ctx: Ctx, resolver = newResolver
 
 function analyze(r: {
   mx: Answer<{ exchange: string; priority: number }[]>; a: Answer<string[]>; aaaa: Answer<string[]>; ns: Answer<string[]>;
-  txt: Answer<string[][]>; dmarc: Answer<string[][]>;
-}): EmailDns {
+  txt: Answer<string[][]>;
+}, policy: Dmarc): EmailDns {
   const mxAll: EmailMx[] = r.mx.value
     .map((m) => ({ host: m.exchange.toLowerCase().replace(/\.$/, ''), priority: m.priority }))
     .sort((x, y) => x.priority - y.priority || x.host.localeCompare(y.host));
@@ -199,7 +225,7 @@ function analyze(r: {
   const mx = mxAll.filter((m) => m.host);
   const txt = r.txt.value.map((chunks) => chunks.join(''));
   const spf = txt.find((t) => /^v=spf1(\s|$)/i.test(t)) ?? null;
-  const dmarc = r.dmarc.value.map((c) => c.join('')).find((t) => /^v=DMARC1/i.test(t)) ?? null;
+  const dmarc = policy.record;
 
   let spfAll: string | null = null;
   const spfIncludes: EmailDns['spfIncludes'] = [];
@@ -211,13 +237,15 @@ function analyze(r: {
       if (inc && !spfIncludes.some((i) => i.value === inc)) spfIncludes.push({ value: inc, service: match(SPF_SERVICES, inc) });
     }
   }
-  const p = dmarc ? /(?:^|;)\s*p\s*=\s*(none|quarantine|reject)/i.exec(dmarc)?.[1]?.toLowerCase() : undefined;
+  const tag = (name: string) => new RegExp(`(?:^|;)\\s*${name}\\s*=\\s*(none|quarantine|reject)`, 'i').exec(dmarc ?? '')?.[1]?.toLowerCase();
+  // Запись родительского домена: для поддоменов — sp=, а без него p=.
+  const p = (policy.domain && tag('sp')) || tag('p');
   const dmarcPolicy = dmarc ? ((p as EmailDns['dmarcPolicy']) ?? 'none') : null;
   // Подделку письма от имени домена получатели отсекают, если DMARC требует отклонять / помещать в карантин
   // или SPF строгий (-all). Иначе — «spoofable», как у EmailRep.
   // Одного из двух достаточно; не получено то, что могло бы это показать, — ответа нет.
   const strict = dmarcPolicy === 'quarantine' || dmarcPolicy === 'reject' || spfAll === '-all';
-  const spoofable = strict ? false : r.txt.error || r.dmarc.error ? null : true;
+  const spoofable = strict ? false : r.txt.error || policy.error ? null : true;
 
   const verifications: EmailDns['verifications'] = [];
   for (const t of txt) {
@@ -228,7 +256,7 @@ function analyze(r: {
   // «Нет такого имени» говорят хотя бы раз, и ни один из полученных ответов этому не противоречит.
   const answered = [r.mx, r.a, r.ns, r.txt].filter((x) => !x.error);
   const exists = !(answered.length > 0 && answered.every((x) => x.nx));
-  const failed = ([['MX', r.mx], ['A', r.a], ['AAAA', r.aaaa], ['NS', r.ns], ['TXT', r.txt], ['DMARC', r.dmarc]] as const)
+  const failed = ([['MX', r.mx], ['A', r.a], ['AAAA', r.aaaa], ['NS', r.ns], ['TXT', r.txt], ['DMARC', policy]] as const)
     .flatMap(([name, x]): EmailDnsRecord[] => (x.error ? [name] : []));
   return {
     failed,
@@ -244,6 +272,7 @@ function analyze(r: {
     spfAll,
     spfIncludes,
     dmarc,
+    dmarcDomain: policy.domain,
     dmarcPolicy,
     spoofable: exists && !nullMx ? spoofable : false,
     verifications,

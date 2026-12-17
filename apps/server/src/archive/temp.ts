@@ -11,6 +11,8 @@ const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT';
 export class TempFiles {
   readonly owner = randomUUID();
   private timer?: NodeJS.Timeout;
+  /** Файлы, которые пишутся сейчас: свой каталог живёт, пока жив процесс, и о брошенной загрузке не говорит. */
+  private active = new Set<string>();
 
   constructor(private root: string) {}
 
@@ -31,6 +33,9 @@ export class TempFiles {
 
   stop() { clearInterval(this.timer); }
 
+  begin(ids: readonly string[]) { for (const id of ids) this.active.add(id); }
+  end(ids: readonly string[]) { for (const id of ids) this.active.delete(id); }
+
   part(id: string, owner: string | null = this.owner) {
     if (!isUuid(id)) throw new Error('Invalid temp file');
     return join(owner ? this.path(owner) : this.root, id + '.part');
@@ -49,6 +54,7 @@ export class TempFiles {
   }
 
   async abandoned(id: string, owner: string | null | undefined, before: Date) {
+    if (owner === this.owner) return !this.active.has(id);
     if (!await this.expired(owner)) return false;
     try {
       const part = await lstat(this.part(id, owner ?? null));

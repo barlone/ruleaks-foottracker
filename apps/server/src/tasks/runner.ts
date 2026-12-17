@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { hostname } from 'node:os';
 import type { Lang } from '@ft/shared';
 import { alert, errorLine } from '../alerting.ts';
-import type { BotNotification, Deps, Task } from '../ports.ts';
+import { TaskLost, type BotNotification, type Deps, type Task } from '../ports.ts';
 
 // Исполнитель длительных заданий (очередь — TaskRepo, таблица tasks). Работает внутри сервера сайта:
 //   • захват — при старте, по wakeTasks() после постановки задания и раз в POLL_MS: задания из очереди и идущие с
@@ -219,6 +219,10 @@ export class Runner {
         out = await handler.run(task, { signal: run.ctrl.signal, save: (p) => beat(p) });
       }
     } catch (e) {
+      if (e instanceof TaskLost) {
+        this.halt(run, 'lost');
+        return;
+      }
       this.log(`задание ${task.kind} ${task.id}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       alert(`task:${task.kind}`, `Задание ${task.kind} прервалось: ${errorLine(e)}`);
       // Исключение при остановке (отмена, выход сервера) — та же остановка.

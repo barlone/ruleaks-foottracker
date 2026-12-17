@@ -295,6 +295,8 @@ const en: Record<string, string> = {
   'Токен выдан:': 'Token issued to:',
   'на сайте ещё не был': 'has not visited the site yet',
   'Это не похоже на токен — нужен UUID вида xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'This does not look like a token — a UUID like xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx is needed',
+  'Вход в учётную запись': 'Logging in to the account',
+  'Если это не вы или ссылку прислал кто-то другой — закройте страницу.': 'If this is not you, or someone else sent you the link, close this page.',
 };
 
 export default en;

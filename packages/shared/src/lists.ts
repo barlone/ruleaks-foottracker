@@ -219,6 +219,14 @@ export function normalizeListCell(type: string, value: string): string {
   return text.trim().slice(0, LIST_MAX_CELL);
 }
 
+/** Не помещается ли значение в ячейку целиком: normalizeListCell отбросит часть текста. */
+export function listCellCut(type: string, value: string): boolean {
+  // «;» и перевод строки между элементами списка превращаются в «; » — длиннее не больше чем вдвое.
+  if (type === 'flag' || type === 'color' || value.length * 2 <= LIST_MAX_CELL) return false;
+  const text = value.replace(/\r\n?/g, '\n');
+  return (type === LIST_TEXTLIST ? textListItems(text).join('; ') : text.trim()).length > LIST_MAX_CELL;
+}
+
 /** Слова, которые при вставке из буфера считаются поднятым флагом. */
 const TRUE_WORDS = new Set(['1', 'true', 'да', 'так', 'yes', 'y', 'д', '+', 'x', 'х', '✓', '✔']); // i18n-ignore
 

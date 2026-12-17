@@ -143,7 +143,8 @@ searched value or dossier content; keys come from a fixed set, never from a requ
 
 `[telegram] login-secret` (shared with the bot, ≥32 chars) enables login by a signed one-time link from the bot:
 `/login?tg=…&ts=…&n=…&sig=…[&name=…][&nick=…]`, `sig = base64url(HMAC-SHA256(secret, "tg\nts\nn\nname\nnick"))`,
-valid `login-link-ttl-sec` (180 s), single use (`adapters/login-link.ts`, `auth.loginWithLink`, web `/login`).
+valid `login-link-ttl-sec` (180 s), single use (`adapters/login-link.ts`, `auth.loginWithLink`, web `/login` —
+it shows whose account it is and waits for «Войти», never logs in by itself: the link may be someone else's).
 Exact format and a Python reference are in ARCHITECTURE.md §4.0; `npm run login-link -- <tgId>` makes a test link.
 `[telegram] site-url` (`https://<site>`, no path) is the base of the «Открыть» button in bot notifications; empty —
 no button.
@@ -382,7 +383,7 @@ object, the page parses it with `listPresetParams` and shows a stale one as outd
 server, not by polls, survives a server restart; no snapshots in «История»):
 for each picked source row it runs the chosen raw searches, folds all leak tuples into rows with
 `aggregateLeakTuples` (`@ft/shared` `listSearch.ts`) and appends them to the results list at once, then saves the progress, so a stopped job
-loses nothing. Folding: only fields that have a column count; tuples merge unless a single-value (attribute) column
+loses nothing (a row whose finds do not fit under `LIST_MAX_ROWS` is not written at all and stays unprocessed). Folding: only fields that have a column count; tuples merge unless a single-value (attribute) column
 has different values in both, text-list columns just accumulate; values are compared normalized (`attrValueKey`, dates
 in any notation, a name also matches its own prefix). «Not contradicting» is not transitive, so tuples are taken from
 the most filled to the least and each joins the row it shares most matching columns with (then most shared text-list
@@ -615,7 +616,7 @@ Parts (`EMAIL_PARTS`, each an `EmailSection`: `ok` / `error` / `skipped` with a 
 - **dns** (`dns.ts`, system resolver, nothing leaves to third parties): MX (provider by host — `MX_PROVIDERS`, Gmail vs
   Google Workspace), null MX, A/AAAA/NS/TXT, SPF (`all` qualifier, `include:`/`redirect=` → known senders), DMARC
   policy, records that got no answer in `failed` (the part fails only when none did; an empty field then means «unknown», not
-  «none»), `spoofable` (no DMARC enforcement and SPF not `-all`, as EmailRep; `null` — unknown), verification TXT tokens → services.
+  «none»), DMARC of the nearest parent domain when there is no own record (`sp=`, else `p=`; `dmarcDomain`), `spoofable` (no DMARC enforcement and SPF not `-all`, as EmailRep; `null` — unknown), verification TXT tokens → services.
 - **mailbox** (`smtp.ts`, off by default — `[email-search] smtp-check`): does the mailbox exist — the method of
   [deep-email-validator](https://github.com/mfbx9da4/deep-email-validator) (MIT) ported, not installed: connect to the
   MX on port 25, EHLO (+ STARTTLS when offered), `MAIL FROM`, `RCPT TO`, no message sent. Added over the library:
@@ -672,7 +673,8 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
 - The runner claims queued tasks and running ones whose lease expired (`FOR UPDATE SKIP LOCKED`, `SLOTS` at once),
   renews the lease by a timer (60 s lease, 20 s beat — one step may wait minutes on the gateway) and writes progress
   and the result only `WHERE runner = <its name>`; the name is new for every process start, so a task taken over after
-  a crash cannot be changed by the old runner (`beat` → `lost`). SIGTERM / SIGINT (`stopTasks`) puts its tasks back to
+  a crash cannot be changed by the old runner (`beat` → `lost`). A step that writes elsewhere must first call `tasks.hold(id, runner)`
+  in the same transaction and throw `TaskLost` when it is false. SIGTERM / SIGINT (`stopTasks`) puts its tasks back to
   `queued`; after a crash they resume when the lease runs out. `attempts` counts pickups after a crash and is reset by
   every saved progress — more than five in a row fail the task. An exception in a handler (usually one failed DB
   query) is not a result either: the lease is cut to `RETRY_MS` (5 s) and the task is picked up again through the same

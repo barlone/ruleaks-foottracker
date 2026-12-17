@@ -294,17 +294,23 @@ export const dossiersRouter = router({
     }),
 
   removeItem: activeProcedure.input(z.object({ id: z.string(), itemId: z.string() })).mutation(async ({ ctx, input }) => {
-    const d = await load(ctx, input.id, 'edit');
-    // Подчинённые атрибуты удалённого родителя становятся обычными.
-    for (const i of d.items) {
-      if (i.type === 'attribute' && i.parentId === input.itemId) await ctx.deps.dossiers.updateItem(input.id, { ...i, parentId: undefined });
-    }
-    const after = await ctx.deps.dossiers.removeItem(input.id, input.itemId);
-    // Файлы удалённого элемента в хранилище сервера (архивы ссылки, медиафайл) больше никому не видны — место возвращается.
-    const gone = d.items.find((i) => i.id === input.itemId);
-    if (gone && ((gone.type === 'link' && gone.archives?.length) || (gone.type === 'media' && serverMediaRef(gone.url)))) {
-      await dropDossierStore(ctx.deps, input.id, input.itemId);
-    }
+    await load(ctx, input.id, 'edit');
+    // Досье читается заново под блокировкой: правка или архив страницы, пришедшие в это же время, не теряются.
+    const { after, gone } = await ctx.deps.atomic({ kind: 'item', id: input.id }, async (tx) => {
+      const d = await tx.dossiers.get(input.id);
+      if (!d || !can(ctx.user.id, 'edit', d)) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
+      // Подчинённые атрибуты удалённого родителя становятся обычными.
+      for (const i of d.items) {
+        if (i.type === 'attribute' && i.parentId === input.itemId) await tx.dossiers.updateItem(input.id, { ...i, parentId: undefined });
+      }
+      // Файлы элемента в хранилище сервера (архивы ссылки, медиафайл) — по учёту хранилища, а не по записи в элементе.
+      const files = await tx.archiveStore.byDossier(input.id, input.itemId);
+      return {
+        after: await tx.dossiers.removeItem(input.id, input.itemId),
+        gone: files.length ? await tx.archiveStore.markDeleting(files.map((f) => f.id)) : [],
+      };
+    });
+    await finishDeletes(ctx.deps, gone);
     return withRole(ctx, after);
   }),
 

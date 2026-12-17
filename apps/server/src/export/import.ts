@@ -8,6 +8,7 @@ import { withEdgeSides } from '@ft/shared';
 import { sameLevelEdges } from '@ft/shared';
 import type { z } from 'zod';
 import { CommitUnknown } from '../adapters/postgres/db.ts';
+import { replaceLinks } from './links.ts';
 import { Conflict, VersionConflict, type StoredArchiveFile, type Deps, type DossierContent, type InvestigationContent } from '../ports.ts';
 import { ImportError, MAX_UNPACKED, type ExportPackage } from './read.ts';
 import { keepDossier, keepInvestigation, lostArchives } from './merge.ts';
@@ -264,6 +265,17 @@ async function writePackage(
   return { type: 'dossier', id: conv.dossierIds.get(pkg.meta.root.key)! };
 }
 
+/**
+ * Дата из файла в виде, который примет база. Файл — чужие данные: Date разбирает и то, что PostgreSQL отвергнет
+ * («1 Jan 2020», 31 февраля). null — не дата.
+ */
+function isoDate(v: string): string | null {
+  const t = Date.parse(v);
+  return Number.isFinite(t) && t > -62_135_600_000_000 && t < 253_402_300_800_000 ? new Date(t).toISOString() : null;
+}
+/** Время создания записи: нечитаемое — время импорта. */
+const createdAt = (v: string) => isoDate(v) ?? new Date().toISOString();
+
 /** Перевод из формата файла в объекты базы: ключи файла → id, файлы изображений → data URL. */
 class Converter {
   dossierIds = new Map<string, string>();
@@ -291,13 +303,10 @@ class Converter {
   /** [@Имя](ft:d1) → [@Имя](/dossiers/<id>); ссылка на то, чего нет в файле, — просто текст. */
   private markdown(md: string): string {
     const prefix = EXPORT_LINK_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // Текст ссылки — без «[»: с [^\]]* поиск от каждой «[» шёл бы до конца текста (квадратичное время на строке из
-    // одних «[» — файл импорта чужой, а замена идёт в основном потоке).
-    return md.replace(new RegExp(`\\[([^\\][]*)\\]\\(${prefix}([a-z]+\\d+)\\)`, 'g'), (_all, text: string, key: string) => {
-      const d = this.dossierIds.get(key);
-      if (d) return `[${text}](/dossiers/${d})`;
-      if (this.investigationId && key === this.pkg.investigation?.key) return `[${text}](/investigations/${this.investigationId})`;
-      return text;
+    return replaceLinks(md, new RegExp(`\\]\\(${prefix}([a-z]+\\d+)\\)`, 'g'), ([key]) => {
+      const d = this.dossierIds.get(key!);
+      if (d) return `/dossiers/${d}`;
+      return this.investigationId && key === this.pkg.investigation?.key ? `/investigations/${this.investigationId}` : null;
     });
   }
 
@@ -318,7 +327,7 @@ class Converter {
   }
 
   private item(i: ExportDossierItem, position: number, where: string): DossierItem {
-    const base = { id: newId(), position, createdAt: i.createdAt, ...(i.source ? { source: this.source(i.source) } : {}) };
+    const base = { id: newId(), position, createdAt: createdAt(i.createdAt), ...(i.source ? { source: this.source(i.source) } : {}) };
     let value: unknown;
     switch (i.type) {
       case 'media': {
@@ -396,14 +405,14 @@ class Converter {
         }, where)];
       })),
       facts: inv.facts.map((f) => this.parse(Fact, {
-        id: facts.get(f.key), textMd: this.markdown(f.textMd), occurredAt: f.occurredAt, sources: f.sources.map((s) => this.source(s)),
-        nodeIds: pick(nodes, f.nodes), createdAt: f.createdAt,
+        id: facts.get(f.key), textMd: this.markdown(f.textMd), occurredAt: f.occurredAt && (isoDate(f.occurredAt) ?? f.occurredAt), sources: f.sources.map((s) => this.source(s)),
+        nodeIds: pick(nodes, f.nodes), createdAt: createdAt(f.createdAt),
       }, where)),
       hypotheses: inv.hypotheses.map((h) => this.parse(Hypothesis, {
         id: newId(), title: h.title, textMd: this.markdown(h.textMd), status: h.status,
         evidence: h.evidence.flatMap((e) => (facts.has(e.fact) ? [{ factId: facts.get(e.fact)!, stance: e.stance }] : [])),
-        args: (h.args ?? []).map((a) => ({ id: newId(), stance: a.stance, textMd: this.markdown(a.textMd), createdAt: a.createdAt })),
-        createdAt: h.createdAt,
+        args: (h.args ?? []).map((a) => ({ id: newId(), stance: a.stance, textMd: this.markdown(a.textMd), createdAt: createdAt(a.createdAt) })),
+        createdAt: createdAt(h.createdAt),
       }, where)),
     };
   }

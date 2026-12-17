@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Dossier, DossierItem, DossierSummary, Share, Tag } from '@ft/shared';
-import { isUuid } from '@ft/shared';
+import { DOSSIERS_SHOWN, isUuid } from '@ft/shared';
 import type { DossierAttr, DossierContent, DossierHead, DossierPatch, DossierRepo, ListFilter, Scope, UidMatch } from '../../ports.ts';
 import { json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, mustUuid, newObjectId, notFound, reads, tx, type Db, type Tx } from './db.ts';
 
@@ -120,8 +120,9 @@ export class PgDossiers implements DossierRepo {
          AND ($3::text IS NULL OR d.title ILIKE $3)
          AND ${tagsFilterSql('dossier', 'd.id', '$4', '$1')}
        ORDER BY d.title, d.id
-       LIMIT 500`,
-      [userId, scope, likePattern(filter.title), (filter.tagIds ?? []).filter(isUuid)],
+       LIMIT $5`,
+      // С обложками (они бывают по мегабайту) — не больше, чем показывает страница, и ещё одно: знак, что есть другие.
+      [userId, scope, likePattern(filter.title), (filter.tagIds ?? []).filter(isUuid), filter.noCovers ? null : DOSSIERS_SHOWN + 1],
     );
     return r.rows.map((x) => ({
       id: x.id, ownerId: x.owner_id, kind: x.kind, title: x.title, tags: x.tags, visibility: x.visibility,

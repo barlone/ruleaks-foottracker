@@ -93,6 +93,10 @@ export class MemoryTasks implements TaskRepo {
     return t.cancelRequested ? 'cancel' : 'ok';
   }
 
+  async hold(id: string, runner: string) {
+    return !!this.mine(id, runner);
+  }
+
   async finish(id: string, runner: string, end: TaskEnd, notify?: BotNotification) {
     const t = this.mine(id, runner);
     if (!t) return false;

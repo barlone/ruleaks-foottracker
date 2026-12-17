@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { Check, ClipboardPaste, Copy, MoveHorizontal, Plus, Trash2 } from 'lucide-react';
 import {
-  LIST_MAX_ROWS,
+  LIST_MAX_CELL, LIST_MAX_ROWS, listCellCut,
   LIST_TEXTLIST,
   newId,
   normalizeListCell,
@@ -117,7 +117,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
   // Активная ячейка всегда на виду (шапка и колонка номеров закреплены и её не закрывают).
   const selRow = sel ? indexOf.get(sel.row) : undefined;
   const selCol = sel ? columns.findIndex((c) => c.id === sel.col) : -1;
-  useEffect(() => {
+  const showSel = () => {
     const box = boxRef.current;
     if (!box || selRow === undefined || selCol < 0) return;
     const top = topOf(selRow);
@@ -130,8 +130,9 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     const bodyW = box.clientWidth - numW;
     if (left < box.scrollLeft) box.scrollLeft = left;
     else if (left + widths[selCol]! > box.scrollLeft + bodyW) box.scrollLeft = left + widths[selCol]! - bodyW;
-    // Только при смене активной ячейки: прокрутка колесом её не возвращает.
-  }, [selRow, selCol]);
+  };
+  // Только при смене активной ячейки и начале правки: прокрутка колесом её не возвращает.
+  useEffect(showSel, [selRow, selCol, !!edit]);
 
   const focusBox = () => boxRef.current?.focus({ preventScroll: true });
   const valueOf = (c: Cell) => rows.find((r) => r.id === c.row)?.cells[c.col] ?? '';
@@ -185,12 +186,16 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     const edits: ListCellEdit[] = [];
     const fresh: ListRow[] = [];
     let cut = false;
+    let long = 0;
     table.forEach((line, i) => {
       const target = r0 === undefined ? undefined : visible[r0 + i]?.row;
       const cells: Record<string, string> = {};
       line.forEach((cell, j) => {
         const col = columns[c0 + j];
-        if (col) cells[col.id] = parseListCell(col.type, cell);
+        if (col) {
+          cells[col.id] = parseListCell(col.type, cell);
+          if (listCellCut(col.type, cell)) long++;
+        }
         else if (cell.trim()) cut = true;
       });
       if (target) for (const [columnId, value] of Object.entries(cells)) edits.push({ rowId: target.id, columnId, value });
@@ -201,7 +206,8 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     ops.addRows(fresh);
     // Новые строки встают в конец списка; при включённом поиске по таблице их может быть не видно.
     const hidden = fresh.length && query.trim() ? ` ${tn(fresh.length, '{n} новая строка — в конце списка, поиск по таблице может её скрывать.|{n} новые строки — в конце списка, поиск по таблице может их скрывать.|{n} новых строк — в конце списка, поиск по таблице может их скрывать.')}` : '';
-    const note = (cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '') + hidden;
+    const note = (cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '')
+      + (long ? ` ${tn(long, '{n} ячейка обрезана до {max} знаков.|{n} ячейки обрезаны до {max} знаков.|{n} ячеек обрезано до {max} знаков.', { max: LIST_MAX_CELL })}` : '') + hidden;
     toast(tn(table.length, 'Вставлена {n} строка|Вставлены {n} строки|Вставлено {n} строк') + note);
   };
 
@@ -296,6 +302,31 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     }
   };
 
+  // Строк стало меньше (поиск, удаление), а прокрутка осталась ниже их конца: окно считается от последнего экрана,
+  // иначе таблица пуста, а распорка над ней не даёт браузеру самому вернуть прокрутку.
+  const bodyH = topOf(visible.length);
+  const top = Math.min(scrollTop, Math.max(0, bodyH + HEAD_H - boxH));
+  const start = Math.max(0, rowAt(top) - OVERSCAN);
+  const end = Math.min(visible.length, rowAt(top + boxH) + 1 + OVERSCAN);
+
+  // Строка с правкой ушла из показанного окна (прокрутка, поиск по таблице) — её поле ввода исчезает без события blur:
+  // набранное записывается сразу. То же при уходе со страницы.
+  const editRow = edit ? indexOf.get(edit.row) : undefined;
+  const editGone = !!edit && (editRow === undefined || editRow < start || editRow >= end);
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+  /** Поле уже было на экране: правка, начатая в прокрученной за край ячейке, сначала прокручивает таблицу к ней. */
+  const editShown = useRef(false);
+  useEffect(() => {
+    if (!editGone) editShown.current = !!edit;
+    else if (editShown.current) {
+      commitRef.current();
+      // Вместе с полем пропал и фокус — клавиши дальше разбирает таблица.
+      if (document.activeElement === document.body) boxRef.current?.focus({ preventScroll: true });
+    }
+  }, [editGone, !!edit]);
+  useEffect(() => () => commitRef.current(), []);
+
   if (!columns.length) {
     return (
       <div className="py-5 pl-6 pr-[30px]">
@@ -306,13 +337,6 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
       </div>
     );
   }
-
-  // Строк стало меньше (поиск, удаление), а прокрутка осталась ниже их конца: окно считается от последнего экрана,
-  // иначе таблица пуста, а распорка над ней не даёт браузеру самому вернуть прокрутку.
-  const bodyH = topOf(visible.length);
-  const top = Math.min(scrollTop, Math.max(0, bodyH + HEAD_H - boxH));
-  const start = Math.max(0, rowAt(top) - OVERSCAN);
-  const end = Math.min(visible.length, rowAt(top + boxH) + 1 + OVERSCAN);
 
   return (
     <div className="flex h-full flex-col gap-3 pb-4 pl-6 pr-[30px] pt-4">

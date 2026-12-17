@@ -1,4 +1,4 @@
-import { ATTR_TYPES, LEAK_FIELDS, LIST_AUX_TYPES, listColumnTitle, newId, parseListCell, type ListColumn } from '@ft/shared';
+import { ATTR_TYPES, LEAK_FIELDS, LIST_AUX_TYPES, listCellCut, listColumnTitle, newId, parseListCell, type ListColumn } from '@ft/shared';
 import { t } from '../../lib/i18n.ts';
 import { columnTitle } from './lists.ts';
 import { colLetter, type XlsxSheet } from './xlsxRead.ts';
@@ -100,6 +100,8 @@ export interface ImportPlan {
   rows: Record<string, string>[];
   /** Строк файла без значений в выбранных колонках — не импортируются. */
   empty: number;
+  /** Ячеек, текст которых длиннее предела ячейки списка и будет обрезан. */
+  cut: number;
   /** Колонки списка, в которые назначено больше одной колонки файла. */
   clashes: string[];
 }
@@ -127,6 +129,7 @@ export function planImport(sheet: XlsxSheet, hasHeader: boolean, cols: FileColum
 
   const rows: Record<string, string>[] = [];
   let empty = 0;
+  let cut = 0;
   for (let r = hasHeader ? 1 : 0; r < sheet.rows.length; r++) {
     const cells: Record<string, string> = {};
     dest.forEach((column, i) => {
@@ -135,9 +138,10 @@ export function planImport(sheet: XlsxSheet, hasHeader: boolean, cols: FileColum
       // Цветовая метка: код цвета текстом, иначе заливка ячейки.
       const v = parseListCell(column.type, text) || (column.type === 'color' ? sheet.fills.get(`${r}:${cols[i]!.index}`) ?? '' : '');
       if (v) cells[column.id] = v;
+      if (listCellCut(column.type, text)) cut++;
     });
     if (Object.keys(cells).length) rows.push(cells);
     else empty++;
   }
-  return { created, rows, empty, clashes: [...used].filter(([, n]) => n > 1).map(([id]) => id) };
+  return { created, rows, empty, cut, clashes: [...used].filter(([, n]) => n > 1).map(([id]) => id) };
 }

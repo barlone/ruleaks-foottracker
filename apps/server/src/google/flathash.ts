@@ -1,5 +1,5 @@
 import { inflateSync } from 'node:zlib';
-import { outboundFetch } from '../pages/outbound.ts';
+import { outboundFetch, readBytes } from '../pages/outbound.ts';
 import { DEFAULT_PHOTO_FLATHASHES, WEB_HEADERS } from './knowledge.ts';
 import type { Ctx } from './net.ts';
 
@@ -154,8 +154,8 @@ export async function photoFlathash(url: string, ctx: Ctx): Promise<string | nul
       await res.body?.cancel().catch(() => undefined);
       return null;
     }
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > MAX_BYTES) return null;
+    const buf = await readBytes(res, MAX_BYTES);
+    if (!buf) return null;
     const gray = decodePngGray(buf);
     return gray ? averageHash(gray) : null;
   } catch {

@@ -64,11 +64,12 @@ test('list search: rows of a cut answer are written, the source row is not marke
   const target = await make('t', [{ id: phone, title: 'p', type: 'phones' }]);
   const rows = [newId(), newId()];
   await d.lists.addRows(source.id, rows.map((id) => ({ id, cells: {} })));
-  const task = await d.tasks.create({
+  await d.tasks.create({
     id: newId(), kind: 'list-search', ownerId: owner,
     params: { req: { sourceId: source.id, targetId: target.id, checks: [], markColumnId: mark }, cols: [{ id: phone, field: 'phones', type: 'phones' }] },
     plan: rows.map((id, i) => ({ id, pos: i + 1, queries: [{ kind: 'phone', value: '79990000000' }] })), progress: { total: 2, done: 0 },
   });
+  const task = (await d.tasks.claim('r', ['list-search'], 1, 60_000, { ownerId: owner }))[0]!;
   const run = await listSearchSteps(d).open(task);
   assert.ok('next' in run);
   const body = (truncated: boolean, n: string) => ({ outcomes: [{ ok: true, body: { job: { state: 'done', truncated, leaks: [{ leak: 'l', tuples: [{ phones: [n] }] }] } } }] });

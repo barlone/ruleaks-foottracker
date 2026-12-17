@@ -339,7 +339,7 @@ function DomainView({ dns, rdap, ipgeo, compact }: { dns: EmailDns; rdap: EmailS
         ) : empty('TXT')}
       </Row>
       <Row label="DMARC">
-        {dns.dmarc ? <div className="space-y-1"><div>{DMARC[dns.dmarcPolicy ?? 'none'] && t(DMARC[dns.dmarcPolicy ?? 'none']!)}</div><div className="break-all font-mono text-xs text-dim">{dns.dmarc}</div></div> : empty('DMARC')}
+        {dns.dmarc ? <div className="space-y-1"><div>{DMARC[dns.dmarcPolicy ?? 'none'] && t(DMARC[dns.dmarcPolicy ?? 'none']!)}</div>{dns.dmarcDomain && <div className="text-xs text-dim">{t('своей записи нет, действует запись домена {domain}', { domain: dns.dmarcDomain })}</div>}<div className="break-all font-mono text-xs text-dim">{dns.dmarc}</div></div> : empty('DMARC')}
       </Row>
       <Row label={t('Подделка писем')}>
         {dns.spoofable === null ? empty('TXT', 'DMARC') : dns.spoofable ? <Tag tone="warn">{t('возможна: DMARC не применяется и SPF не строгий')}</Tag> : <Tag tone="dim">{t('затруднена')}</Tag>}

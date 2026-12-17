@@ -384,9 +384,11 @@ for (const mode of ['memory', 'postgres']) {
       const visible = await d.lists.setShares(source.id, [share(owner)], viewer, source.version, true);
       const target = await d.lists.create({ ownerId: editor, title: 'Target', descriptionMd: '' });
       const shared = await d.lists.setShares(target.id, [share(owner)], editor, target.version, true);
-      const task = await d.tasks.create({ id: newId(), kind: 'list-search', ownerId: owner,
+      await d.tasks.create({ id: newId(), kind: 'list-search', ownerId: owner,
         params: { req: { sourceId: source.id, targetId: target.id, checks: [] }, cols: [] },
         plan: [{ id: newId(), pos: 1, queries: [] }], progress: { done: 0 } });
+      // Аренда уже истекла: ниже то же задание перехватит воркер.
+      const task = (await d.tasks.claim('first', ['list-search'], 1, -1, { ownerId: owner }))[0]!;
       let active = true;
       const scope = { ...d, bot: { ...d.bot, getAccess: async () => ({ active, until: null, unlimited: active, reason: null }) } };
       const steps = listSearchSteps(scope);
@@ -408,7 +410,7 @@ for (const mode of ['memory', 'postgres']) {
       const jobs = await remote.claim(worker, 'test', 1, () => false);
       assert.equal(jobs[0]?.taskId, task.id);
       await d.lists.setShares(target.id, [], editor, shared.version, false);
-      assert.equal((await run.apply(0, { outcomes: [] }))?.state, 'failed');
+      await assert.rejects(run.apply(0, { outcomes: [] }), /TASK_LOST/);
       assert.equal((await remote.result(worker, 'test', task.id, 0, { outcomes: [] })).state, 'done');
       assert.equal((await d.tasks.get(task.id))?.state, 'failed');
       assert.ok('state' in await steps.open(task));

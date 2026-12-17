@@ -107,3 +107,21 @@ export async function outboundFetch(url: string, init: OutboundInit): Promise<Re
     current = next;
   }
 }
+
+/** Тело ответа не больше max байт; null — больше: чтение обрывается, в память лишнее не попадает. */
+export async function readBytes(res: Response, max: number): Promise<Buffer | null> {
+  const reader = res.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks);
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+}

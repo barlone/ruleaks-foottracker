@@ -158,8 +158,7 @@ export class PgLists implements DataListRepo {
              END
          AND ($3::text IS NULL OR l.title ILIKE $3)
          AND ${tagsFilterSql('list', 'l.id', '$4', '$1')}
-       ORDER BY l.title, l.id
-       LIMIT 500`,
+       ORDER BY l.title, l.id`,
       [userId, scope, likePattern(filter.title), (filter.tagIds ?? []).filter(isUuid)],
     );
     return r.rows.map((x) => ({
@@ -264,6 +263,12 @@ export class PgLists implements DataListRepo {
       }
       return touch(c, id);
     });
+  }
+
+  async hasRows(id: string, rowIds: string[]) {
+    if (!isUuid(id)) return 0;
+    const r = await this.db.query<{ n: number }>('SELECT count(*)::int AS n FROM list_rows WHERE list_id = $1 AND id = ANY($2::uuid[])', [id, rowIds.filter(isUuid)]);
+    return r.rows[0]?.n ?? 0;
   }
 
   removeRows(id: string, rowIds: string[]): Promise<DataListStamp> {

@@ -13,6 +13,12 @@ export class MemoryDriveAccounts implements DriveAccountRepo {
   async save(a: DriveAccount) {
     this.map.set(a.userId, { ...a });
   }
+  async setFolder(userId: string, refreshToken: string, folderId: string) {
+    const a = this.map.get(userId);
+    if (a?.refreshToken !== refreshToken) return false;
+    this.map.set(userId, { ...a, folderId });
+    return true;
+  }
   async remove(userId: string) {
     this.map.delete(userId);
   }

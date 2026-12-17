@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { trpc } from '../lib/trpc.ts';
 import { errorText } from '../lib/errors.ts';
 import { t } from '../lib/i18n.ts';
 import { Button, Spinner } from './ui.tsx';
 
-// /login?tg=…&ts=…&n=…&sig=… — ссылка входа из бота. Страница один раз отдаёт параметры серверу
-// (auth.loginWithLink); после входа переходит в поиск, заменяя адрес в истории — ссылка одноразовая,
+// /login?tg=…&ts=…&n=…&sig=… — ссылка входа из бота. Страница показывает, под кем будет вход, и по кнопке один раз
+// отдаёт параметры серверу (auth.loginWithLink). Без кнопки присланная кем-то ссылка молча ввела бы получателя в
+// учётную запись отправителя, и всё, что он там заведёт, видел бы отправитель. После входа переходит в поиск, заменяя адрес в истории — ссылка одноразовая,
 // хранить её в истории браузера незачем.
 
 export function LoginLinkPage() {
@@ -26,20 +27,13 @@ export function LoginLinkPage() {
     },
   });
   const [failed, setFailed] = useState<string | null>(null);
-  const started = useRef(false);
   const complete = !!(params.tg && params.ts && params.n && params.sig);
 
   useEffect(() => {
-    if (!complete || started.current || me.isLoading) return;
-    started.current = true;
     // Уже вошли (например, ссылку открыли второй раз) — просто в поиск.
-    if (me.data) {
-      void navigate({ to: '/search', replace: true });
-      return;
-    }
-    login.mutate({ tg: params.tg!, ts: params.ts!, n: params.n!, sig: params.sig!, name: params.name, nick: params.nick });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [complete, me.isLoading]);
+    if (complete && me.data) void navigate({ to: '/search', replace: true });
+  }, [complete, me.data, navigate]);
+  const enter = () => login.mutate({ tg: params.tg!, ts: params.ts!, n: params.n!, sig: params.sig!, name: params.name, nick: params.nick });
 
   const problem = failed ?? (!complete ? t('В ссылке не хватает параметров — запросите в боте новую.') : login.error ? errorText(login.error) : null);
 
@@ -57,6 +51,14 @@ export function LoginLinkPage() {
             <Link to="/search" className="mt-6 inline-block">
               <Button variant="primary">{t('На страницу входа')}</Button>
             </Link>
+          </>
+        ) : !me.isLoading && !me.data && !login.isPending && !login.isSuccess ? (
+          <>
+            <p className="mt-4 text-sm text-dim">{t('Вход в учётную запись')}</p>
+            <p className="mt-1 break-words text-lg font-bold">{params.name || (params.nick ? `@${params.nick}` : params.tg)}</p>
+            <p className="font-mono text-xs text-mute">{[params.name && params.nick && `@${params.nick}`, `Telegram ID ${params.tg}`].filter(Boolean).join(' · ')}</p>
+            <Button variant="primary" className="mt-6" autoFocus onClick={enter}>{t('Войти')}</Button>
+            <p className="mt-4 text-xs text-mute">{t('Если это не вы или ссылку прислал кто-то другой — закройте страницу.')}</p>
           </>
         ) : (
           <p className="mt-4 flex items-center justify-center gap-2 font-mono text-sm text-dim">

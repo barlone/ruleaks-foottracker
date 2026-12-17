@@ -205,8 +205,9 @@ export function DossierPage() {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    update.mutate({ id, version: d.version, patch: { title: editTitle } });
-                    setEditTitle(null);
+                    if (!editTitle.trim()) return setEditTitle(null);
+                    // Поле закрывается, когда название записано: при отказе сервера набранное остаётся.
+                    if (!update.isPending) update.mutate({ id, version: d.version, patch: { title: editTitle } }, { onSuccess: () => setEditTitle(null) });
                   }}
                 >
                   <Input autoFocus value={editTitle} onChange={(e) => setEditTitle(e.target.value)} onBlur={() => setEditTitle(null)} className="h-12 text-2xl! font-extrabold" />

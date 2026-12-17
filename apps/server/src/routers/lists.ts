@@ -76,7 +76,9 @@ export const listsRouter = router({
     .input(z.object({ id: z.string(), rows: z.array(ListRow).min(1).max(5000), at: z.number().int().min(0).optional() }))
     .mutation(async ({ ctx, input }) => {
       const l = await loadHead(ctx, input.id, 'edit');
-      if (l.rowCount + input.rows.length > LIST_MAX_ROWS) throw new TRPCError({ code: 'BAD_REQUEST', message: 'LIST_ROWS_LIMIT' });
+      // Повтор прерванной загрузки шлёт и уже добавленные строки: место занимают только новые.
+      if (l.rowCount + input.rows.length > LIST_MAX_ROWS
+        && l.rowCount + input.rows.length - (await ctx.deps.lists.hasRows(input.id, input.rows.map((r) => r.id))) > LIST_MAX_ROWS) throw new TRPCError({ code: 'BAD_REQUEST', message: 'LIST_ROWS_LIMIT' });
       return ctx.deps.lists.addRows(input.id, input.rows, input.at);
     }),
 

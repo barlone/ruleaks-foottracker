@@ -1,5 +1,5 @@
 import { alert, errorLine } from '../alerting.ts';
-import type { Deps, Task, WorkerRecord } from '../ports.ts';
+import { TaskLost, type Deps, type Task, type WorkerRecord } from '../ports.ts';
 import { LEASE_MS, MAX_ATTEMPTS, RETRY_MS, TOO_MANY_ATTEMPTS, settleTask, waitQueued, wakeTasks } from './runner.ts';
 import { isStepRun, type StepHandler, type StepRun, type StepUnit } from './steps.ts';
 
@@ -189,6 +189,10 @@ export class RemoteTasks {
       try {
         end = await e.run.apply(seq, result);
       } catch (err) {
+        if (err instanceof TaskLost) {
+          this.entries.delete(taskId);
+          return { state: 'lost' };
+        }
         this.log(`задание ${e.task.kind} ${taskId}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
         alert(`task:${e.task.kind}`, `Задание ${e.task.kind} прервалось (шаг от воркера): ${errorLine(err)}`);
         // Сбой применения (чаще всего — один неудавшийся запрос к базе) — не итог, как и у исполнителя сайта:

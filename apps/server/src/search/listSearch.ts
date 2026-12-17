@@ -8,7 +8,7 @@ import {
 import { can } from '../authz.ts';
 import { appConfig, config } from '../config.ts';
 import { listSearchNotification } from '../notify/task.ts';
-import { TaskBusy, type Deps, type GatewayStats, type Task } from '../ports.ts';
+import { TaskBusy, TaskLost, type Deps, type GatewayStats, type Task } from '../ports.ts';
 import {
   GATEWAY_BAD_PARAMS, GatewayResult, execGatewayWork, gatewayContext,
   type GatewayCall, type GatewayContext, type GatewayWork,
@@ -262,8 +262,11 @@ class ListSearchRun implements StepRun {
 
   async apply(seq: number, result: unknown): Promise<StepEnd | null> {
     const { req } = this.task.params as Params;
-    const end = await this.deps.atomic({ kind: 'lists', ids: [req.sourceId, req.targetId], userId: this.task.ownerId }, async (tx) =>
-      (await this.authorize(tx)) ?? this.applyStep(tx, seq, result));
+    const end = await this.deps.atomic({ kind: 'lists', ids: [req.sourceId, req.targetId], userId: this.task.ownerId }, async (tx) => {
+      // Задание могли перехватить или закончить, пока исполнитель молчал: писать в списки он уже не вправе.
+      if (!this.task.runner || !(await tx.tasks.hold(this.task.id, this.task.runner))) throw new TaskLost();
+      return (await this.authorize(tx)) ?? this.applyStep(tx, seq, result);
+    });
     this.diag = await diagOn(this.deps, this.task.ownerId);
     this.report(end !== null || this.v.done >= this.rows.length);
     this.stepEndedAt = Date.now();
@@ -331,22 +334,19 @@ class ListSearchRun implements StepRun {
     lap('filter');
     await this.sweepRetry(deps, row.pos);
     if (found.length) {
-      const fit = found.slice(0, Math.max(0, LIST_MAX_ROWS - this.targetRows));
-      if (fit.length) {
-        const added: ListRow[] = fit.map((cells, n) => ({ id: resultRowId(task, row.pos, n), cells }));
-        await deps.lists.addRows(req.targetId, added);
-        this.targetRows += added.length;
-        v.written += added.length;
-        t.written += added.length;
-        t.writes++;
-        lap('write');
-      }
-      v.found++;
-      if (fit.length < found.length) {
-        v.done++;
-        v.lastRow = row.pos;
+      // Найденное по строке не помещается целиком — не пишется ничего и строка не считается обработанной: продолжение
+      // (с другим или очищенным списком) начнётся с неё, а не потеряет остаток.
+      if (this.targetRows + found.length > LIST_MAX_ROWS) {
         return failed(`В списке результатов достигнут предел в ${LIST_MAX_ROWS} строк — поиск остановлен на строке ${row.pos}`);
       }
+      const added: ListRow[] = found.map((cells, n) => ({ id: resultRowId(task, row.pos, n), cells }));
+      await deps.lists.addRows(req.targetId, added);
+      this.targetRows += added.length;
+      v.written += added.length;
+      t.written += added.length;
+      t.writes++;
+      lap('write');
+      v.found++;
     }
     // Всё найденное по строке записано (отсеянное фильтром в список и не должно попасть) — строка обработана.
     if (complete && req.markColumnId) {

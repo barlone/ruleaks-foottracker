@@ -36,6 +36,20 @@ export function forgetAttrs(deps: TrackingsDeps, userId: string, tgid: string): 
   });
 }
 
+/**
+ * Отслеживания, удалённые другим клиентом: их изменения шлюз больше не вернёт, а записи о них висели бы вечно.
+ * before — записи, сделанные до запроса списка: появившаяся позже может быть о только что добавленном отслеживании.
+ */
+export async function dropGone(deps: TrackingsDeps, userId: string, before: Record<string, string>, tracked: ReadonlySet<string>): Promise<void> {
+  const gone = Object.keys(before).filter((id) => !tracked.has(id));
+  if (!gone.length) return;
+  await turn(userId, async () => {
+    const attrs = (await deps.users.get(userId))?.settings.trackedAttrs ?? {};
+    const rest = Object.fromEntries(Object.entries(attrs).filter(([id, at]) => !gone.includes(id) || before[id] !== at));
+    if (Object.keys(rest).length !== Object.keys(attrs).length) await save(deps, userId, 'trackedAttrs', rest);
+  });
+}
+
 const KINDS = ['comments', 'likes', 'attrs'] as const;
 type Kind = (typeof KINDS)[number];
 

@@ -157,6 +157,7 @@ const en: Record<string, string> = {
   'Найденные ссылки — в «Соцсети» досье': 'Add the found links to the dossier’s “Social networks”',
   'Ссылок для досье нет': 'No links for a dossier',
   'Ссылки в досье': 'Links to dossier',
+  'своей записи нет, действует запись домена {domain}': 'no record of its own, the record of {domain} applies',
 };
 
 export default en;

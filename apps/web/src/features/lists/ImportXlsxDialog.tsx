@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_COLUMNS, LIST_MAX_ROWS, newId } from '@ft/shared';
+import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_CELL, LIST_MAX_COLUMNS, LIST_MAX_ROWS, newId } from '@ft/shared';
 import { ProcessDialog } from '../../components/ProgressDialog.tsx';
 import { isCancelled, useProcess } from '../../components/process.ts';
 import { Button, Dialog, Field, FilePicker, Select, Spinner, WarnNote } from '../../components/ui.tsx';
@@ -66,7 +66,12 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
   // прежними id, и сервер их пропускает (вставка по занятому id ничего не добавляет) — дублей нет.
   const rowIds = useMemo(() => [] as string[], [sheet, hasHeader]);
 
-  const tooManyRows = !!plan && list.rows.length + plan.rows.length > LIST_MAX_ROWS;
+  // Добавленные прерванной загрузкой строки второй раз места не займут.
+  const added = useMemo(() => {
+    const mine = new Set(rowIds);
+    return mine.size ? list.rows.filter((r) => mine.has(r.id)).length : 0;
+  }, [rowIds, list.rows]);
+  const tooManyRows = !!plan && list.rows.length + plan.rows.length - added > LIST_MAX_ROWS;
   const tooManyColumns = !!plan && list.columns.length + plan.created.length > LIST_MAX_COLUMNS;
   const ready = !!plan && plan.rows.length > 0 && !plan.clashes.length && !tooManyRows && !tooManyColumns;
 
@@ -201,6 +206,7 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
             {plan.clashes.length > 0 && <WarnNote>{t('В одну колонку списка назначено несколько колонок файла — оставьте одну')}</WarnNote>}
             {tooManyRows && <WarnNote>{rowsLimitText()}</WarnNote>}
             {tooManyColumns && <WarnNote>{t('В списке не может быть больше {n} колонок', { n: LIST_MAX_COLUMNS })}</WarnNote>}
+            {plan.cut > 0 && <WarnNote>{tn(plan.cut, '{n} ячейка длиннее {max} знаков — лишнее будет отброшено|{n} ячейки длиннее {max} знаков — лишнее будет отброшено|{n} ячеек длиннее {max} знаков — лишнее будет отброшено', { max: LIST_MAX_CELL })}</WarnNote>}
             {sheet.truncated && <WarnNote>{t('Лист прочитан не полностью: в нём слишком много строк или колонок')}</WarnNote>}
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

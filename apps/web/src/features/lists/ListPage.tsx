@@ -103,8 +103,9 @@ export function ListPage() {
               className="max-w-3xl"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (editTitle.trim()) update.mutate({ id, version: list.version, patch: { title: editTitle } });
-                setEditTitle(null);
+                if (!editTitle.trim()) return setEditTitle(null);
+                // Поле закрывается, когда название записано: при отказе сервера набранное остаётся.
+                if (!update.isPending) update.mutate({ id, version: list.version, patch: { title: editTitle } }, { onSuccess: () => setEditTitle(null) });
               }}
             >
               <Input autoFocus value={editTitle} onChange={(e) => setEditTitle(e.target.value)} onBlur={() => setEditTitle(null)} className="text-2xl! font-extrabold" />

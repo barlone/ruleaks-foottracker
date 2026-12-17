@@ -216,6 +216,8 @@ export interface DriveAccount {
 export interface DriveAccountRepo {
   get(userId: string): Promise<DriveAccount | null>;
   save(a: DriveAccount): Promise<void>;
+  /** Записать папку приложения — только в то же подключение (refreshToken); false — его уже нет или оно другое. */
+  setFolder(userId: string, refreshToken: string, folderId: string): Promise<boolean>;
   remove(userId: string): Promise<void>;
 }
 
@@ -594,6 +596,8 @@ export interface DataListRepo {
   /** Правка ячеек; несуществующие строки и колонки пропускаются. */
   setCells(id: string, edits: ListCellEdit[]): Promise<DataListStamp>;
   removeRows(id: string, rowIds: string[]): Promise<DataListStamp>;
+  /** Сколько из этих строк в списке уже есть. */
+  hasRows(id: string, rowIds: string[]): Promise<number>;
   setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean): Promise<DataList>;
   remove(id: string): Promise<void>;
 }
@@ -647,6 +651,13 @@ export class TaskBusy extends Error {
   }
 }
 
+/** Задание больше не этого исполнителя: его шаг не применён. */
+export class TaskLost extends Error {
+  constructor() {
+    super('TASK_LOST');
+  }
+}
+
 /** Кто захватывает задания: сам сайт (только те, чьё site_after наступило) или воркер (личный — только задания владельца). */
 export type TaskClaimer = { site: true } | { ownerId: string | null };
 
@@ -685,6 +696,8 @@ export interface TaskRepo {
    * cancel — владелец просил отменить, lost — задание больше не этого исполнителя.
    */
   beat(id: string, runner: string, leaseMs: number, progress?: unknown): Promise<'ok' | 'cancel' | 'lost'>;
+  /** Идёт ли задание у этого исполнителя; в транзакции строка задания блокируется до её конца — перехватить его не успеют. */
+  hold(id: string, runner: string): Promise<boolean>;
   /**
    * Итог задания; план стирается. notify — сообщение владельцу через бота: ставится в очередь вместе с итогом
    * (одной транзакцией — не теряется и не дублируется). false — задание уже не этого исполнителя, ничего не записано.

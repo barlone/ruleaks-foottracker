@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { appConfig } from './config.ts';
-import { OutboundBlocked, outboundFetch } from './pages/outbound.ts';
+import { OutboundBlocked, outboundFetch, readBytes } from './pages/outbound.ts';
 import type { Deps } from './ports.ts';
 import { sessionOf } from './trpc.ts';
 import { photoUrlOf, VK_PHOTO_PATH } from './vk/photos.ts';
@@ -33,8 +33,9 @@ export function registerVkPhotoFiles(app: FastifyInstance, deps: Deps) {
       await res.body?.cancel().catch(() => undefined);
       return reply.code(res.status === 404 ? 404 : 502).send();
     }
-    const body = Buffer.from(await res.arrayBuffer());
-    if (body.length > MAX_BYTES) return reply.code(502).send();
+    // Обрыв посреди картинки — тот же отказ, что и нет ответа.
+    const body = await readBytes(res, MAX_BYTES).catch(() => null);
+    if (!body) return reply.code(502).send();
     // Адрес с подписью неизменен, пока жив процесс: браузеру можно хранить картинку.
     return reply
       .header('Content-Type', type)

@@ -25,6 +25,12 @@ export class PgDriveAccounts implements DriveAccountRepo {
     );
   }
 
+  async setFolder(userId: string, refreshToken: string, folderId: string) {
+    if (!isUuid(userId)) return false;
+    const r = await this.db.query('UPDATE drive_accounts SET folder_id = $3 WHERE user_id = $1 AND refresh_token = $2', [userId, refreshToken, folderId]);
+    return (r.rowCount ?? 0) > 0;
+  }
+
   async remove(userId: string): Promise<void> {
     if (!isUuid(userId)) return;
     await this.db.query('DELETE FROM drive_accounts WHERE user_id = $1', [userId]);

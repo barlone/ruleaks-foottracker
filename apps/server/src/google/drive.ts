@@ -178,6 +178,8 @@ export async function driveSourceApp(projectNumber: string, ctx: Ctx): Promise<G
   const err = apiError(data, res.status, 'Бренд приложения');
   if (err) {
     if (err.code === 'NOTFOUND' || res.status === 400) return null;
+    // Ключ здесь общий, а не служебного аккаунта: его отказ — не повод просить новый master-token.
+    if (err.code === 'AUTH') throw new GoogleError('HTTP', err.message);
     throw err;
   }
   return {

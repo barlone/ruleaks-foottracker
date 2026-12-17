@@ -191,7 +191,8 @@ Adding PostgreSQL storage means new repo adapters + a branch in `deps.ts`; route
   `visibility`, `shares`). Routers load objects through a local `load(ctx, id, action)`; an object the user may not read
   is reported as `NOT_FOUND`. When only the right to read plus title/cover is needed (group members, graph nodes,
   relations, export/PDF pre-checks), use `dossiers.heads(ids)` (`DossierHead`, one query) instead of a full `get()`
-  per dossier. Dossiers are only `private | shared` (never public — they hold leaked personal data);
+  per dossier. `shares` (who else has access) go only to the owner — `withRole` / `present` strip them for everyone else, in
+  dossiers, investigations and lists alike. Dossiers are only `private | shared` (never public — they hold leaked personal data);
   investigations may be `public` and `investigations.get` is a public procedure — `present()` strips shares and links to
   dossiers the viewer cannot read.
 - **Optimistic locking**: dossiers/investigations carry `version`; repos throw `VersionConflict` → tRPC `CONFLICT`.
@@ -226,6 +227,9 @@ obvious from the schema:
   `checkMediaLimits` in `routers/dossiers.ts` throws `BAD_REQUEST MEDIA_TOO_LARGE` / `MEDIA_QUOTA`, the web pre-checks
   files and tells the user to keep big files on their Google Drive and add a link (when they have no server quota).
   Import obeys the same limits: big files go to the importer's server storage, no quota for them — the import is refused.
+  They are written before the import transaction (`offloadDossierMedia`) and bound to the dossier inside it
+  (`withStoredMedia`, `ArchiveStoreRepo.adopt`): never call `reserve` inside a long transaction — its advisory lock would hold up
+  every other save. Lock `users` rows with `FOR NO KEY UPDATE`: plain `FOR UPDATE` blocks every insert that references the user.
   Server-stored media (`@ft/shared` `media.ts`: `SERVER_MEDIA_PATH`, `serverMediaRef` / `serverMediaUrl`,
   `SERVER_MEDIA_MAX_BYTES` = 25 MiB, `SERVER_MEDIA_TYPES`; `isLocalPdf` = a PDF the browser viewer opens — embedded
   or server-stored): `user-files.ts` — `POST /user-files/media/<dossier>` (raw body, `Content-Length` required;
@@ -453,7 +457,7 @@ longer supports that API. What is left of it is the image proxy the VK people se
 load from VK's CDN in the browser — VK is blocked in some countries and the CSP has no foreign image source):
 `vk-photo-files.ts` serves `GET /geo/vk-photo/<sig>/<url>` behind the session, through `pages/outbound.ts`, images
 only; the URL is HMAC-signed with a per-process key (`proxied` in `vk/photos.ts`), so only URLs that came in a VK
-answer are fetched.
+answer are fetched. The route exists whenever `[config] vk-search` is on, whatever `geo-search` says.
 
 ### VK search
 
@@ -573,7 +577,8 @@ to «Поиск по Google» (hidden when that section is off).
 - **`net.ts`**: `gfetch` never follows redirects (a redirect to `/sorry` = captcha → `BLOCKED`), enforces an allowlist
   of Google hosts and a per-request timeout; `apiError` maps a Google `{"error": …}` body to a `GoogleError`. Codes
   (`AUTH`, `BLOCKED`, `TIMEOUT`, `HTTP`, `PARSE`, `NOTFOUND`) map to generic Russian texts for the user
-  (`googleErrorText`); Google's actual answer goes to the server log as `google: …`. The profile-photo URL comes from
+  (`googleErrorText`); `AUTH` at login means an explicit refusal only (`loginError` in `session.ts`) — a 5xx or an empty
+  answer is `HTTP`, so a Google outage raises no «new master token» alert. Google's actual answer goes to the server log as `google: …`. The profile-photo URL comes from
   Google's response, so it is fetched through `pages/outbound.ts`.
 - **No `CheckCookie`**: GHunt validates the session with `accounts.google.com/CheckCookie`; Google now answers HTTP
   200 on a good session (used to be 302) just like on a bad one, so it can no longer tell them apart. The session is
@@ -609,7 +614,8 @@ Parts (`EMAIL_PARTS`, each an `EmailSection`: `ok` / `error` / `skipped` with a 
 
 - **dns** (`dns.ts`, system resolver, nothing leaves to third parties): MX (provider by host — `MX_PROVIDERS`, Gmail vs
   Google Workspace), null MX, A/AAAA/NS/TXT, SPF (`all` qualifier, `include:`/`redirect=` → known senders), DMARC
-  policy, `spoofable` (no DMARC enforcement and SPF not `-all`, as EmailRep), verification TXT tokens → services.
+  policy, records that got no answer in `failed` (the part fails only when none did; an empty field then means «unknown», not
+  «none»), `spoofable` (no DMARC enforcement and SPF not `-all`, as EmailRep; `null` — unknown), verification TXT tokens → services.
 - **mailbox** (`smtp.ts`, off by default — `[email-search] smtp-check`): does the mailbox exist — the method of
   [deep-email-validator](https://github.com/mfbx9da4/deep-email-validator) (MIT) ported, not installed: connect to the
   MX on port 25, EHLO (+ STARTTLS when offered), `MAIL FROM`, `RCPT TO`, no message sent. Added over the library:
@@ -1103,6 +1109,8 @@ is gone.
   `pdf/markdown.ts` (tinted `background`). One-line previews strip the tags with `stripHighlight`.
 - Every dossier item and fact carries a `source` with an Admiralty-code rating (reliability A–F, credibility 1–6),
   rendered by `SourceBadge`.
+- A dialog where text is typed takes `guard` (`Dialog` in `ui.tsx`): after an edit Esc, a click outside and the X ask «Закрыть без
+  сохранения?» instead of closing; the dialog's own buttons change `open` directly and do not ask.
 - Dialogs center without CSS transforms and editor popups are positioned relative to the editor wrapper: `fixed`
   positioning breaks inside ancestors with `transform`/`backdrop-filter`.
 - URL-triggered searches use `useRunOnMount` (ref guard) — React StrictMode would otherwise start them twice.

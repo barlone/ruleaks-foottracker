@@ -112,6 +112,15 @@ export class MemoryArchiveStore implements ArchiveStoreRepo {
     f.itemId = itemId;
   }
 
+  async adopt(id: string, ownerId: string, itemId: string, dossierId: string) {
+    const f = this.files.get(id);
+    if (!f || f.ownerId !== ownerId || f.kind !== 'media' || f.state !== 'stored' || f.itemId !== null || this.deleting.has(id)) {
+      throw new Conflict('MEDIA_FILE_GONE');
+    }
+    f.dossierId = dossierId;
+    f.itemId = itemId;
+  }
+
   async markDeleting(ids: string[], before?: Date, reserved = false) {
     const gone: StoredArchiveFile[] = [];
     for (const id of ids) {

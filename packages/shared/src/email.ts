@@ -241,7 +241,12 @@ export interface EmailMx {
 }
 
 /** Записи DNS домена почты и что из них следует (модуль dns MOSINT + почтовые политики EmailRep). */
+/** Записи DNS, которые запрашиваются у домена. */
+export type EmailDnsRecord = 'MX' | 'A' | 'AAAA' | 'NS' | 'TXT' | 'DMARC';
+
 export interface EmailDns {
+  /** Записи, которые получить не удалось (сервер имён не ответил): их пустые поля не значат «нет». */
+  failed: EmailDnsRecord[];
   /** Домен существует (есть хоть одна запись); false — NXDOMAIN, почта на него не доставляется. */
   exists: boolean;
   mx: EmailMx[];
@@ -261,8 +266,8 @@ export interface EmailDns {
   dmarc: string | null;
   /** p= из DMARC; null — DMARC нет. */
   dmarcPolicy: 'none' | 'quarantine' | 'reject' | null;
-  /** Письмо от имени домена легко подделать: DMARC не применяется (нет или p=none) и SPF не строгий. */
-  spoofable: boolean;
+  /** Письмо от имени домена легко подделать: DMARC не применяется (нет или p=none) и SPF не строгий; null — не узнать. */
+  spoofable: boolean | null;
   /** Подтверждения владения доменом в сторонних сервисах (TXT: google-site-verification, MS=…). */
   verifications: { service: string; value: string }[];
 }

@@ -46,7 +46,7 @@ export class TransientSearches {
 
   async start(user: string, kind: Kind, view: Snapshot, summary: Snapshot) {
     await tx(this.db, async c => {
-      await c.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [user]);
+      await c.query('SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE', [user]);
       await c.query(`INSERT INTO transient_searches(id,user_id,kind,started_at,expires_at,snapshot,summary)
         VALUES ($1,$2,$3,$4,now() + interval '1 hour',$5,$6)`, [view.id, user, kind, view.startedAt, view, summary]);
       await c.query(`DELETE FROM transient_searches WHERE id IN (

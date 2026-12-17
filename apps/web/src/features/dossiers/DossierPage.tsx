@@ -927,7 +927,7 @@ function MembersEditor({
           </Button>
         </div>
       )}
-      <Dialog open={creating} onOpenChange={(v) => !busy && setCreating(v)} title={t('Новое досье в группе')}>
+      <Dialog guard open={creating} onOpenChange={(v) => !busy && setCreating(v)} title={t('Новое досье в группе')}>
         <form
           className="space-y-4"
           onSubmit={(e) => {
@@ -972,7 +972,7 @@ function PasteImageButton({ onImage, onDenied }: { onImage: (blob: Blob | null) 
 /** Правка медиа: подпись, альбом, источник и само изображение — новым файлом или ссылкой (в том числе Гугл-диска). */
 function EditMediaDialog({ dossierId, media, onClose, onSave }: { dossierId: string; media: Of<'media'> | null; onClose: () => void; onSave: (item: Of<'media'>) => Promise<void> }) {
   return (
-    <Dialog open={!!media} onOpenChange={(v) => !v && onClose()} title={t('Медиафайл')}>
+    <Dialog guard open={!!media} onOpenChange={(v) => !v && onClose()} title={t('Медиафайл')}>
       {media && <EditMediaForm key={media.id} dossierId={dossierId} media={media} onSave={onSave} />}
     </Dialog>
   );
@@ -1183,7 +1183,7 @@ function AttrValueField({ value, onChange }: { value: string; onChange: (v: stri
 
 function EditAttrDialog({ attr, existing, onClose, onSave }: { attr: Of<'attribute'> | null; existing: DossierItem[]; onClose: () => void; onSave: (item: Of<'attribute'>) => Promise<void> }) {
   return (
-    <Dialog open={!!attr} onOpenChange={(v) => !v && onClose()} title={t('Атрибут')}>
+    <Dialog guard open={!!attr} onOpenChange={(v) => !v && onClose()} title={t('Атрибут')}>
       {attr && <EditAttrForm key={attr.id} attr={attr} existing={existing} onSave={onSave} />}
     </Dialog>
   );
@@ -1247,7 +1247,7 @@ function EditAttrForm({ attr, existing, onSave }: { attr: Of<'attribute'>; exist
 
 function EditLinkDialog({ link, existing, onClose, onSave }: { link: Of<'link'> | null; existing: DossierItem[]; onClose: () => void; onSave: (item: Of<'link'>) => Promise<void> }) {
   return (
-    <Dialog open={!!link} onOpenChange={(v) => !v && onClose()} title={link?.kind === 'web' ? t('Ссылка') : t('Ссылка на профиль')}>
+    <Dialog guard open={!!link} onOpenChange={(v) => !v && onClose()} title={link?.kind === 'web' ? t('Ссылка') : t('Ссылка на профиль')}>
       {link && <EditLinkForm key={link.id} link={link} existing={existing} onSave={onSave} />}
     </Dialog>
   );
@@ -1313,7 +1313,7 @@ type AddFn = (i: NewItem, archive?: { formats: ArchiveFormat[]; channel: string 
 function AddItemDialog({ dossierId, kind, existing, archive, drive, onClose, onAdd }: { dossierId: string; kind: null | 'attribute' | 'link' | 'weblink' | 'media' | 'note' | 'post'; existing: DossierItem[]; archive: ArchiveCfg | null; drive: DriveStatusView | null; onClose: () => void; onAdd: AddFn }) {
   const titles = { attribute: t('Новый атрибут'), link: t('Ссылка на профиль'), weblink: t('Ссылка'), media: t('Медиафайл'), note: t('Заметка'), post: t('Пост или реакция') };
   return (
-    <Dialog open={!!kind} onOpenChange={(v) => !v && onClose()} title={kind ? titles[kind] : ''} wide={kind === 'note'} width={kind === 'weblink' && archive ? 'max-w-5xl' : undefined}>
+    <Dialog guard open={!!kind} onOpenChange={(v) => !v && onClose()} title={kind ? titles[kind] : ''} wide={kind === 'note'} width={kind === 'weblink' && archive ? 'max-w-5xl' : undefined}>
       {kind && <AddItemForm key={kind} dossierId={dossierId} kind={kind} existing={existing} archive={archive} drive={drive} onAdd={onAdd} />}
     </Dialog>
   );

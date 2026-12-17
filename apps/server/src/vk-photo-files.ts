@@ -14,7 +14,7 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const IMAGE = /^image\/(jpeg|png|webp|gif)$/;
 
 export function registerVkPhotoFiles(app: FastifyInstance, deps: Deps) {
-  if (!appConfig.geo.enabled) return;
+  if (!appConfig.vk.search) return;
 
   app.get<{ Params: { sig: string; data: string } }>(`${VK_PHOTO_PATH}/:sig/:data`, async (req, reply) => {
     if ((await sessionOf(deps, req)).userId === null) return reply.code(401).send();

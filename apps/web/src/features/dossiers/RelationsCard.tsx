@@ -197,7 +197,7 @@ function RelationDialog({
   const exists = list.some((x) => x.text === norm);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={editing ? t('Связи с персоной') : t('Новая связь')}>
+    <Dialog guard open={open} onOpenChange={onOpenChange} title={editing ? t('Связи с персоной') : t('Новая связь')}>
       <div className="space-y-4">
         <Field label={t('Персона')}>
           {editing ? (

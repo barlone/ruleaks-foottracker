@@ -25,13 +25,29 @@ export function parseAuthResponse(body: string): Record<string, string> {
   return out;
 }
 
-async function androidAuth(form: Record<string, string>, ctx: Ctx): Promise<Record<string, string>> {
+/** Ответы android.googleapis.com/auth, которые говорят о сбое на стороне Google, а не о негодном токене. */
+const TRANSIENT_ERRORS = /^(ServiceUnavailable|ServerError|InternalError|Timeout|NetworkError|TryAgain|Unknown)$/i;
+const BLOCKED_ERRORS = /^(CaptchaRequired|RateLimited|RateLimitExceeded|QuotaExceeded|TooManyRequests)$/i;
+
+/**
+ * Почему вход не удался. AUTH («нужен новый мастер-токен», алерт администратору) — только явный отказ: 401 / 403 или
+ * строка Error= с причиной. Сбой Google (5xx, пустой или непонятный ответ) — HTTP, ограничение частоты — BLOCKED.
+ */
+function loginError(status: number, reason: string | undefined, what: string, refusal: string): GoogleError {
+  const detail = `${what} (HTTP ${status}${reason ? `, ${reason}` : ''})`;
+  if (status === 429 || (reason && BLOCKED_ERRORS.test(reason))) return new GoogleError('BLOCKED', detail);
+  if (status >= 500 || (reason && TRANSIENT_ERRORS.test(reason))) return new GoogleError('HTTP', detail);
+  if (status === 401 || status === 403 || reason) return new GoogleError('AUTH', `${detail} — ${refusal}`);
+  return new GoogleError('HTTP', detail);
+}
+
+async function androidAuth(form: Record<string, string>, ctx: Ctx): Promise<{ status: number; r: Record<string, string> }> {
   const res = await gfetch(ANDROID_AUTH, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': ANDROID_AUTH_UA },
     body: query(form),
   }, ctx);
-  return parseAuthResponse(await bodyText(res, ctx));
+  return { status: res.status, r: parseAuthResponse(await bodyText(res, ctx)) };
 }
 
 /**
@@ -39,7 +55,7 @@ async function androidAuth(form: Record<string, string>, ctx: Ctx): Promise<Reco
  * начинается с oauth2_4/) → мастер-токен и сведения об аккаунте.
  */
 export async function masterAuth(oauthToken: string, ctx: Ctx): Promise<{ masterToken: string; email: string; name: string; services: string[] }> {
-  const r = await androidAuth({
+  const { status, r } = await androidAuth({
     Token: oauthToken,
     service: 'ac2dm',
     get_accountid: '1',
@@ -48,19 +64,19 @@ export async function masterAuth(oauthToken: string, ctx: Ctx): Promise<{ master
     callerSig: '38918a453d07199354f8b19af05ec6562ced5788',
     droidguard_results: 'dummy123',
   }, ctx);
-  if (!r.Token || !r.Email) throw new GoogleError('AUTH', `обмен oauth_token на мастер-токен не удался${r.Error ? `: ${r.Error}` : ''} — токен одноразовый и живёт недолго`);
+  if (!r.Token || !r.Email) throw loginError(status, r.Error, 'обмен oauth_token на мастер-токен не удался', 'токен одноразовый и живёт недолго');
   return { masterToken: r.Token, email: r.Email, name: [r.firstName, r.lastName].filter(Boolean).join(' '), services: (r.services ?? '').split(',').filter(Boolean) };
 }
 
 /** helpers/auth.py android_oauth_app: токен OAuth приложения по мастер-токену. expiry — unix-время, секунды. */
 export async function oauthForApp(masterToken: string, app: OAuthApp, ctx: Ctx): Promise<{ token: string; expiry: number }> {
-  const r = await androidAuth({
+  const { status, r } = await androidAuth({
     app: app.pkg,
     service: `oauth2:${app.scopes.join(' ')}`,
     client_sig: PACKAGE_SIGS[app.pkg]!,
     Token: masterToken,
   }, ctx);
-  if (!r.Auth || !r.Expiry) throw new GoogleError('AUTH', `токен OAuth для ${app.pkg} не выдан${r.Error ? `: ${r.Error}` : ''} — мастер-токен отозван или недействителен`);
+  if (!r.Auth || !r.Expiry) throw loginError(status, r.Error, `токен OAuth для ${app.pkg} не выдан`, 'мастер-токен отозван или недействителен');
   return { token: r.Auth, expiry: Number(r.Expiry) };
 }
 
@@ -110,7 +126,7 @@ export class GoogleSession {
     const uberAuth = (await bodyText(login, ctx)).trim();
     if (login.status !== 200 || !uberAuth || /\s|</.test(uberAuth)) {
       this.dropOauth(CHROME_APP);
-      throw new GoogleError('AUTH', `OAuthLogin не выдал uberauth (HTTP ${login.status})`);
+      throw loginError(login.status, parseAuthResponse(uberAuth).Error, 'OAuthLogin не выдал uberauth', 'вход не принят');
     }
     const merge = await gfetch(`https://accounts.google.com/MergeSession?${query({
       uberauth: uberAuth,
@@ -121,7 +137,11 @@ export class GoogleSession {
     const cookies = setCookies(merge);
     await merge.body?.cancel().catch(() => undefined);
     if (this.debug) this.log(`google: MergeSession → HTTP ${merge.status}, cookie: ${Object.keys(cookies).join(', ') || 'нет'}`);
-    if (!cookies.SAPISID) throw new GoogleError('AUTH', `MergeSession не выдал cookie сессии (HTTP ${merge.status}, cookie: ${Object.keys(cookies).join(', ') || 'нет'})`);
+    if (!cookies.SAPISID) {
+      const what = `MergeSession не выдал cookie сессии, cookie: ${Object.keys(cookies).join(', ') || 'нет'}`;
+      if (merge.status === 429 || merge.status >= 500) throw loginError(merge.status, undefined, what, '');
+      throw new GoogleError('AUTH', `${what} (HTTP ${merge.status})`);
+    }
     this.log(`google: создана веб-сессия служебного аккаунта (cookie: ${Object.keys(cookies).length})`);
     return cookies;
   }

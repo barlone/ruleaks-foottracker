@@ -96,6 +96,7 @@ const en: Record<string, string> = {
   'Подтверждён в сервисах': 'Verified with services',
   'Адреса (A / AAAA)': 'Addresses (A / AAAA)',
   'Серверы имён (NS)': 'Name servers (NS)',
+  'узнать не удалось: сервер имён не ответил': 'could not find out: the name server did not answer',
   'реестр зоны не отвечает по RDAP (так у .ru, .рф, .su)': 'the zone registry does not answer RDAP (as with .ru, .рф, .su)',
   'Где серверы': 'Server locations',
   'нет публичных адресов': 'no public addresses',

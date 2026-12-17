@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import { AtSign, Building2, Database, FileWarning, Globe, KeyRound, Network, ScrollText, ShieldAlert, UserCheck } from 'lucide-react';
 import {
   EMAIL_DOMAIN_KINDS, EMAIL_PARTS, EMAILREP_FLAGS, HIBP_DATA_CLASSES, MAILBOX_REASONS, emailPartLabel, emailTypoFix,
-  type BreachDirectoryResult, type EmailDns, type EmailMailbox, type EmailIpGeo, type EmailPartId, type EmailRdap, type EmailRep, type EmailReport,
+  type BreachDirectoryResult, type EmailDns, type EmailDnsRecord, type EmailMailbox, type EmailIpGeo, type EmailPartId, type EmailRdap, type EmailRep, type EmailReport,
   type EmailSection, type EmailSites, type EmailWeb, type HibpBreach, type HunterDomain, type HunterEmail, type IntelxResult, type PasteDump,
 } from '@ft/shared';
 import { Card, CopyButton, Tag, WarnNote } from '../../components/ui.tsx';
@@ -321,6 +321,10 @@ const DMARC: Record<string, string> = { none: 'только наблюдение
 const SPF_ALL: Record<string, string> = { '-all': 'строго (-all)', '~all': 'мягко (~all)', '?all': 'нейтрально (?all)', '+all': 'разрешено всем (+all)' };
 
 function DomainView({ dns, rdap, ipgeo, compact }: { dns: EmailDns; rdap: EmailSection<EmailRdap | null>; ipgeo: EmailSection<EmailIpGeo[]>; compact: boolean }) {
+  // Пустое поле — «нет», если сервер имён ответил, и «не удалось узнать», если нет.
+  const empty = (...records: EmailDnsRecord[]) => (
+    records.some((r) => dns.failed.includes(r)) ? <span className="text-warn">{t('узнать не удалось: сервер имён не ответил')}</span> : <None>{t('нет')}</None>
+  );
   const policies = (
     <>
       <Row label="SPF">
@@ -332,13 +336,13 @@ function DomainView({ dns, rdap, ipgeo, compact }: { dns: EmailDns; rdap: EmailS
               <div className="flex flex-wrap gap-1.5">{dns.spfIncludes.map((i) => <Tag key={i.value} tone={i.service ? 'info' : 'dim'}><span title={i.value}>{i.service ? tx(i.service) : i.value}</span></Tag>)}</div>
             )}
           </div>
-        ) : <None>{t('нет')}</None>}
+        ) : empty('TXT')}
       </Row>
       <Row label="DMARC">
-        {dns.dmarc ? <div className="space-y-1"><div>{DMARC[dns.dmarcPolicy ?? 'none'] && t(DMARC[dns.dmarcPolicy ?? 'none']!)}</div><div className="break-all font-mono text-xs text-dim">{dns.dmarc}</div></div> : <None>{t('нет')}</None>}
+        {dns.dmarc ? <div className="space-y-1"><div>{DMARC[dns.dmarcPolicy ?? 'none'] && t(DMARC[dns.dmarcPolicy ?? 'none']!)}</div><div className="break-all font-mono text-xs text-dim">{dns.dmarc}</div></div> : empty('DMARC')}
       </Row>
       <Row label={t('Подделка писем')}>
-        {dns.spoofable ? <Tag tone="warn">{t('возможна: DMARC не применяется и SPF не строгий')}</Tag> : <Tag tone="dim">{t('затруднена')}</Tag>}
+        {dns.spoofable === null ? empty('TXT', 'DMARC') : dns.spoofable ? <Tag tone="warn">{t('возможна: DMARC не применяется и SPF не строгий')}</Tag> : <Tag tone="dim">{t('затруднена')}</Tag>}
       </Row>
     </>
   );
@@ -351,7 +355,7 @@ function DomainView({ dns, rdap, ipgeo, compact }: { dns: EmailDns; rdap: EmailS
             {dns.mx.map((m) => <div key={m.host} className="font-mono text-xs"><span className="mr-2 text-mute">{m.priority}</span>{m.host}</div>)}
             {dns.mailProvider && <Tag tone="info">{tx(dns.mailProvider)}</Tag>}
           </div>
-        ) : <None>{t('нет')}</None>}
+        ) : empty('MX')}
       </Row>
       {compact ? (
         <details className="py-1.5">
@@ -366,8 +370,8 @@ function DomainView({ dns, rdap, ipgeo, compact }: { dns: EmailDns; rdap: EmailS
               <div className="flex flex-wrap gap-1.5">{[...new Set(dns.verifications.map((v) => v.service))].map((s) => <Tag key={s} tone="info">{tx(s)}</Tag>)}</div>
             </Row>
           )}
-          <Row label={t('Адреса (A / AAAA)')}>{dns.a.length || dns.aaaa.length ? <span className="font-mono text-xs">{[...dns.a, ...dns.aaaa].join(', ')}</span> : <None>{t('нет')}</None>}</Row>
-          <Row label={t('Серверы имён (NS)')}>{dns.ns.length ? <span className="font-mono text-xs">{dns.ns.join(', ')}</span> : <None>{t('нет')}</None>}</Row>
+          <Row label={t('Адреса (A / AAAA)')}>{dns.a.length || dns.aaaa.length ? <span className="font-mono text-xs">{[...dns.a, ...dns.aaaa].join(', ')}</span> : empty('A', 'AAAA')}</Row>
+          <Row label={t('Серверы имён (NS)')}>{dns.ns.length ? <span className="font-mono text-xs">{dns.ns.join(', ')}</span> : empty('NS')}</Row>
           {rdap.status !== 'skipped' && (
             <Row label={t('Регистрация домена')}>
               {rdap.status === 'error' ? <span className="text-danger">{tx(rdap.error)}</span> : !rdap.data ? <None>{t('реестр зоны не отвечает по RDAP (так у .ru, .рф, .su)')}</None> : <RdapView rdap={rdap.data} />}

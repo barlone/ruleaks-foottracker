@@ -272,7 +272,7 @@ function MessageDialog({ recipients, onClose }: { recipients: { id: string; name
   });
   const body = text.trim();
   return (
-    <Dialog open onOpenChange={(v) => !v && !send.isPending && onClose(false)} title={t('Сообщение через бота')}>
+    <Dialog guard open onOpenChange={(v) => !v && !send.isPending && onClose(false)} title={t('Сообщение через бота')}>
       <div className="space-y-4">
         <div className="text-sm text-dim">
           <span className="text-text">{recipients.length} {tn(recipients.length, 'получатель|получателя|получателей')}:</span>{' '}

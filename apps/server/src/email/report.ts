@@ -9,11 +9,11 @@ import type { GoogleSession } from '../google/session.ts';
 import { checkEmailSite } from '../pages/check.ts';
 import { allEmailSites } from '../pages/email-sites.ts';
 import { breachDirectory, emailRep, hibpBreaches, intelx, psbdmp } from './breaches.ts';
-import { domainDns, hostIps } from './dns.ts';
-import { emailErrorText, type Ctx } from './http.ts';
+import { domainDns, ipTargets, mailHostsUnknown } from './dns.ts';
+import { EmailError, emailErrorText, type Ctx } from './http.ts';
 import { hunterDomain } from './hunterio.ts';
 import { checkMailbox } from './smtp.ts';
-import { ipGeo, type IpTarget } from './ipgeo.ts';
+import { ipGeo } from './ipgeo.ts';
 import { domainRdap } from './rdap.ts';
 import { webMentions } from './web.ts';
 
@@ -107,21 +107,14 @@ export async function huntEmail(report: EmailReport, opts: HuntOptions, signal: 
     // Есть ли ящик — спрашиваем почтовые серверы из DNS (MX).
     part('mailbox', async () => {
       await dns;
-      if (report.dns.status !== 'ok') throw new Error('нет данных DNS о почтовых серверах домена');
+      if (report.dns.status !== 'ok' || mailHostsUnknown(report.dns.data)) throw new EmailError('DNS', 'нет данных DNS о почтовых серверах домена');
       return checkMailbox(email, domain.domain, report.dns.data, { helo: e.smtp.helo, from: e.smtp.from, timeoutMs: e.timeoutMs, signal, log: opts.log });
     }),
     // Серверы домена: его адрес (A) и основной почтовый сервер (MX) — по данным DNS.
     part('ipgeo', async () => {
       await dns;
-      const d = report.dns.status === 'ok' ? report.dns.data : null;
-      const targets: IpTarget[] = [];
-      if (d?.a[0]) targets.push({ ip: d.a[0], role: 'domain', host: domain.domain });
-      const mx = d?.mx[0]?.host;
-      if (mx) {
-        const ip = (await hostIps(mx, ctx))[0];
-        if (ip && !targets.some((t) => t.ip === ip)) targets.push({ ip, role: 'mx', host: mx });
-      }
-      return ipGeo(targets, ctx);
+      if (report.dns.status !== 'ok') throw new EmailError('DNS', 'нет данных DNS об адресах домена');
+      return ipGeo(await ipTargets(domain.domain, report.dns.data, ctx), ctx);
     }),
     part('rdap', () => domainRdap(domain.domain, ctx)),
     part('google', async () => {

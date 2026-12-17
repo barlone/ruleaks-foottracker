@@ -290,34 +290,34 @@ export async function inlineServerMedia(deps: Deps, d: Dossier, opts: { imagesOn
   return { ...d, items, coverMediaUrl: (d.coverMediaUrl && inlined.get(d.coverMediaUrl)) || d.coverMediaUrl };
 }
 
+type MediaContent = { items: DossierItem[]; coverMediaUrl: string | null };
+
 /**
- * Импорт: встроенные медиафайлы больше лимита встраивания (в файле экспорта они лежат целиком) переносятся в
- * хранилище сервера. Если квоты нет, весь импорт откатывается.
+ * Импорт, до транзакции: встроенные медиафайлы больше лимита встраивания (в файле экспорта они лежат целиком)
+ * записываются в хранилище сервера. Досье может ещё не быть, поэтому файлы пока ничьи (dossierId — заглушка) и станут
+ * его файлами в транзакции (withStoredMedia + archiveStore.adopt); брошенные уберёт уборка непривязанных. Ответ —
+ * номер элемента → файл. Если квоты нет, импорта не будет.
  */
-export async function offloadDossierMedia<T extends { items: DossierItem[]; coverMediaUrl: string | null }>(
-  deps: Deps, ownerId: string, dossierId: string, content: T, staged: StoredMedia[],
-): Promise<T> {
+export async function offloadDossierMedia(deps: Deps, ownerId: string, content: MediaContent, staged: StoredMedia[]): Promise<Map<number, StoredMedia>> {
+  const dossierId = newId();
   // Снимки и миниатюры вне хранилища. Бюджет для них резервируется первым.
   const fixed = content.items.flatMap(i => i.type === 'media' ? (i.thumbUrl ? [i.thumbUrl] : []) : itemImages(i));
   if (fixed.some(url => mediaBytes(url) > MEDIA_FILE_MAX_BYTES)) throw new Conflict('MEDIA_TOO_LARGE');
   let left = DOSSIER_MEDIA_MAX_BYTES - fixed.reduce((n, url) => n + mediaBytes(url), 0);
   if (left < 0) throw new Conflict('MEDIA_QUOTA');
-  const moved = new Map<string, string>();
-  const items: DossierItem[] = [];
-  for (const i of content.items) {
+  const moved = new Map<number, StoredMedia>();
+  for (const [n, i] of content.items.entries()) {
     if (i.type !== 'media' || !isDataUrl(i.url) || mediaBytes(i.url) <= Math.min(left, MEDIA_FILE_MAX_BYTES)) {
       if (i.type === 'media') left -= mediaBytes(i.url);
-      items.push(i);
       continue;
     }
     const m = /^data:[^;,]*((?:;[^;,]*)*),/.exec(i.url);
     try {
       if (!m || !m[1]!.toLowerCase().includes(';base64')) throw new MediaRefused('TYPE');
       const bytes = Buffer.from(i.url.slice(m[0].length), 'base64');
-      const saved = await storeMedia(deps, ownerId, { dossierId, itemId: i.id }, Readable.from([bytes]), bytes.length);
+      const saved = await storeMedia(deps, ownerId, { dossierId }, Readable.from([bytes]), bytes.length);
       staged.push(saved);
-      moved.set(i.url, saved.url);
-      items.push({ ...i, url: saved.url, ...(saved.ext === 'pdf' ? { format: 'pdf' as const } : {}) });
+      moved.set(n, saved);
     } catch (e) {
       if (e instanceof StoreRefused || e instanceof StoreOff || e instanceof MediaRefused) throw new Conflict(e.message);
       throw e;
@@ -326,7 +326,21 @@ export async function offloadDossierMedia<T extends { items: DossierItem[]; cove
   if (content.coverMediaUrl && isDataUrl(content.coverMediaUrl) && !content.items.some(i => i.type === 'media' && i.url === content.coverMediaUrl)) {
     throw new Conflict('MEDIA_FILE_GONE');
   }
-  return { ...content, items, coverMediaUrl: (content.coverMediaUrl && moved.get(content.coverMediaUrl)) || content.coverMediaUrl };
+  return moved;
+}
+
+/** Содержимое досье, в котором вынесенные файлы (offloadDossierMedia) указаны адресами в этом досье. */
+export function withStoredMedia<T extends MediaContent>(dossierId: string, content: T, files: ReadonlyMap<number, StoredMedia>): T {
+  if (!files.size) return content;
+  let { coverMediaUrl } = content;
+  const items = content.items.map((i, n) => {
+    const f = files.get(n);
+    if (!f || i.type !== 'media') return i;
+    const url = serverMediaUrl(dossierId, f.id);
+    if (content.coverMediaUrl === i.url) coverMediaUrl = url;
+    return { ...i, url, ...(f.ext === 'pdf' ? { format: 'pdf' as const } : {}) };
+  });
+  return { ...content, items, coverMediaUrl };
 }
 
 /** Сначала закрыть доступ, освободить квоту только после успешного удаления файлов. */
@@ -366,11 +380,3 @@ export async function dropDossierStore(deps: Deps, dossierId: string, itemId?: s
 }
 
 export type { StoredArchiveFile };
-
-/** Новые файлы откатившейся транзакции не имеют строк учёта. */
-export async function discardImportFiles(ownerId: string, files: StoredMedia[]) {
-  for (const f of files) {
-    await rm(pathOf({ ownerId, id: f.id, format: f.ext }), { force: true })
-      .catch((e) => console.warn('import: cleanup failed', e));
-  }
-}

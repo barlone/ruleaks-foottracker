@@ -446,7 +446,7 @@ test('3.2, 3.3 FTX round trip, loss preview, zero quota and failed uploads never
   await applyPackage(d, viewer, pkg, plan);
   assert.equal((await d.archiveStore.usage(viewer)).used, bytes.length);
   const items = Array.from({ length: 6 }, (_, i) => ({ ...media, id: newId(), position: i, url: 'data:image/png;base64,' + Buffer.alloc(1024 ** 2).toString('base64') }));
-  await assert.rejects(offloadDossierMedia(d, owner, obj.id, { items, coverMediaUrl: null }, []), /STORE_DENIED/);
+  await assert.rejects(offloadDossierMedia(d, owner, { items, coverMediaUrl: null }, []), /STORE_DENIED/);
   await assert.rejects(readPackage(Buffer.alloc(MAX_IMPORT_BYTES + 1), ''), /FILE_TOO_LARGE/);
   const huge = { ...obj, items: Array.from({ length: 49 }, () => media) };
   await assert.rejects(exportDossier(d, owner, huge, req), /FILE_TOO_LARGE/);

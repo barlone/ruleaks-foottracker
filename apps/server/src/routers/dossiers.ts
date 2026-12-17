@@ -35,7 +35,11 @@ async function load(ctx: Ctx, id: string, action: Action): Promise<Dossier> {
   return d;
 }
 
-const withRole = (ctx: Ctx, d: Dossier) => ({ ...d, role: roleOf(ctx.user!.id, d)! });
+/** Кому ещё открыто досье, видит только владелец — как в расследованиях и списках. */
+const withRole = (ctx: Ctx, d: Dossier) => {
+  const role = roleOf(ctx.user!.id, d)!;
+  return { ...d, shares: role === 'owner' ? d.shares : [], role };
+};
 
 /**
  * Новые элементы досье: id, позиция за последней, время. Дубликаты (itemIdentity) имеющихся в досье или элементов

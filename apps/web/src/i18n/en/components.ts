@@ -97,6 +97,10 @@ const en: Record<string, string> = {
 
   // ui.tsx
   'Закрыть': 'Close',
+  'Закрыть без сохранения?': 'Close without saving?',
+  'Закрыть без сохранения? Введённое пропадёт.': 'Close without saving? What you entered will be lost.',
+  'Продолжить правку': 'Keep editing',
+  'Закрыть без сохранения': 'Close without saving',
   'Текст в Markdown…': 'Markdown text…',
   'В тексте есть разметка, которую редактор с кнопками не умеет сохранить (например, HTML). Чтобы ничего не потерялось, здесь он правится как Markdown.': 'The text has markup the editor with buttons cannot keep (HTML, for example). So that nothing is lost, it is edited here as Markdown.',
   'Редактор с кнопками не загрузился: вышла новая версия сайта. Текст можно ввести здесь; после обновления страницы редактор вернётся.': 'The editor with buttons did not load: a new version of the site is out. You can type the text here; the editor returns after the page is refreshed.',

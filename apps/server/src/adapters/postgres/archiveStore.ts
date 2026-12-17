@@ -178,6 +178,17 @@ export class PgArchiveStore implements ArchiveStoreRepo {
     if (r.rowCount !== 1) throw new Conflict('MEDIA_FILE_GONE');
   }
 
+  async adopt(id: string, ownerId: string, itemId: string, dossierId: string) {
+    const r = await this.db.query(
+      `UPDATE archive_store_files SET item_id = $3, dossier_id = $4
+       WHERE id = $1 AND owner_id = $2 AND kind = 'media' AND state = 'stored'
+         AND item_id IS NULL AND NOT pending_delete
+         AND EXISTS (SELECT 1 FROM dossier_items WHERE id = $3 AND dossier_id = $4 AND type = 'media')`,
+      [id, ownerId, itemId, dossierId],
+    );
+    if (r.rowCount !== 1) throw new Conflict('MEDIA_FILE_GONE');
+  }
+
   async markDeleting(ids: string[], before?: Date, reserved = false) {
     const r = await this.db.query<FileRow>(
       `UPDATE archive_store_files SET pending_delete = true WHERE id = ANY($1::uuid[])

@@ -1,6 +1,7 @@
 import { Resolver } from 'node:dns/promises';
-import type { EmailDns, EmailMx } from '@ft/shared';
+import type { EmailDns, EmailDnsRecord, EmailMx } from '@ft/shared';
 import { EmailError, type Ctx } from './http.ts';
+import type { IpTarget } from './ipgeo.ts';
 
 // Модуль dns MOSINT (v3/pkg/dns, библиотека dnsr): записи MX, A, AAAA, NS, TXT, CNAME домена почты — и почтовые
 // политики, которые EmailRep выводит из них же (spf_strict, dmarc_enforced, spoofable, primary_mx). Запросы идут
@@ -143,9 +144,12 @@ const match = (list: [RegExp, string][], s: string) => list.find(([re]) => re.te
 const MAX_TXT = 40;
 const MAX_TXT_LEN = 500;
 
-type Answer<T> = { value: T; nx: boolean };
+type Answer<T> = { value: T; nx: boolean; error?: NodeJS.ErrnoException };
 
-/** Запрос DNS: «нет таких записей» и «нет такого имени» — пустой ответ, остальное (таймаут, отказ) — ошибка. */
+/**
+ * Запрос DNS: «нет таких записей» и «нет такого имени» — пустой ответ. Остальное (таймаут, отказ) — тоже пустой, но с
+ * error: сервер имён, не ответивший про одну запись, не повод терять остальные.
+ */
 async function ask<T>(run: () => Promise<T>, empty: T): Promise<Answer<T>> {
   try {
     return { value: await run(), nx: false };
@@ -153,31 +157,31 @@ async function ask<T>(run: () => Promise<T>, empty: T): Promise<Answer<T>> {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'ENODATA' || code === 'ENONAME') return { value: empty, nx: false };
     if (code === 'ENOTFOUND' || code === 'NXDOMAIN') return { value: empty, nx: true };
-    throw e;
+    return { value: empty, nx: false, error: e as NodeJS.ErrnoException };
   }
 }
 
-export async function domainDns(domain: string, ctx: Ctx): Promise<EmailDns> {
-  const resolver = new Resolver({ timeout: Math.min(ctx.timeoutMs, 5000), tries: 2 });
+export type DnsResolver = Pick<Resolver, 'resolveMx' | 'resolve4' | 'resolve6' | 'resolveNs' | 'resolveTxt' | 'cancel'>;
+const newResolver = (ctx: Ctx): DnsResolver => new Resolver({ timeout: Math.min(ctx.timeoutMs, 5000), tries: 2 });
+
+export async function domainDns(domain: string, ctx: Ctx, resolver = newResolver(ctx)): Promise<EmailDns> {
   const stop = () => resolver.cancel();
   ctx.signal.addEventListener('abort', stop, { once: true });
   try {
-    const [mx, a, aaaa, ns, txt, dmarc, cname] = await Promise.all([
+    const [mx, a, aaaa, ns, txt, dmarc] = await Promise.all([
       ask(() => resolver.resolveMx(domain), [] as { exchange: string; priority: number }[]),
       ask(() => resolver.resolve4(domain), [] as string[]),
       ask(() => resolver.resolve6(domain), [] as string[]),
       ask(() => resolver.resolveNs(domain), [] as string[]),
       ask(() => resolver.resolveTxt(domain), [] as string[][]),
       ask(() => resolver.resolveTxt(`_dmarc.${domain}`), [] as string[][]),
-      ask(() => resolver.resolveCname(domain), [] as string[]),
     ]);
     if (ctx.signal.aborted) throw ctx.signal.reason as Error;
-    return analyze({ mx, a, aaaa, ns, txt, dmarc, cname });
-  } catch (e) {
-    if (ctx.signal.aborted) throw e;
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === 'ETIMEOUT') throw new EmailError('TIMEOUT', `DNS ${domain}: таймаут`);
-    throw new EmailError('NET', `DNS ${domain}: ${code ?? ''} ${(e as Error).message}`);
+    const r = { mx, a, aaaa, ns, txt, dmarc };
+    const all = Object.values(r);
+    // Ошибка — только когда не ответили ни на один запрос.
+    if (all.every((x) => x.error)) throw new EmailError('DNS', `DNS ${domain}: ${mx.error!.code ?? ''} ${mx.error!.message}`);
+    return analyze(r);
   } finally {
     ctx.signal.removeEventListener('abort', stop);
   }
@@ -185,7 +189,7 @@ export async function domainDns(domain: string, ctx: Ctx): Promise<EmailDns> {
 
 function analyze(r: {
   mx: Answer<{ exchange: string; priority: number }[]>; a: Answer<string[]>; aaaa: Answer<string[]>; ns: Answer<string[]>;
-  txt: Answer<string[][]>; dmarc: Answer<string[][]>; cname: Answer<string[]>;
+  txt: Answer<string[][]>; dmarc: Answer<string[][]>;
 }): EmailDns {
   const mxAll: EmailMx[] = r.mx.value
     .map((m) => ({ host: m.exchange.toLowerCase().replace(/\.$/, ''), priority: m.priority }))
@@ -211,7 +215,9 @@ function analyze(r: {
   const dmarcPolicy = dmarc ? ((p as EmailDns['dmarcPolicy']) ?? 'none') : null;
   // Подделку письма от имени домена получатели отсекают, если DMARC требует отклонять / помещать в карантин
   // или SPF строгий (-all). Иначе — «spoofable», как у EmailRep.
-  const spoofable = !(dmarcPolicy === 'quarantine' || dmarcPolicy === 'reject') && spfAll !== '-all';
+  // Одного из двух достаточно; не получено то, что могло бы это показать, — ответа нет.
+  const strict = dmarcPolicy === 'quarantine' || dmarcPolicy === 'reject' || spfAll === '-all';
+  const spoofable = strict ? false : r.txt.error || r.dmarc.error ? null : true;
 
   const verifications: EmailDns['verifications'] = [];
   for (const t of txt) {
@@ -219,8 +225,13 @@ function analyze(r: {
     if (service) verifications.push({ service, value: t.length > 120 ? `${t.slice(0, 120)}…` : t });
   }
 
-  const exists = !(r.mx.nx && r.a.nx && r.ns.nx && r.txt.nx);
+  // «Нет такого имени» говорят хотя бы раз, и ни один из полученных ответов этому не противоречит.
+  const answered = [r.mx, r.a, r.ns, r.txt].filter((x) => !x.error);
+  const exists = !(answered.length > 0 && answered.every((x) => x.nx));
+  const failed = ([['MX', r.mx], ['A', r.a], ['AAAA', r.aaaa], ['NS', r.ns], ['TXT', r.txt], ['DMARC', r.dmarc]] as const)
+    .flatMap(([name, x]): EmailDnsRecord[] => (x.error ? [name] : []));
   return {
+    failed,
     exists,
     mx,
     nullMx,
@@ -234,17 +245,32 @@ function analyze(r: {
     spfIncludes,
     dmarc,
     dmarcPolicy,
-    spoofable: exists && !nullMx && spoofable,
+    spoofable: exists && !nullMx ? spoofable : false,
     verifications,
   };
 }
 
-/** Адреса IPv4 почтового сервера (для геолокации). */
-export async function hostIps(host: string, ctx: Ctx): Promise<string[]> {
-  const resolver = new Resolver({ timeout: Math.min(ctx.timeoutMs, 5000), tries: 2 });
-  try {
-    return await resolver.resolve4(host);
-  } catch {
-    return [];
+/** Адреса IPv4 почтового сервера (для геолокации); null — узнать не удалось. */
+async function hostIps(host: string, resolver: DnsResolver): Promise<string[] | null> {
+  const r = await ask(() => resolver.resolve4(host), [] as string[]);
+  return r.error ? null : r.value;
+}
+
+/** Нельзя сказать, куда домен принимает почту: не получены MX, а без MX — и адрес самого домена. */
+export const mailHostsUnknown = (d: EmailDns) => d.failed.includes('MX') || (!d.nullMx && !d.mx.length && !d.a.length && d.failed.includes('A'));
+
+/** Серверы домена для геолокации: его адрес (A) и основной почтовый сервер (MX). Не узнать ни одного — ошибка DNS. */
+export async function ipTargets(domain: string, d: EmailDns, ctx: Ctx, resolver = newResolver(ctx)): Promise<IpTarget[]> {
+  const targets: IpTarget[] = [];
+  if (d.a[0]) targets.push({ ip: d.a[0], role: 'domain', host: domain });
+  let lost = d.failed.includes('A') || d.failed.includes('MX');
+  const mx = d.mx[0]?.host;
+  if (mx) {
+    const ips = await hostIps(mx, resolver);
+    if (!ips) lost = true;
+    const ip = ips?.[0];
+    if (ip && !targets.some((t) => t.ip === ip)) targets.push({ ip, role: 'mx', host: mx });
   }
+  if (!targets.length && lost) throw new EmailError('DNS', `DNS ${domain}: адреса серверов не получены`);
+  return targets;
 }

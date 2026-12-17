@@ -168,7 +168,7 @@ const en: Record<string, string> = {
   'у бесплатного почтового сервиса домен общий для всех': 'a free email service’s domain is shared by everyone',
   'домен одноразовых ящиков общий для всех': 'a disposable mailbox domain is shared by everyone',
   'не проверялось': 'not checked',
-  'нет данных DNS о почтовых серверах домена': 'no DNS data on the domain’s mail servers',
+  'Не удалось получить данные DNS домена — повторите поиск': 'Could not get the domain’s DNS data — repeat the search',
   'в очереди к Google': 'queued for Google',
   'Отменено': 'Cancelled',
   '{done} из {total}': '{done} of {total}',

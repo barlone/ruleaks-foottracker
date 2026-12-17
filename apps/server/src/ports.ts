@@ -328,6 +328,8 @@ export interface ArchiveStoreRepo {
   remove(ids: string[]): Promise<StoredArchiveFile[]>;
   /** Медиафайл привязан к элементу досье (элемент создан или сохранён с адресом этого файла). */
   attach(id: string, itemId: string, dossierId: string): Promise<void>;
+  /** Импорт: файл, записанный заранее (досье ещё не было), переходит к досье и его элементу. */
+  adopt(id: string, ownerId: string, itemId: string, dossierId: string): Promise<void>;
   markDeleting(ids: string[], before?: Date, reserved?: boolean): Promise<StoredArchiveFile[]>;
   pendingDeletes(): Promise<StoredArchiveFile[]>;
   /** Медиафайлы, так и не привязанные к элементу досье (окно закрыли после загрузки), созданные раньше before. */

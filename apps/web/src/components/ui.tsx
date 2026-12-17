@@ -4,7 +4,7 @@ import { Check, Copy, Trash2, X } from 'lucide-react';
 import { DELETE_GAP } from './uiConst.ts';
 import { copyText } from '../lib/clipboard.ts';
 import { t } from '../lib/i18n.ts';
-import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { forwardRef, useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type SyntheticEvent, type TextareaHTMLAttributes } from 'react';
 
 // Базовые компоненты в стилистике ruleaks.link: чёрный фон, мятный акцент, моноширинные подписи.
 
@@ -113,8 +113,12 @@ export function Tag({ children, tone = 'mint', className }: { children: ReactNod
   );
 }
 
+/**
+ * guard — в окне набирают текст: Esc, щелчок мимо и крестик после правок не закрывают его сразу, а спрашивают.
+ * Кнопки самого окна («Отмена», «Сохранить») меняют open напрямую и вопроса не вызывают.
+ */
 export function Dialog({
-  open, onOpenChange, title, children, wide, width, stacked,
+  open, onOpenChange, title, children, wide, width, stacked, guard,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -125,15 +129,34 @@ export function Dialog({
   width?: string;
   /** Поверх другого полноэкранного окна (просмотр скана — z-50). */
   stacked?: boolean;
+  guard?: boolean;
 }) {
+  /** Последнее поле, которое правили; null — в окне ничего не меняли. Сюда вернётся курсор, если правку продолжат. */
+  const edited = useRef<HTMLElement | null>(null);
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (open) return;
+    edited.current = null;
+    setAsking(false);
+  }, [open]);
+  const onEdit = guard
+    ? (e: SyntheticEvent) => { edited.current = (e.target as HTMLElement).closest<HTMLElement>('input, textarea, select, [contenteditable="true"]') ?? (e.target as HTMLElement); }
+    : undefined;
+  const change = (v: boolean) => {
+    if (v || !guard || !edited.current) return onOpenChange(v);
+    setAsking(true);
+  };
   return (
-    <RDialog.Root open={open} onOpenChange={onOpenChange}>
+    <RDialog.Root open={open} onOpenChange={change}>
       <RDialog.Portal>
         {/* Центрирование без transform: иначе position:fixed внутри диалога (подсказки редактора) считается от него. */}
         <RDialog.Overlay className={clsx('fixed inset-0 grid place-items-center overflow-auto bg-bg/70 p-4 backdrop-blur-sm', stacked ? 'z-[60]' : 'z-40')}>
           <RDialog.Content
             // Фокус ставят сами поля (autoFocus), а не первая кнопка диалога.
             onOpenAutoFocus={(e) => e.preventDefault()}
+            onInputCapture={onEdit}
+            onPasteCapture={onEdit}
+            onDropCapture={onEdit}
             className={clsx(
               'relative w-full animate-fade-up rounded-2xl border border-line bg-panel p-6 shadow-glow',
               width ?? (wide ? 'max-w-3xl' : 'max-w-lg'),
@@ -146,6 +169,15 @@ export function Dialog({
               </RDialog.Close>
             </div>
             <RDialog.Description className="sr-only">{typeof title === 'string' ? title : ''}</RDialog.Description>
+            {asking && (
+              <div role="alertdialog" aria-label={t('Закрыть без сохранения?')} className="sticky top-0 z-20 mb-5 space-y-3 rounded-lg border border-warn/40 bg-panel p-3 text-sm text-warn shadow-glow-sm">
+                <div>{t('Закрыть без сохранения? Введённое пропадёт.')}</div>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button type="button" size="sm" variant="danger" onClick={() => { setAsking(false); onOpenChange(false); }}>{t('Закрыть без сохранения')}</Button>
+                  <Button type="button" size="sm" autoFocus onClick={() => { setAsking(false); edited.current?.focus(); }}>{t('Продолжить правку')}</Button>
+                </div>
+              </div>
+            )}
             {children}
           </RDialog.Content>
         </RDialog.Overlay>

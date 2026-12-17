@@ -9,7 +9,7 @@ export interface Ctx {
   signal: AbortSignal;
 }
 
-export type EmailErrorCode = 'AUTH' | 'LIMIT' | 'TIMEOUT' | 'HTTP' | 'PARSE' | 'NET';
+export type EmailErrorCode = 'DNS' | 'AUTH' | 'LIMIT' | 'TIMEOUT' | 'HTTP' | 'PARSE' | 'NET';
 
 export class EmailError extends Error {
   readonly code: EmailErrorCode;
@@ -101,6 +101,7 @@ export async function statusError(res: Response, ctx: Ctx, what: string): Promis
 export function emailErrorText(e: unknown): string {
   if (!(e instanceof EmailError)) return 'Внутренняя ошибка проверки';
   switch (e.code) {
+    case 'DNS': return 'Не удалось получить данные DNS домена — повторите поиск';
     case 'AUTH': return 'Сервис не принял ключ API сайта — проверка недоступна, пока администратор не обновит ключ';
     case 'LIMIT': return 'Исчерпан лимит запросов к сервису — повторите позже';
     case 'TIMEOUT': return 'Сервис не ответил вовремя — повторите поиск';

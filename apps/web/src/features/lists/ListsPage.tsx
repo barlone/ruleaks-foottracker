@@ -144,7 +144,7 @@ function CreateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v:
     },
   });
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={t('Новый список')} wide>
+    <Dialog guard open={open} onOpenChange={onOpenChange} title={t('Новый список')} wide>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); create.mutate({ title, descriptionMd: desc }); }}>
         <Field label={t('Название')}><Input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
         <Field label={t('Описание')}><MarkdownEditor value={desc} onChange={setDesc} placeholder={t('Что это за список, откуда данные…')} /></Field>

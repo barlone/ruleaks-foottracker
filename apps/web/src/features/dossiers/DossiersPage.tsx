@@ -151,7 +151,7 @@ function CreateDossierDialog({ open, onOpenChange }: { open: boolean; onOpenChan
     },
   });
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} title={t('Новое досье')}>
+    <Dialog guard open={open} onOpenChange={onOpenChange} title={t('Новое досье')}>
       <form
         className="space-y-4"
         onSubmit={(e) => {

@@ -219,7 +219,8 @@ export function pgAtomic(pool: Db): Deps['atomic'] {
         if (scope.kind === 'item') {
           await c.query('SELECT id FROM dossiers WHERE id = $1 FOR UPDATE', [scope.id]);
         } else {
-          await c.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [scope.ownerId]);
+          // NO KEY: внешние ключи параллельных записей ссылаются на этого пользователя и импорта не ждут.
+          await c.query('SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE', [scope.ownerId]);
           await c.query('SELECT id FROM dossiers WHERE owner_id = $1 AND uid = ANY($2::uuid[]) ORDER BY id FOR UPDATE', [scope.ownerId, scope.dossiers]);
           await c.query('SELECT id FROM investigations WHERE owner_id = $1 AND uid = ANY($2::uuid[]) ORDER BY id FOR UPDATE', [scope.ownerId, scope.investigations]);
           d.uploads = new PgUploads(c);

@@ -11,7 +11,7 @@ import { CommitUnknown } from '../adapters/postgres/db.ts';
 import { Conflict, VersionConflict, type StoredArchiveFile, type Deps, type DossierContent, type InvestigationContent } from '../ports.ts';
 import { ImportError, MAX_UNPACKED, type ExportPackage } from './read.ts';
 import { keepDossier, keepInvestigation, lostArchives } from './merge.ts';
-import { discardImportFiles, finishDeletes, offloadDossierMedia, type StoredMedia } from '../archive/store.ts';
+import { dropStored, finishDeletes, offloadDossierMedia, withStoredMedia, type StoredMedia } from '../archive/store.ts';
 
 // Импорт файла экспорта в базу от имени пользователя. Объекты сопоставляются по сквозному uid среди живых объектов
 // импортирующего: нашёлся — содержимое перезаписывается целиком (видимость и доступы прежние), нет — создаётся
@@ -117,10 +117,13 @@ export async function applyPackage(deps: Deps, userId: string, pkg: ExportPackag
   };
   let result: Awaited<ReturnType<typeof writePackage>>;
   try {
+    // Устаревший план — отказ сразу, до записи файлов; окончательная сверка — в транзакции.
+    if (versions(await matches(deps, userId, pkg)) !== plan.versions) throw new VersionConflict(0);
+    const media = await storePackageMedia(deps, userId, pkg, staged);
     result = await deps.atomic(scope, async (tx) => {
       const m = await matches(tx, userId, pkg);
       if (versions(m) !== plan.versions) throw new VersionConflict(0);
-      const receipt = await writePackage(tx, userId, pkg, m, staged, gone);
+      const receipt = await writePackage(tx, userId, pkg, m, media, gone);
       if (uploadId) {
         if (!tx.uploads) throw new Error('Missing transactional uploads');
         await tx.uploads.complete(userId, uploadId, plan.versions, receipt);
@@ -129,15 +132,31 @@ export async function applyPackage(deps: Deps, userId: string, pkg: ExportPackag
     });
   } catch (e) {
     // При неопределённом исходе нельзя удалять файлы потенциально успешного импорта.
-    if (!(e instanceof CommitUnknown)) await discardImportFiles(userId, staged);
+    if (!(e instanceof CommitUnknown)) {
+      await dropStored(deps, staged.map((f) => f.id)).catch((err) => console.warn('import: cleanup failed', err));
+    }
     throw e;
   }
   await finishDeletes(deps, gone);
   return result;
 }
 
+/**
+ * Большие медиафайлы пакета — в хранилище сервера до транзакции: внутри неё блокировка хранилища держалась бы до конца
+ * импорта, и все остальные сохранения файлов ждали бы её. Ключ — досье в файле.
+ */
+async function storePackageMedia(deps: Deps, userId: string, pkg: ExportPackage, staged: StoredMedia[]) {
+  const conv = new Converter(pkg);
+  for (const d of pkg.dossiers) conv.dossierIds.set(d.key, newId());
+  const out = new Map<string, Map<number, StoredMedia>>();
+  for (const d of pkg.dossiers) {
+    if (d.cover || d.items.some((i) => i.type === 'media' || i.type === 'link')) out.set(d.key, await offloadDossierMedia(deps, userId, conv.dossier(d), staged));
+  }
+  return out;
+}
+
 async function writePackage(
-  deps: Deps, userId: string, pkg: ExportPackage, m: Matches, staged: StoredMedia[], gone: StoredArchiveFile[],
+  deps: Deps, userId: string, pkg: ExportPackage, m: Matches, media: Map<string, Map<number, StoredMedia>>, gone: StoredArchiveFile[],
 ): Promise<{ type: 'dossier' | 'investigation'; id: string }> {
   const conv = new Converter(pkg);
 
@@ -190,7 +209,6 @@ async function writePackage(
     const dossierId = conv.dossierIds.get(d.key)!;
     const { tags, ...fromFile } = conv.dossier(d);
     let converted = fromFile;
-    // Большие медиафайлы из файла — в хранилище сервера (если у импортирующего есть квота), а не в базу.
     // Только файлы прежних элементов, без незаконченных загрузок и параллельных сохранений.
     if (overwritten.has(dossierId)) {
       const previous = await deps.dossiers.get(dossierId);
@@ -205,8 +223,10 @@ async function writePackage(
       const own = new Set((await deps.archiveStore.byDossier(dossierId)).filter((f) => f.itemId).map((f) => f.id));
       if (ids.length) gone.push(...await deps.archiveStore.markDeleting(ids.filter((id) => own.has(id))));
     }
-    const content = await offloadDossierMedia(deps, userId, dossierId, converted, staged);
+    const files = media.get(d.key) ?? new Map<number, StoredMedia>();
+    const content = withStoredMedia(dossierId, converted, files);
     await deps.dossiers.replaceContent(dossierId, { ...content, tagIds: await tagIds(tags) }, userId);
+    for (const [n, f] of files) await deps.archiveStore.adopt(f.id, userId, content.items[n]!.id, dossierId);
   }
 
   // Связи между персонами файла: у перезаписанных досье прежние заменяются файловыми.

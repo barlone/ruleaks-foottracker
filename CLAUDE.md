@@ -660,6 +660,19 @@ shows the window for the promise, `p.set()` moves the bar, `p.signal` goes into 
 (`isCancelled(e)` — don't toast it). Used by `ExportDialog` (file/PDF), `ImportDialog` (upload chunks are determinate,
 inspect/commit indeterminate; commit is not cancellable) and `TgPdfDialog`.
 
+### Planned stop
+
+`service-stop.sh` / `service-restart.sh` first run `tools/announce-stop.ts [sec = 15]`: a request to
+`POST /internal/announce-stop` signed with the cookie secret (nginx does not proxy `/internal/`), then they wait and stop the
+service (`now` as the argument skips it, Ctrl+C cancels both; a failed announcement never blocks the stop).
+`apps/server/src/maintenance.ts` holds the state and the tabs' SSE streams: `/trpc/app.events` (session needed; `state`,
+`ping` every 20 s, `bye` from `preClose`, which also ends the streams so they do not hold `closeHttp`) and the public
+`/trpc/app.status` — under `/trpc/` on purpose, no proxy needs a new rule. Web: `lib/maintenance.ts` `useMaintenanceWatch`
+(in `Root`) + `components/Maintenance.tsx` — countdown over everything (minimizes to a strip), then «Приложение обновляется…»
+with the page `inert` until the server answers: same commit → queries are refetched and the page stays, another commit →
+reload (a dirty graph first gets up to 10 s to save). Two 5xx probes in a row show the same screen without an announcement;
+no connection at all does not (it is the user's network). Sessions survive. ARCHITECTURE.md §9.2.
+
 ### Long tasks
 
 Hours-long operations live in a queue in the site DB, not in server memory (ARCHITECTURE.md §5.7): table `tasks`

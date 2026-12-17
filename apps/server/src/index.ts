@@ -10,6 +10,7 @@ import { appRouter, type AppRouter } from './router.ts';
 import { registerScanFiles } from './scan-files.ts';
 import { registerUserFiles } from './user-files.ts';
 import { registerVkPhotoFiles } from './vk-photo-files.ts';
+import { registerMaintenance } from './maintenance.ts';
 import { registerSameOriginGuard } from './same-origin.ts';
 import { registerArchiveFiles } from './archive-files.ts';
 import { closeHttp, shutdown } from './shutdown.ts';
@@ -87,6 +88,8 @@ app.addHook('onError', async (req, _reply, error) => {
   alert(`http:${route}`, `Ошибка маршрута ${route}: ${errorLine(error)}`);
 });
 
+// Поток событий для вкладок и объявление об остановке — как можно раньше прочих маршрутов: от них не зависит.
+registerMaintenance(app, deps);
 await registerGeoFiles(app, deps);
 registerScanFiles(app, deps);
 registerUserFiles(app, deps);

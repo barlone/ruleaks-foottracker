@@ -13,6 +13,7 @@ import { applyTheme } from '../lib/theme.ts';
 import { isLangReady, LANGS, loadLang, setLang, storedLang, t, tx } from '../lib/i18n.ts';
 import { LoginPage } from './LoginPage.tsx';
 import { Button, Dialog, Field, Segmented, Spinner } from './ui.tsx';
+import { Maintenance } from './Maintenance.tsx';
 import { WorkersDialog } from './Workers.tsx';
 
 // feature — раздел есть только если включён в config.ini (geo — [config] geo-search, pages — [config] pages-search,
@@ -85,7 +86,12 @@ export function Root() {
       </div>
     );
   }
-  return <Shell key={lang} />;
+  return (
+    <>
+      <Shell key={lang} />
+      <Maintenance userId={identity} failed={me.isError} />
+    </>
+  );
 }
 
 function Shell() {

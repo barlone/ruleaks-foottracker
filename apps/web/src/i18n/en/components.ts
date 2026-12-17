@@ -297,6 +297,15 @@ const en: Record<string, string> = {
   'Это не похоже на токен — нужен UUID вида xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx': 'This does not look like a token — a UUID like xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx is needed',
   'Вход в учётную запись': 'Logging in to the account',
   'Если это не вы или ссылку прислал кто-то другой — закройте страницу.': 'If this is not you, or someone else sent you the link, close this page.',
+  // Maintenance.tsx
+  'Приложение приостановится для обновления': 'The app is about to pause for an update',
+  'Через {n} секунду сервис приостановится.|Через {n} секунды сервис приостановится.|Через {n} секунд сервис приостановится.': 'The service will pause in {n} second.|The service will pause in {n} seconds.',
+  'Сохраните или отмените последние изменения и приостановите работу: несохранённое пропадёт. Входить заново не понадобится.': 'Save or undo your latest changes and pause your work: anything unsaved will be lost. You will not need to log in again.',
+  'Идущие поиски личных страниц, Google и Email прервутся, «Поиск списком» продолжится сам.': 'Running personal-page, Google and Email searches will be interrupted; “List search” will resume by itself.',
+  'Свернуть и завершить работу': 'Minimize and finish up',
+  'Обновление через {n} с — сохраните изменения': 'Update in {n} s — save your changes',
+  'Приложение обновляется, подождите немного...': 'The app is being updated, please wait a moment...',
+  'Страница откроется сама, как только обновление закончится.': 'The page will open by itself as soon as the update is finished.',
 };
 
 export default en;

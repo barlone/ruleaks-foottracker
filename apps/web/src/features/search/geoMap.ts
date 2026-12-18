@@ -71,7 +71,21 @@ export function buildStyle(cfg: GeoConfig, theme: Theme): StyleSpecification {
 }
 
 /** Карта без поворота и наклона (для выбора и просмотра точек они не нужны и только путают), с зумом и масштабной линейкой. */
-export function createMap(container: HTMLElement, cfg: GeoConfig, theme: Theme, center: [number, number], zoom: number): maplibregl.Map {
+/**
+ * null — карту создать не удалось: браузер не даёт WebGL2 (выключено аппаратное ускорение, удалённый рабочий стол,
+ * старая видеокарта). MapLibre в этом случае бросает исключение — без перехвата оно роняло всю страницу.
+ */
+export function createMap(container: HTMLElement, cfg: GeoConfig, theme: Theme, center: [number, number], zoom: number): maplibregl.Map | null {
+  try {
+    return makeMap(container, cfg, theme, center, zoom);
+  } catch (e) {
+    console.warn('карта не создана:', e); // i18n-ignore
+    container.replaceChildren();
+    return null;
+  }
+}
+
+function makeMap(container: HTMLElement, cfg: GeoConfig, theme: Theme, center: [number, number], zoom: number): maplibregl.Map {
   const map = new maplibregl.Map({
     container,
     style: buildStyle(cfg, theme),

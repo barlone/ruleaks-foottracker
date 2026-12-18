@@ -292,6 +292,10 @@ const en: Record<string, string> = {
   'Перейти по ссылке': 'Open the link',
   'Сведения об IP-адресе (ipgeolocation.io)': 'IP address details (ipgeolocation.io)',
   'Открыть профиль в Telegram': 'Open profile in Telegram',
+  // MapUnavailable.tsx
+  'Карту показать не удалось: браузер не даёт доступ к WebGL.': 'The map could not be shown: the browser gives no access to WebGL.',
+  'Включите аппаратное ускорение в настройках браузера и перезапустите его или откройте сайт в другом браузере.': 'Turn on hardware acceleration in the browser settings and restart it, or open the site in another browser.',
+  'Искать можно и без карты: введите координаты и радиус в поля.': 'You can search without the map: type the coordinates and the radius into the fields.',
 };
 
 export default en;

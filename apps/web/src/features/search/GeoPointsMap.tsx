@@ -5,6 +5,7 @@ import type { FeatureCollection } from 'geojson';
 import { t } from '../../lib/i18n.ts';
 import { useStore } from '../../lib/store.ts';
 import { cssColor, theme as themeStore } from '../../lib/theme.ts';
+import { MapUnavailable } from './MapUnavailable.tsx';
 import { EMPTY, boundsOf, circle, createMap, type GeoConfig } from './geoMap.ts';
 
 /** Найденная геоточка: координаты, необязательный радиус и строки для подписи (значение, утечка, «Прочее»). */
@@ -22,6 +23,8 @@ export function GeoPointsMap({ config, points, className }: { config: GeoConfig;
   const mapRef = useRef<maplibregl.Map | null>(null);
   const pointsRef = useRef(points);
   const [ready, setReady] = useState(false);
+  /** Браузер не смог нарисовать карту: вместо неё — пояснение, остальная страница работает. */
+  const [failed, setFailed] = useState(false);
   const theme = useStore(themeStore);
 
   useEffect(() => {
@@ -30,6 +33,10 @@ export function GeoPointsMap({ config, points, className }: { config: GeoConfig;
 
   useEffect(() => {
     const map = createMap(box.current!, config, theme, [37.6173, 55.7558], 3);
+    if (!map) {
+      setFailed(true);
+      return;
+    }
     const popup = new maplibregl.Popup({ closeButton: false, maxWidth: '320px', className: 'ft-geo-popup' });
     const accent = cssColor('--color-mint');
     const ink = cssColor('--color-mint-ink');
@@ -90,5 +97,10 @@ export function GeoPointsMap({ config, points, className }: { config: GeoConfig;
     if (b) map.fitBounds(b, { padding: 40, maxZoom: 14, animate: false });
   }, [ready, points]);
 
-  return <div ref={box} className={className} />;
+  return (
+    <div className="relative">
+      <div ref={box} className={className} />
+      {failed && <MapUnavailable />}
+    </div>
+  );
 }

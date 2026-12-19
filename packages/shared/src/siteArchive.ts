@@ -240,7 +240,7 @@ export interface WaczMetaView {
   extra: Array<{ key: string; value: string }>;
   /**
    * Файлы по списку datapackage.json: check — есть ли такой элемент в ZIP и совпадает ли размер (ok / missing / size).
-   * Содержимое (sha256) не пересчитывается — это потребовало бы прочитать архив целиком.
+   * Содержимое (sha256) здесь не пересчитывается — это чтение архива целиком, отдельная проверка (WaczVerifyView).
    */
   resources: Array<{ path: string; bytes: number | null; hash: string | null; check: 'ok' | 'missing' | 'size' }>;
   /** Элементов в ZIP и размер файла. */
@@ -275,3 +275,23 @@ export interface WaczMetaView {
 export const WACZ_META_RAW_MAX = 64 * 1024;
 /** Сколько страниц архива показывать в окне сведений. */
 export const WACZ_META_PAGES_MAX = 200;
+
+/**
+ * Проверка sha256 файлов WACZ (siteArchive.waczVerify): каждый файл из resources в datapackage.json читается целиком
+ * и его sha256 сверяется с записанным — шаг 1 проверки по спецификации WACZ Signing and Verification. Идёт фоном,
+ * страница опрашивает состояние.
+ */
+export interface WaczVerifyView {
+  id: string;
+  state: 'running' | 'done' | 'failed';
+  /** Прочитано байт из total (сжатые размеры проверяемых файлов). */
+  bytes: number;
+  total: number;
+  /** Код ошибки (WACZ_NOT_WACZ, ARCHIVE_FILE_GONE, DRIVE_LINK_*, ARCHIVE_CANCELLED…), только при failed. */
+  error: string | null;
+  /**
+   * По файлам из resources, в их порядке: ok — sha256 совпал, bad — не совпал (или файл обрывается), missing — нет в
+   * архиве, skipped — хеш не записан или не sha256. Пусто, пока проверка идёт.
+   */
+  files: Array<{ path: string; result: 'ok' | 'bad' | 'missing' | 'skipped' }>;
+}

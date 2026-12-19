@@ -2,7 +2,7 @@ import { assertPublic } from '../pages/outbound.ts';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
-  ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, parsePublicDriveLink, type ArchiveChannelView, type DriveStatusView, type WaczAttachView, type WaczMetaView,
+  ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, parsePublicDriveLink, type ArchiveChannelView, type DriveStatusView, type WaczAttachView, type WaczMetaView, type WaczVerifyView,
 } from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig } from '../config.ts';
@@ -12,10 +12,11 @@ import {
 } from '../archive/jobs.ts';
 import { cancelDriveLinkAttach, driveLinkAttachJob, startDriveLinkAttach } from '../archive/attach.ts';
 import { playerToken, playerUrl } from '../archive/player.ts';
-import { openRecordFile } from '../archive/recordFile.ts';
+import { openRecordFile, type RecordFile } from '../archive/recordFile.ts';
+import { VerifyBusy, cancelWaczVerify, startWaczVerify, waczVerifyJob } from '../archive/verify.ts';
 import { WaczRefused, rangeSource, readWaczMeta } from '../archive/wacz.ts';
 import { DriveLinkError } from '../archive/driveLink.ts';
-import { DriveError } from '../ports.ts';
+import { DriveError, type Deps } from '../ports.ts';
 import { SaveFailed, driveIdsOf, storeIdsOf } from '../archive/save.ts';
 import { dropStored, storeView } from '../archive/store.ts';
 import { activeProcedure, authedProcedure, router } from '../trpc.ts';
@@ -31,6 +32,20 @@ const sa = appConfig.siteArchive;
 const metaCache = new Map<string, WaczMetaView>();
 const META_CACHE_MAX = 200;
 const Id = z.string().min(1).max(64);
+
+const ArchiveRef = z.object({ dossierId: Id, itemId: Id, archiveId: Id });
+
+/** WACZ сохранённого архива ссылки для читателя досье; нет прав, записи или файла — NOT_FOUND. */
+async function waczOf(deps: Deps, userId: string, input: z.infer<typeof ArchiveRef>): Promise<RecordFile> {
+  const d = await deps.dossiers.get(input.dossierId);
+  if (!d || !can(userId, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
+  const item = d.items.find((i) => i.id === input.itemId);
+  const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
+  if (!record) throw new TRPCError({ code: 'NOT_FOUND' });
+  const file = await openRecordFile(deps, record, { dossierId: d.id, itemId: input.itemId }, 'wacz');
+  if (typeof file === 'string') throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_FILE_GONE' });
+  return file;
+}
 /** Канал выхода службы (channels); не указан — канал службы по умолчанию. */
 const Channel = z.string().regex(ARCHIVE_CHANNEL_NAME).optional();
 
@@ -226,15 +241,9 @@ export const siteArchiveRouter = router({
    * досье. Файл читается кусками с Range (archive/wacz.ts), откуда бы он ни хранился.
    */
   waczMeta: authedProcedure
-    .input(z.object({ dossierId: Id, itemId: Id, archiveId: Id }))
+    .input(ArchiveRef)
     .query(({ ctx, input }) => enabled(async (): Promise<WaczMetaView> => {
-      const d = await ctx.deps.dossiers.get(input.dossierId);
-      if (!d || !can(ctx.user.id, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
-      const item = d.items.find((i) => i.id === input.itemId);
-      const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
-      if (!record) throw new TRPCError({ code: 'NOT_FOUND' });
-      const file = await openRecordFile(ctx.deps, record, { dossierId: d.id, itemId: input.itemId }, 'wacz');
-      if (typeof file === 'string') throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_FILE_GONE' });
+      const file = await waczOf(ctx.deps, ctx.user.id, input);
       const cached = metaCache.get(file.sha256);
       if (cached) return cached;
       try {
@@ -250,6 +259,33 @@ export const siteArchiveRouter = router({
         if (e instanceof DriveError) throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_FILE_GONE', cause: e });
         throw e;
       }
+    })),
+
+  /**
+   * Проверка sha256 файлов WACZ (resources из datapackage.json) — любому, кто читает досье. Архив читается целиком,
+   * поэтому фоном (archive/verify.ts): ответ — состояние, дальше waczVerifyJob.
+   */
+  waczVerify: authedProcedure
+    .input(ArchiveRef)
+    .mutation(({ ctx, input }) => enabled(async (): Promise<WaczVerifyView> => {
+      const file = await waczOf(ctx.deps, ctx.user.id, input);
+      try {
+        return startWaczVerify(ctx.user.id, input.archiveId, file);
+      } catch (e) {
+        if (e instanceof VerifyBusy) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: e.message });
+        throw e;
+      }
+    })),
+
+  waczVerifyJob: authedProcedure
+    .input(z.object({ id: Id }))
+    .query(({ ctx, input }) => enabled(() => waczVerifyJob(ctx.user.id, input.id))),
+
+  waczVerifyCancel: authedProcedure
+    .input(z.object({ id: Id }))
+    .mutation(({ ctx, input }) => enabled(() => {
+      cancelWaczVerify(ctx.user.id, input.id);
+      return true;
     })),
 
   removeSaved: activeProcedure

@@ -800,7 +800,10 @@ the dossier): `readWaczMeta` reads `datapackage.json`, `datapackage-digest.json`
 storages, also used by the player), cached by the file's sha256. The signature is checked like ArchiveWeb.page /
 authsign make it: ECDSA P-384 over SHA-256 of the `hash` string, signature r‖s base64, key SPKI DER — it proves only
 that `datapackage.json` is unchanged since signing with that (anonymous, browser-made) key; resources are checked by
-presence and size, not re-hashed. Shown as text, never as links (foreign data).
+presence and size. «Проверить sha256 файлов» (`siteArchive.waczVerify` / `waczVerifyJob` / `waczVerifyCancel`,
+`archive/verify.ts`, in-memory jobs, result cached by archive id + file sha256) streams every resource
+(`verifyWaczResources`, `ZipSource.stream`) and compares its sha256 with `datapackage.json` — step 1 of the
+wacz-auth spec; the whole archive is read, from Drive too. Shown as text, never as links (foreign data).
 Tests: `apps/server/tests/wacz.test.ts` (a local fake server stands in for Google — `setPublicDriveBase`).
 Archives are not in `.ftx` export or the PDF report.
 

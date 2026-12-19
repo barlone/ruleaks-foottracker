@@ -1,7 +1,9 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { open } from 'node:fs/promises';
-import { inflateRawSync } from 'node:zlib';
-import { WACZ_META_PAGES_MAX, WACZ_META_RAW_MAX, type WaczMetaView } from '@ft/shared';
+import { Transform, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createInflateRaw, inflateRawSync } from 'node:zlib';
+import { WACZ_META_PAGES_MAX, WACZ_META_RAW_MAX, type WaczMetaView, type WaczVerifyView } from '@ft/shared';
 
 // WACZ (ZIP с datapackage.json и записями WARC в archive/) — проверка подключаемого готового архива и чтение его
 // метаданных для окна «Сведения об архиве». Файл читается выборочно (конец — каталог ZIP, затем нужные элементы),
@@ -30,6 +32,8 @@ export interface WaczInfo {
 export interface ZipSource {
   size: number;
   read(pos: number, len: number): Promise<Buffer>;
+  /** Кусок [start, end] потоком — для чтения файлов архива целиком (проверка sha256). */
+  stream(start: number, end: number): Promise<NodeJS.ReadableStream>;
 }
 
 const EOCD = 0x06054b50;
@@ -61,6 +65,7 @@ function withTail(src: ZipSource, tailStart: number, tail: Buffer): ZipSource {
     read: (pos, len) => (pos >= tailStart && pos + len <= tailStart + tail.length
       ? Promise.resolve(tail.subarray(pos - tailStart, pos - tailStart + len))
       : src.read(pos, len)),
+    stream: (start, end) => src.stream(start, end),
   };
 }
 
@@ -222,6 +227,7 @@ async function withFile<T>(path: string, fn: (src: ZipSource) => Promise<T>): Pr
         if (bytesRead !== len) throw new WaczRefused('файл обрывается');
         return buf;
       },
+      stream: async (start, end) => fh.createReadStream({ start, end, autoClose: false }),
     });
   } finally {
     await fh.close();
@@ -249,6 +255,7 @@ export function inspectWacz(path: string): Promise<WaczInfo> {
 export function rangeSource(size: number, openRange: (r: { start: number; end: number }) => Promise<NodeJS.ReadableStream>): ZipSource {
   return {
     size,
+    stream: (start, end) => openRange({ start, end }),
     async read(pos, len) {
       if (len === 0) return Buffer.alloc(0);
       const body = await openRange({ start: pos, end: pos + len - 1 });
@@ -369,4 +376,77 @@ export async function readWaczMeta(src0: ZipSource): Promise<WaczMetaView> {
 /** Метаданные WACZ из файла на диске (тесты). */
 export function readWaczMetaFile(path: string): Promise<WaczMetaView> {
   return withFile(path, readWaczMeta);
+}
+
+/** Где в файле лежат данные элемента ZIP (после локального заголовка). */
+async function dataStart(src: ZipSource, e: Entry): Promise<number> {
+  if (e.offset + 30 > src.size) throw new WaczRefused('элемент ZIP повреждён');
+  const head = await src.read(e.offset, 30);
+  if (head.readUInt32LE(0) !== LFH) throw new WaczRefused('элемент ZIP повреждён');
+  const at = e.offset + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
+  if (at + e.compressed > src.size) throw new WaczRefused('элемент ZIP повреждён');
+  return at;
+}
+
+/** sha256 содержимого элемента (распакованного) потоком; прочитано меньше, чем записано в каталоге, — null. */
+async function entrySha256(src: ZipSource, e: Entry, onBytes: (n: number) => void, signal: AbortSignal): Promise<string | null> {
+  const hash = createHash('sha256');
+  if (!e.compressed) return e.size ? null : hash.digest('hex');
+  if (e.method !== 0 && e.method !== 8) return null;
+  const at = await dataStart(src, e);
+  let read = 0;
+  let out = 0;
+  const count = new Transform({
+    transform(c: Buffer, _enc, cb) {
+      // Источник может отдать больше (ответ без Range) — лишнее не берётся.
+      const take = c.subarray(0, Math.max(0, e.compressed - read));
+      read += take.length;
+      onBytes(take.length);
+      cb(null, take);
+    },
+  });
+  const sink = new Writable({
+    write(c: Buffer, _enc, cb) {
+      out += c.length;
+      hash.update(c);
+      cb();
+    },
+  });
+  const body = await src.stream(at, at + e.compressed - 1);
+  try {
+    if (e.method === 8) await pipeline(body, count, createInflateRaw(), sink, { signal });
+    else await pipeline(body, count, sink, { signal });
+  } catch (err) {
+    if (signal.aborted) throw err;
+    // Не распаковывается или поток оборвался — содержимое не то, что записано.
+    return null;
+  }
+  return read === e.compressed && out === e.size ? hash.digest('hex') : null;
+}
+
+/**
+ * Проверка sha256 файлов из resources datapackage.json: каждый читается целиком (у элемента ZIP — потоком по его
+ * куску файла). onTotal — сколько байт предстоит прочитать, onBytes — прочитано ещё n. Не WACZ — WaczRefused.
+ */
+export async function verifyWaczResources(
+  src0: ZipSource, signal: AbortSignal, onTotal: (total: number) => void, onBytes: (n: number) => void,
+): Promise<WaczVerifyView['files']> {
+  const { src, entries, pkg } = await openWacz(src0);
+  const byName = new Map(entries.map((e) => [e.name, e]));
+  const list = (Array.isArray(pkg.resources) ? pkg.resources : []).slice(0, 1000).flatMap((r) => {
+    if (!r || typeof r !== 'object') return [];
+    const o = r as Record<string, unknown>;
+    const path = str(o.path, 1000);
+    if (!path) return [];
+    const m = typeof o.hash === 'string' ? /^sha256:([0-9a-f]{64})$/i.exec(o.hash) : null;
+    return [{ path, want: m ? m[1]!.toLowerCase() : null, entry: byName.get(path) }];
+  });
+  onTotal(list.reduce((n, x) => n + (x.want && x.entry ? x.entry.compressed : 0), 0));
+  const files: WaczVerifyView['files'] = [];
+  for (const x of list) {
+    if (!x.entry) files.push({ path: x.path, result: 'missing' });
+    else if (!x.want) files.push({ path: x.path, result: 'skipped' });
+    else files.push({ path: x.path, result: (await entrySha256(src, x.entry, onBytes, signal)) === x.want ? 'ok' : 'bad' });
+  }
+  return files;
 }

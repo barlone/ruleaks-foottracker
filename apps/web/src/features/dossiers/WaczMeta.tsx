@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-react';
-import type { WaczMetaView } from '@ft/shared';
-import { CopyButton, Dialog, Segmented, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
+import { FileCheck2, ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-react';
+import type { WaczMetaView, WaczVerifyView } from '@ft/shared';
+import { Button, CopyButton, Dialog, Segmented, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
+import { codeText } from '../../lib/errors.ts';
+import { useWaczVerify } from './siteArchive.ts';
 import { errorText } from '../../lib/errors.ts';
 import { fmtBytes, fmtDate } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
@@ -62,14 +64,24 @@ function Signature({ digest }: { digest: WaczMetaView['digest'] }) {
       )}
       {s && !s.domain && (
         <div className="text-xs text-mute">
-          {t('Ключ создаётся браузером при записи и не говорит, кто снимал архив. Подпись подтверждает, что описание архива (а через sha256 в нём — и его файлы) не меняли после записи.')}
+          {t('Ключ создаётся браузером при записи и не говорит, кто снимал архив. Подпись подтверждает, что не меняли описание архива (datapackage.json); что не меняли и сами файлы, показывает проверка sha256 ниже.')}
         </div>
       )}
     </div>
   );
 }
 
-function Details({ m }: { m: WaczMetaView }) {
+type Verify = ReturnType<typeof useWaczVerify>;
+
+const VERIFY_TAG: Record<WaczVerifyView['files'][number]['result'], { tone: 'mint' | 'danger' | 'dim'; text: string }> = {
+  ok: { tone: 'mint', text: 'sha256 совпал' },
+  bad: { tone: 'danger', text: 'sha256 не совпал' },
+  missing: { tone: 'danger', text: 'нет в архиве' },
+  skipped: { tone: 'dim', text: 'sha256 не записан' },
+};
+
+function Details({ m, verify }: { m: WaczMetaView; verify: Verify }) {
+  const checked = verify.view?.state === 'done' ? new Map(verify.view.files.map((f) => [f.path, f.result])) : null;
   return (
     <div className="space-y-5">
       <div>
@@ -101,6 +113,9 @@ function Details({ m }: { m: WaczMetaView }) {
                   {r.check === 'ok' ? <Tag tone="mint">{t('есть')}</Tag>
                     : r.check === 'missing' ? <Tag tone="danger">{t('нет в архиве')}</Tag>
                     : <Tag tone="danger">{t('другой размер')}</Tag>}
+                  {r.check !== 'missing' && checked?.has(r.path) && (
+                    <Tag tone={VERIFY_TAG[checked.get(r.path)!].tone}>{t(VERIFY_TAG[checked.get(r.path)!].text)}</Tag>
+                  )}
                 </div>
                 {r.hash && (
                   <div className="mt-0.5 flex items-center gap-1 font-mono text-[10px] text-mute">
@@ -111,7 +126,7 @@ function Details({ m }: { m: WaczMetaView }) {
               </div>
             ))}
           </div>
-          <div className="mt-1.5 text-xs text-mute">{t('Сверяются наличие и размер файлов; sha256 содержимого не пересчитывается.')}</div>
+          <VerifyPanel m={m} verify={verify} />
         </div>
       )}
     </div>
@@ -152,6 +167,57 @@ function Raw({ m }: { m: WaczMetaView }) {
   );
 }
 
+/** Проверка sha256 файлов: кнопка, ход, итог. */
+function VerifyPanel({ m, verify }: { m: WaczMetaView; verify: Verify }) {
+  const v = verify.view;
+  const total = m.resources.reduce((n, r) => n + (r.bytes ?? 0), 0) || m.size;
+  if (v?.state === 'running') {
+    const pct = v.total ? Math.min(100, Math.round((v.bytes / v.total) * 100)) : null;
+    return (
+      <div className="mt-2 space-y-1.5 rounded-md border border-line-soft px-3 py-2">
+        <div className="flex items-center gap-2 text-sm text-dim"><Spinner /> {t('Проверка sha256 файлов…')}</div>
+        <div className="h-2 overflow-hidden rounded-full border border-line bg-mint/5" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
+          <div className={`h-full rounded-full bg-mint transition-[width] duration-300 ${pct === null ? 'progress-indeterminate' : ''}`} style={pct === null ? undefined : { width: `${pct}%` }} />
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[11px] text-mute">{v.total ? `${fmtBytes(v.bytes)} / ${fmtBytes(v.total)}` : fmtBytes(v.bytes)}</span>
+          <span className="flex-1" />
+          <Button type="button" size="sm" onClick={verify.cancel}>{t('Отмена')}</Button>
+        </div>
+      </div>
+    );
+  }
+  if (v?.state === 'done') {
+    const bad = v.files.filter((f) => f.result === 'bad' || f.result === 'missing').length;
+    const skipped = v.files.filter((f) => f.result === 'skipped').length;
+    const signed = m.digest?.hashOk && m.digest.signed?.valid === true;
+    return (
+      <div className={`mt-2 flex items-start gap-2 text-sm ${bad ? 'text-danger' : skipped ? 'text-warn' : 'text-mint'}`}>
+        {bad ? <ShieldAlert size={16} className="mt-0.5 shrink-0" /> : <FileCheck2 size={16} className="mt-0.5 shrink-0" />}
+        <span>
+          {bad ? t('Файлов с несовпавшим sha256 или отсутствующих: {n} — архив изменён после записи', { n: bad })
+            : skipped ? t('sha256 проверенных файлов совпадают; файлов без записанного sha256: {n} — их содержимое не проверить', { n: skipped })
+            : signed ? t('Архив цел: подпись верна, sha256 всех файлов совпадают с подписанным datapackage.json')
+            : t('sha256 всех файлов совпадают с datapackage.json')}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-1.5">
+      {v?.state === 'failed' && v.error !== 'ARCHIVE_CANCELLED' && <WarnNote>{codeText(v.error ?? 'WACZ_VERIFY_FAILED')}</WarnNote>}
+      {verify.error && <WarnNote>{errorText(verify.error)}</WarnNote>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" onClick={() => { verify.reset(); verify.start(); }} disabled={verify.starting}>
+          <FileCheck2 size={13} /> {t('Проверить sha256 файлов')}
+        </Button>
+        <span className="text-xs text-mute">{t('архив будет прочитан целиком — {size}', { size: fmtBytes(total) })}</span>
+      </div>
+      <div className="text-xs text-mute">{t('Без этой проверки сверяются только наличие и размер файлов.')}</div>
+    </div>
+  );
+}
+
 /** Окно сведений WACZ сохранённого архива ссылки; target = null — закрыто. */
 export function WaczMetaDialog({ target, onClose }: { target: WaczMetaTarget | null; onClose: () => void }) {
   const [tab, setTab] = useState<'details' | 'pages' | 'raw'>('details');
@@ -159,8 +225,14 @@ export function WaczMetaDialog({ target, onClose }: { target: WaczMetaTarget | n
     enabled: !!target, staleTime: Infinity, retry: false,
   });
   const m = q.data;
+  const verify = useWaczVerify(target);
+  const close = () => {
+    verify.cancel();
+    verify.reset();
+    onClose();
+  };
   return (
-    <Dialog open={!!target} onOpenChange={(v) => !v && onClose()} title={t('Сведения об архиве WACZ')} wide>
+    <Dialog open={!!target} onOpenChange={(v) => !v && close()} title={t('Сведения об архиве WACZ')} wide>
       {q.isLoading && <div className="flex items-center gap-2 text-sm text-dim"><Spinner /> {t('Чтение архива…')}</div>}
       {q.error && <WarnNote>{errorText(q.error)}</WarnNote>}
       {m && (
@@ -175,7 +247,7 @@ export function WaczMetaDialog({ target, onClose }: { target: WaczMetaTarget | n
               { value: 'raw', label: t('Как в файле') },
             ]}
           />
-          {tab === 'details' ? <Details m={m} /> : tab === 'pages' ? <Pages pages={m.pages} /> : <Raw m={m} />}
+          {tab === 'details' ? <Details m={m} verify={verify} /> : tab === 'pages' ? <Pages pages={m.pages} /> : <Raw m={m} />}
         </div>
       )}
     </Dialog>

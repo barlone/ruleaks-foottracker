@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView } from '@ft/shared';
+import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type WaczVerifyView } from '@ft/shared';
 import { trpc } from '../../lib/trpc.ts';
 
 // Архивы страниц ссылок досье (служба RuLeaks.ArchiveBox, routers/siteArchive.ts): настройки, задания, Google Диск.
@@ -164,4 +164,28 @@ export function useWaczAttachJob(id: string | null) {
     enabled: !!id,
     refetchInterval: (q) => (q.state.data?.state === 'running' || q.state.data === undefined ? 1000 : false),
   }).data ?? null;
+}
+
+/**
+ * Проверка sha256 файлов WACZ в окне «Сведения»: start запускает (или сразу отдаёт готовый ответ), состояние
+ * опрашивается раз в секунду, пока идёт; cancel — отмена (и при закрытии окна).
+ */
+export function useWaczVerify(target: { dossierId: string; itemId: string; archiveId: string } | null) {
+  const [id, setId] = useState<string | null>(null);
+  const [first, setFirst] = useState<WaczVerifyView | null>(null);
+  const start = trpc.siteArchive.waczVerify.useMutation({ onSuccess: (v) => { setFirst(v); setId(v.id); } });
+  const cancelM = trpc.siteArchive.waczVerifyCancel.useMutation();
+  const job = trpc.siteArchive.waczVerifyJob.useQuery({ id: id ?? '' }, {
+    enabled: !!id && first?.state === 'running',
+    refetchInterval: (q) => (q.state.data?.state === 'running' || q.state.data === undefined ? 1000 : false),
+  }).data;
+  const view = id ? (job && job.id === id ? job : first) : null;
+  return {
+    view,
+    error: start.error,
+    starting: start.isPending,
+    start: () => target && start.mutate(target),
+    cancel: () => { if (id && view?.state === 'running') cancelM.mutate({ id }); },
+    reset: () => { setId(null); setFirst(null); start.reset(); },
+  };
 }

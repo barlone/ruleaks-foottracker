@@ -8,7 +8,7 @@ import { ProgressDialog } from '../../components/ProgressDialog.tsx';
 import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Field, FilePicker, Input, Segmented, Select, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
 import { codeText, errorText } from '../../lib/errors.ts';
 import { fmtBytes, fmtDate } from '../../lib/format.ts';
-import { t } from '../../lib/i18n.ts';
+import { t, tj } from '../../lib/i18n.ts';
 import { toast } from '../../lib/toast.ts';
 import { trpc } from '../../lib/trpc.ts';
 import { WaczMetaDialog } from './WaczMeta.tsx';
@@ -170,9 +170,11 @@ export function ChannelField({ choice }: { choice: ChannelChoice }) {
 const channelText = (c: { label: string } | null | undefined) => (c ? t('канал: {label}', { label: c.label }) : null);
 
 /** Форматы архива (пустой выбор — архив не снимается), место хранения и канал выхода. */
-export function ArchiveFormatsField({ cfg, drive, value, onChange, label, onDisconnect, channel, target }: {
+export function ArchiveFormatsField({ cfg, drive, value, onChange, label, onDisconnect, channel, target, onAttach }: {
   cfg: ArchiveCfg; drive: DriveStatusView | null; value: ArchiveFormat[]; onChange: (v: ArchiveFormat[]) => void; label?: string;
   onDisconnect?: () => void; channel?: ChannelChoice; target?: TargetChoice;
+  /** Перейти к подключению готового WACZ — тогда под форматами совет снять страницу самому через ArchiveWeb.page. */
+  onAttach?: () => void;
 }) {
   const toggle = (f: ArchiveFormat, on: boolean) => onChange(cfg.formats.filter((x) => (x === f ? on : value.includes(x))));
   return (
@@ -193,6 +195,14 @@ export function ArchiveFormatsField({ cfg, drive, value, onChange, label, onDisc
       {value.length > 0 && !target && <div className="mt-2"><DriveLine drive={drive} onDisconnect={onDisconnect} /></div>}
       {cfg.demo && <div className="mt-2"><WarnNote>{t('Имитация: служба архивации не настроена, файлы будут вымышленными')}</WarnNote></div>}
     </Field>
+    {onAttach && (
+      <div className="rounded-md border border-line-soft bg-mint/5 px-3 py-2 text-xs text-dim">
+        {tj('Если сайт не открывается через доступные каналы или требует войти в аккаунт, пройти капчу или проверку «не робот» — снимите страницу сами в своём браузере через {awp} (расширение для Chrome или приложение), а получившийся WACZ подключите на вкладке {attach}.', {
+          awp: <a href="https://archiveweb.page/" target="_blank" rel="noopener noreferrer" className="text-mint underline-offset-2 hover:underline">ArchiveWeb.page</a>,
+          attach: <button type="button" onClick={onAttach} className="cursor-pointer text-mint underline-offset-2 hover:underline">{t('«Подключить готовый WACZ»')}</button>,
+        })}
+      </div>
+    )}
     {target && value.length > 0 && <TargetField choice={target} drive={drive} keepMin={cfg.keepMin} onDisconnect={onDisconnect} />}
     {channel && value.length > 0 && <ChannelField choice={channel} />}
     </>
@@ -473,7 +483,7 @@ export function ArchiveStartDialog({ url, cfg, drive, channel, target, attach, o
                 onStart(formats, channel.value, target.value).finally(() => setBusy(false));
               }}
             >
-              <ArchiveFormatsField cfg={cfg} drive={drive} value={formats} onChange={setFormats} label={t('Что снять')} onDisconnect={onDisconnect} channel={channel} target={target} />
+              <ArchiveFormatsField cfg={cfg} drive={drive} value={formats} onChange={setFormats} label={t('Что снять')} onDisconnect={onDisconnect} channel={channel} target={target} onAttach={() => setMode('attach')} />
               <div className="flex justify-end">
                 <Button type="submit" variant="primary" disabled={busy || !formats.length}><Archive size={13} /> {t('Снять архив')}</Button>
               </div>

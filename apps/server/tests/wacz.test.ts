@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,7 +13,8 @@ import { newId, parsePublicDriveLink } from '@ft/shared';
 import { demoWacz } from '../src/adapters/memory/archiver.ts';
 import { DriveLinkError, downloadPublicDrive, openPublicDrive, setPublicDriveBase } from '../src/archive/driveLink.ts';
 import { initArchiveStore, stopArchiveStore } from '../src/archive/store.ts';
-import { WaczRefused, inspectWacz, rangeSource, readWaczMeta, readWaczMetaFile } from '../src/archive/wacz.ts';
+import { WaczRefused, inspectWacz, rangeSource, readWaczMeta, readWaczMetaFile, verifyWaczResources } from '../src/archive/wacz.ts';
+import { startWaczVerify, waczVerifyJob } from '../src/archive/verify.ts';
 import type { Deps } from '../src/ports.ts';
 
 // Подключение готового WACZ к ссылке досье: проверка файла, загрузка в квоту, ссылка Google Диска (свой сервер вместо Google).
@@ -307,4 +308,54 @@ test('wacz: сведения — поля datapackage, подпись, файл�
   await writeFile(plain, await demoWacz('https://example.com/p'));
   const pm = await readWaczMetaFile(plain);
   assert.deepEqual([pm.digest, pm.mainPageUrl, pm.pages?.total], [null, 'https://example.com/p', 1]);
+});
+
+test('wacz: проверка sha256 файлов — совпал, подменён, нет файла, хеш не записан; сжатые и несжатые', async (t) => {
+  const dir = await tempDir(t);
+  const sha = (x: string) => `sha256:${createHash('sha256').update(x).digest('hex')}`;
+  const warc = 'WARC/1.1\r\n'.repeat(5000);
+  const pages = '{"format":"json-pages-1.0"}\n{"url":"https://example.com/"}\n';
+  const dp = (warcHash: string) => JSON.stringify({
+    profile: 'data-package', wacz_version: '1.1.1', resources: [
+      { path: 'archive/data.warc.gz', hash: warcHash, bytes: warc.length },
+      { path: 'pages/pages.jsonl', hash: sha(pages), bytes: pages.length },
+      { path: 'indexes/index.cdx', hash: sha('нет'), bytes: 3 },
+      { path: 'extra.txt', bytes: 2 },
+    ],
+  });
+  const source = (path: string, size: number) => rangeSource(size, async (r) => createReadStream(path, r));
+  for (const level of [0, 6]) {
+    const good = join(dir, `good-${level}.wacz`);
+    const body = await zip([['archive/data.warc.gz', warc], ['pages/pages.jsonl', pages], ['extra.txt', 'ok'], ['datapackage.json', dp(sha(warc))]], level);
+    await writeFile(good, body);
+    let total = 0;
+    let read = 0;
+    const files = await verifyWaczResources(source(good, body.length), new AbortController().signal, (n) => { total = n; }, (n) => { read += n; });
+    assert.deepEqual(files.map((f) => f.result), ['ok', 'ok', 'missing', 'skipped'], `level ${level}`);
+    assert.equal(read, total);
+    assert.ok(total > 0);
+
+    // Содержимое WARC подменено (тот же размер), а datapackage.json — прежний.
+    const bad = join(dir, `bad-${level}.wacz`);
+    const badBody = await zip([['archive/data.warc.gz', warc.replace('WARC/1.1', 'WARC/9.9')], ['pages/pages.jsonl', pages], ['extra.txt', 'ok'], ['datapackage.json', dp(sha(warc))]], level);
+    await writeFile(bad, badBody);
+    const badFiles = await verifyWaczResources(source(bad, badBody.length), new AbortController().signal, () => {}, () => {});
+    assert.deepEqual(badFiles.map((f) => f.result), ['bad', 'ok', 'missing', 'skipped'], `level ${level}`);
+  }
+
+  // Задание: ход, ответ только начавшему, повтор — сразу из готового.
+  const path = join(dir, 'good-6.wacz');
+  const { size } = await stat(path);
+  const file = { size, sha256: 'x'.repeat(64), open: async (r?: { start: number; end: number }) => createReadStream(path, r) };
+  const first = startWaczVerify('u1', 'arch-1', file);
+  assert.equal(first.state, 'running');
+  let v = first;
+  for (let i = 0; i < 100 && v.state === 'running'; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+    v = waczVerifyJob('u1', first.id)!;
+  }
+  assert.deepEqual([v.state, v.files.map((f) => f.result)], ['done', ['ok', 'ok', 'missing', 'skipped']]);
+  assert.equal(waczVerifyJob('u2', first.id), null);
+  const again = startWaczVerify('u2', 'arch-1', file);
+  assert.deepEqual([again.state, again.files.length], ['done', 4]);
 });

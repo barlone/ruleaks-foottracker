@@ -17,7 +17,7 @@ import { closeHttp, shutdown } from './shutdown.ts';
 import { drainArchives, initArchiveJobs } from './archive/jobs.ts';
 import { initArchiveStore, stopArchiveStore } from './archive/store.ts';
 import { registerWaczRoute } from './archive/player.ts';
-import { stopDriveLinkAttach } from './archive/attach.ts';
+import { stopDriveLinkAttach, sweepAttachTemp } from './archive/attach.ts';
 import { stopWaczVerify } from './archive/verify.ts';
 import { stopWaczPdf } from './archive/waczPdf.ts';
 import { startPlayerServer } from './player-server.ts';
@@ -99,6 +99,7 @@ registerUserFiles(app, deps);
 registerVkPhotoFiles(app, deps);
 initArchiveJobs(deps, appConfig.siteArchive);
 await initArchiveStore(deps, appConfig.userStorage.storeDir, (m) => app.log.info(m));
+void sweepAttachTemp();
 registerArchiveFiles(app, deps);
 // Плеер WACZ: на проде nginx поддомена проксирует сюда /wacz/; в разработке — свой сервер плеера (ниже).
 if (deps.siteArchive && appConfig.siteArchive.playerUrl) registerWaczRoute(app, deps);

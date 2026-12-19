@@ -6,7 +6,7 @@ import { codeText } from '../../lib/errors.ts';
 import { useWaczVerify } from './siteArchive.ts';
 import { errorText } from '../../lib/errors.ts';
 import { fmtBytes, fmtDate } from '../../lib/format.ts';
-import { t } from '../../lib/i18n.ts';
+import { t, tc } from '../../lib/i18n.ts';
 import { trpc } from '../../lib/trpc.ts';
 
 // «Сведения об архиве» WACZ: что записано в datapackage.json в корне архива (название, программа, даты, файлы с
@@ -24,7 +24,8 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const date = (iso: string | null) => (iso ? fmtDate(iso, true) : '—');
+// Время из чужого файла: не разобралось — показывается как записано.
+const date = (iso: string | null) => (!iso ? '—' : Number.isNaN(Date.parse(iso)) ? iso : fmtDate(iso, true));
 
 function Signature({ digest }: { digest: WaczMetaView['digest'] }) {
   if (!digest) {
@@ -97,15 +98,16 @@ function Details({ m, verify }: { m: WaczMetaView; verify: Verify }) {
         {m.extra.map((e) => <Row key={e.key} label={e.key}>{e.value}</Row>)}
       </div>
       <div>
-        <div className="label-mono mb-2">{t('Подпись')}</div>
+        <div className="label-mono mb-2">{tc('wacz', 'Подпись')}</div>
         <Signature digest={m.digest} />
       </div>
       {m.resources.length > 0 && (
         <div>
           <div className="label-mono mb-2">{t('Файлы архива')}</div>
           <div className="space-y-1.5">
-            {m.resources.map((r) => (
-              <div key={r.path} className="rounded-md border border-line-soft px-3 py-1.5">
+            {m.resources.map((r, i) => (
+              // Пути — из чужого файла и могут повторяться: ключ — место в списке.
+              <div key={i} className="rounded-md border border-line-soft px-3 py-1.5">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="font-mono text-xs">{r.path}</span>
                   {r.bytes !== null && <span className="font-mono text-[11px] text-mute">{fmtBytes(r.bytes)}</span>}
@@ -170,7 +172,6 @@ function Raw({ m }: { m: WaczMetaView }) {
 /** Проверка sha256 файлов: кнопка, ход, итог. */
 function VerifyPanel({ m, verify }: { m: WaczMetaView; verify: Verify }) {
   const v = verify.view;
-  const total = m.resources.reduce((n, r) => n + (r.bytes ?? 0), 0) || m.size;
   if (v?.state === 'running') {
     const pct = v.total ? Math.min(100, Math.round((v.bytes / v.total) * 100)) : null;
     return (
@@ -211,7 +212,7 @@ function VerifyPanel({ m, verify }: { m: WaczMetaView; verify: Verify }) {
         <Button type="button" size="sm" onClick={() => { verify.reset(); verify.start(); }} disabled={verify.starting}>
           <FileCheck2 size={13} /> {t('Проверить sha256 файлов')}
         </Button>
-        <span className="text-xs text-mute">{t('архив будет прочитан целиком — {size}', { size: fmtBytes(total) })}</span>
+        <span className="text-xs text-mute">{t('архив будет прочитан целиком — {size}', { size: fmtBytes(m.size) })}</span>
       </div>
       <div className="text-xs text-mute">{t('Без этой проверки сверяются только наличие и размер файлов.')}</div>
     </div>
@@ -229,6 +230,7 @@ export function WaczMetaDialog({ target, onClose }: { target: WaczMetaTarget | n
   const close = () => {
     verify.cancel();
     verify.reset();
+    setTab('details');
     onClose();
   };
   return (

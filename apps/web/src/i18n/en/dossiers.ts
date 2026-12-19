@@ -463,6 +463,12 @@ const en: Record<string, string> = {
   'PDF из WACZ не сделан: {reason}': 'The PDF from the WACZ was not made: {reason}',
   'Сразу сделать PDF главной страницы': 'Make a PDF of the main page right away',
   'служба архивации откроет страницу из WACZ без выхода в интернет и напечатает её; PDF — в вашу квоту на сервере или на ваш Google Диск': 'the archiving service will open the page from the WACZ without going online and print it; the PDF goes to your server quota or your Google Drive',
+  'PDF для этого архива уже делает другой пользователь': 'Another user is already making the PDF for this archive',
+  'Сервер перезапускался, и задание прервалось — запустите его ещё раз': 'The server was restarted and the job was interrupted — start it again',
+  'Сейчас подключается слишком много архивов по ссылкам — повторите через несколько минут': 'Too many archives are being attached by link right now — try again in a few minutes',
+  'Сервер не принял файл (ответ HTTP {status})': 'The server did not accept the file (HTTP {status})',
+  'Файл отправлен — сервер проверяет его…': 'The file is sent — the server is checking it…',
+  'wacz::Подпись': 'Signature',
 };
 
 export default en;

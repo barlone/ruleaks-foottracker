@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { newId, type LinkArchive, type LinkArchiveFile, type WaczPdfLayout, type WaczPdfView } from '@ft/shared';
 import { alert } from '../alerting.ts';
+import { can } from '../authz.ts';
 import { DriveError, SiteArchiveError, StoreRefused, WaczPdfRefused, type Deps } from '../ports.ts';
 import { DriveLinkError } from './driveLink.ts';
 import { ARCHIVE_MIME, archiveFileName } from './names.ts';
-import type { RecordFile } from './recordFile.ts';
+import { openRecordFile, type RecordFile } from './recordFile.ts';
 import { SaveFailed, addRecordFile, saveErrorCode } from './save.ts';
 import { StoreOff, dropStored, storeEnabled, storeFiles } from './store.ts';
 
@@ -26,8 +27,7 @@ export interface WaczPdfOrder {
   userId: string;
   dossierId: string;
   itemId: string;
-  record: LinkArchive;
-  wacz: RecordFile;
+  archiveId: string;
   layout: WaczPdfLayout;
 }
 
@@ -41,6 +41,13 @@ const MAX_PENDING = 10;
 export class WaczPdfBusy extends Error {
   constructor() {
     super('WACZ_PDF_BUSY');
+  }
+}
+
+/** Отказ запуска: печать для этой записи уже заказал другой пользователь — WACZ_PDF_RUNNING. */
+export class WaczPdfRunning extends Error {
+  constructor() {
+    super('WACZ_PDF_RUNNING');
   }
 }
 
@@ -71,22 +78,28 @@ function errorCode(e: unknown, signal: AbortSignal): string {
   if (e instanceof SiteArchiveError) return e.code === 'PARSE' || e.code === 'HTTP' ? 'ARCHIVE_FAILED' : 'ARCHIVE_UNAVAILABLE';
   if (e instanceof DriveLinkError) return e.message;
   if (e instanceof DriveError && (e.code === 'NOT_FOUND' || e.code === 'CHANGED')) return 'ARCHIVE_FILE_GONE';
+  // Файл хранилища сервера удалили, пока он читался.
+  if ((e as NodeJS.ErrnoException | null)?.code === 'ENOENT') return 'ARCHIVE_FILE_GONE';
   if (e instanceof SaveFailed || e instanceof StoreRefused || e instanceof StoreOff || e instanceof DriveError) return saveErrorCode(e, 'server');
   return 'WACZ_PDF_FAILED';
 }
 
 /**
- * Начать печать (права и наличие WACZ без PDF проверил роутер). Для записи, по которой печать уже идёт, — то же
- * задание. Очередь полна — WaczPdfBusy.
+ * Начать печать (права и наличие WACZ без PDF проверил роутер; перед самой печатью они проверяются заново). Для
+ * записи, по которой печать уже идёт, — то же задание, но только заказавшему: чужое задание не видно, другому —
+ * WaczPdfRunning. Очередь полна — WaczPdfBusy.
  */
 export function startWaczPdf(deps: Deps, o: WaczPdfOrder): WaczPdfView {
   sweep();
-  const same = [...jobs.values()].find((j) => active(j) && j.archiveId === o.record.id);
-  if (same) return view(same);
+  const same = [...jobs.values()].find((j) => active(j) && j.archiveId === o.archiveId);
+  if (same) {
+    if (same.userId !== o.userId) throw new WaczPdfRunning();
+    return view(same);
+  }
   const pending = [...jobs.values()].filter(active);
   if (pending.length >= MAX_PENDING || pending.filter((j) => j.userId === o.userId).length >= MAX_PER_USER) throw new WaczPdfBusy();
   const job: PdfJob = {
-    id: newId(), archiveId: o.record.id, state: 'queued', error: null, pages: null, saved: null, userId: o.userId, ctrl: new AbortController(), finishedAt: null,
+    id: newId(), archiveId: o.archiveId, state: 'queued', error: null, pages: null, saved: null, userId: o.userId, ctrl: new AbortController(), finishedAt: null,
   };
   jobs.set(job.id, job);
   const run = tail.then(() => print(deps, o, job));
@@ -94,22 +107,42 @@ export function startWaczPdf(deps: Deps, o: WaczPdfOrder): WaczPdfView {
   return view(job);
 }
 
+/**
+ * Запись и её WACZ на момент печати: пока задание ждало очереди, архив могли убрать из досье, PDF — добавить, права —
+ * отнять. Отказ — SaveFailed с кодом.
+ */
+async function source(deps: Deps, o: WaczPdfOrder): Promise<{ record: LinkArchive; wacz: RecordFile }> {
+  const d = await deps.dossiers.get(o.dossierId);
+  if (!d || !can(o.userId, 'edit', d)) throw new SaveFailed('NO_RIGHTS');
+  const item = d.items.find((i) => i.id === o.itemId);
+  if (item?.type !== 'link') throw new SaveFailed('ARCHIVE_RECORD_GONE');
+  const record = item.archives?.find((a) => a.id === o.archiveId);
+  if (!record) throw new SaveFailed('ARCHIVE_RECORD_GONE');
+  if (record.files.some((f) => f.format === 'pdf')) throw new SaveFailed('WACZ_PDF_EXISTS');
+  const wacz = await openRecordFile(deps, record, { dossierId: d.id, itemId: o.itemId }, 'wacz');
+  if (typeof wacz === 'string') throw new SaveFailed('ARCHIVE_FILE_GONE');
+  return { record, wacz };
+}
+
 async function print(deps: Deps, o: WaczPdfOrder, job: PdfJob) {
+  // Отменено, пока ждало очереди: задание уже закрыто (cancelWaczPdf).
+  if (!active(job)) return;
   const signal = job.ctrl.signal;
   try {
     const archiver = deps.siteArchive;
     if (!archiver) throw new SaveFailed('ARCHIVE_DISABLED');
     signal.throwIfAborted();
     job.state = 'running';
-    const url = o.record.pageUrl ?? o.record.url;
+    const { record, wacz } = await source(deps, o);
+    const url = record.pageUrl ?? record.url;
     if (!url) throw new SaveFailed('WACZ_PDF_NO_PAGE');
     const { pdf, pages } = await archiver.waczPdf(
-      { size: o.wacz.size, open: () => o.wacz.open() }, { url, ts: cdxTimestamp(o.record.at), layout: o.layout }, signal,
+      { size: wacz.size, open: () => wacz.open() }, { url, ts: cdxTimestamp(record.at), layout: o.layout }, signal,
     );
     signal.throwIfAborted();
     job.state = 'saving';
     job.pages = pages || null;
-    job.saved = await save(deps, o, url, pdf, signal);
+    job.saved = await save(deps, o, record, url, pdf, signal);
     job.state = 'done';
   } catch (e) {
     job.state = 'failed';
@@ -122,16 +155,16 @@ async function print(deps: Deps, o: WaczPdfOrder, job: PdfJob) {
 }
 
 /** Сохранить PDF и добавить его в запись; ответ — куда. */
-async function save(deps: Deps, o: WaczPdfOrder, url: string, pdf: Buffer, signal: AbortSignal): Promise<'server' | 'drive'> {
+async function save(deps: Deps, o: WaczPdfOrder, record: LinkArchive, url: string, pdf: Buffer, signal: AbortSignal): Promise<'server' | 'drive'> {
   const sha256 = createHash('sha256').update(pdf).digest('hex');
-  const name = archiveFileName(url, o.record.at, 'pdf');
+  const name = archiveFileName(url, record.at, 'pdf');
   const upload = { format: 'pdf' as const, name, mime: ARCHIVE_MIME.pdf, size: pdf.length, sha256, open: () => Readable.from(pdf) };
-  const place = { userId: o.userId, dossierId: o.dossierId, itemId: o.itemId, archiveId: o.record.id };
+  const place = { userId: o.userId, dossierId: o.dossierId, itemId: o.itemId, archiveId: record.id };
   const entry = (where: Partial<LinkArchiveFile>): LinkArchiveFile => ({ format: 'pdf', ...where, name, size: pdf.length, sha256 });
   let refused: unknown = new StoreOff();
   if (storeEnabled()) {
     try {
-      const [id] = await storeFiles(deps, o.userId, { dossierId: o.dossierId, itemId: o.itemId, archiveId: o.record.id }, [upload], signal);
+      const [id] = await storeFiles(deps, o.userId, { dossierId: o.dossierId, itemId: o.itemId, archiveId: record.id }, [upload], signal);
       await addRecordFile(deps, place, entry({ storeId: id! }), () => dropStored(deps, [id!]));
       return 'server';
     } catch (e) {
@@ -141,7 +174,7 @@ async function save(deps: Deps, o: WaczPdfOrder, url: string, pdf: Buffer, signa
   }
   // Файлы записи на Диске читаются с Диска её автора — чужой архив на свой Диск не дополнить.
   const drive = deps.drive;
-  if (!drive || o.record.by !== o.userId || (o.record.storage ?? 'drive') === 'server' || !(await deps.driveAccounts.get(o.userId))) throw refused;
+  if (!drive || record.by !== o.userId || (record.storage ?? 'drive') === 'server' || !(await deps.driveAccounts.get(o.userId))) throw refused;
   const d = await deps.dossiers.get(o.dossierId);
   if (!d) throw new SaveFailed('NO_RIGHTS');
   let ids: string[];
@@ -161,12 +194,21 @@ export function waczPdfJob(userId: string, id: string): WaczPdfView | null {
   return j && j.userId === userId ? view(j) : null;
 }
 
+/** Прервать задание; ждавшее очереди закрывается сразу — иначе оно числилось бы идущим до своей очереди. */
+function abort(j: PdfJob) {
+  j.ctrl.abort();
+  if (j.state !== 'queued') return;
+  j.state = 'failed';
+  j.error = 'ARCHIVE_CANCELLED';
+  j.finishedAt = Date.now();
+}
+
 export function cancelWaczPdf(userId: string, id: string) {
   const j = jobs.get(id);
-  if (j && j.userId === userId && active(j)) j.ctrl.abort();
+  if (j && j.userId === userId && active(j)) abort(j);
 }
 
 /** Остановка сервера: печать и загрузки прерываются. */
 export function stopWaczPdf() {
-  for (const j of jobs.values()) if (active(j)) j.ctrl.abort();
+  for (const j of jobs.values()) if (active(j)) abort(j);
 }

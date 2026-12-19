@@ -11,7 +11,8 @@ import { test, type TestContext } from 'node:test';
 import { TextReader, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
 import { newId, parsePublicDriveLink } from '@ft/shared';
 import { demoWacz } from '../src/adapters/memory/archiver.ts';
-import { DriveLinkError, downloadPublicDrive, openPublicDrive, setPublicDriveBase } from '../src/archive/driveLink.ts';
+import { DriveLinkError, downloadPublicDrive, openPublicDrive, setPublicDriveBase, setPublicDriveTimeout } from '../src/archive/driveLink.ts';
+import { archiveFileName } from '../src/archive/names.ts';
 import { initArchiveStore, stopArchiveStore } from '../src/archive/store.ts';
 import { WaczRefused, inspectWacz, rangeSource, readWaczMeta, readWaczMetaFile, verifyWaczResources } from '../src/archive/wacz.ts';
 import { startWaczVerify, waczVerifyJob } from '../src/archive/verify.ts';
@@ -361,8 +362,7 @@ test('wacz: проверка sha256 файлов — совпал, подмен�
 });
 
 test('wacz: PDF из WACZ — в квоту заказавшего, в ту же запись; повтор и отказ службы — коды', async (t) => {
-  const { startWaczPdf, waczPdfJob, cdxTimestamp } = await import('../src/archive/waczPdf.ts');
-  const { openRecordFile } = await import('../src/archive/recordFile.ts');
+  const { startWaczPdf, waczPdfJob, cancelWaczPdf, cdxTimestamp, WaczPdfRunning } = await import('../src/archive/waczPdf.ts');
   const { WaczPdfRefused } = await import('../src/ports.ts');
   const d = memory(t);
   const root = await tempDir(t);
@@ -374,24 +374,22 @@ test('wacz: PDF из WACZ — в квоту заказавшего, в ту же
   const pdf = Buffer.from('%PDF-1.7\n% fake\n');
   const calls: Array<{ url: string; ts: string | null; layout: string; got: number }> = [];
   let refuse: InstanceType<typeof WaczPdfRefused> | null = null;
+  let gate: Promise<void> = Promise.resolve();
   (d as { siteArchive: unknown }).siteArchive = {
     demo: false,
     waczPdf: async (src: { size: number; open(): Promise<NodeJS.ReadableStream> }, page: { url: string; ts: string | null; layout: string }) => {
       let got = 0;
       for await (const chunk of await src.open()) got += (chunk as Buffer).length;
       calls.push({ ...page, got });
+      await gate;
       if (refuse) throw refuse;
       return { pdf, pages: 2 };
     },
   };
   const signal = new AbortController().signal;
   const attach = () => attachUploadedWacz(d, owner, { dossierId, itemId }, Readable.from([wacz]), wacz.length, signal);
-  const order = async (archiveId: string) => {
-    const record = (await recordsOf(d, dossierId, itemId)).find((a) => a.id === archiveId)!;
-    const file = await openRecordFile(d, record, { dossierId, itemId }, 'wacz');
-    assert.notEqual(typeof file, 'string');
-    return { userId: owner, dossierId, itemId, record, wacz: file as Exclude<typeof file, string>, layout: 'a4' as const };
-  };
+  const order = (archiveId: string, userId = owner) => ({ userId, dossierId, itemId, archiveId, layout: 'a4' as const });
+  const recordOf = async (archiveId: string) => (await recordsOf(d, dossierId, itemId)).find((a) => a.id === archiveId)!;
   const settle = async (id: string) => {
     for (let i = 0; i < 200; i++) {
       const v = waczPdfJob(owner, id)!;
@@ -402,29 +400,258 @@ test('wacz: PDF из WACZ — в квоту заказавшего, в ту же
   };
 
   const first = await attach();
-  const o = await order(first);
+  const o = order(first);
   const done = await settle(startWaczPdf(d, o).id);
   assert.deepEqual([done.state, done.error, done.pages, done.saved], ['done', null, 2, 'server']);
   // Служба получила весь файл и главную страницу архива со временем записи.
-  assert.deepEqual(calls[0], { url: 'https://example.com/pdf/', ts: cdxTimestamp(o.record.at), layout: 'a4', got: wacz.length });
-  const rec = (await recordsOf(d, dossierId, itemId)).find((a) => a.id === first)!;
+  assert.deepEqual(calls[0], { url: 'https://example.com/pdf/', ts: cdxTimestamp((await recordOf(first)).at), layout: 'a4', got: wacz.length });
+  const rec = await recordOf(first);
   const added = rec.files.find((f) => f.format === 'pdf')!;
   assert.equal(added.sha256, createHash('sha256').update(pdf).digest('hex'));
   assert.ok(added.storeId && (await readdir(join(root, owner))).includes(`${added.storeId}.pdf`));
   assert.equal((await d.archiveStore.usage(owner)).used, wacz.length + pdf.length);
 
-  // Запись со старым видом (без PDF) — PDF уже есть: файл не остаётся в квоте.
+  // PDF у записи уже есть (роутер такой заказ не пропустит, но PDF мог появиться, пока задание ждало): службу не зовут.
   const again = await settle(startWaczPdf(d, o).id);
-  assert.deepEqual([again.state, again.error], ['failed', 'WACZ_PDF_EXISTS']);
+  assert.deepEqual([again.state, again.error, calls.length], ['failed', 'WACZ_PDF_EXISTS', 1]);
   assert.equal((await d.archiveStore.usage(owner)).used, wacz.length + pdf.length);
 
   // Отказ службы — код задания, записи не меняются.
   const second = await attach();
   refuse = new WaczPdfRefused('NO_PAGE', 'нет страницы');
-  const failed = await settle(startWaczPdf(d, await order(second)).id);
+  const failed = await settle(startWaczPdf(d, order(second)).id);
   assert.deepEqual([failed.state, failed.error], ['failed', 'WACZ_PDF_NO_PAGE']);
-  assert.equal((await recordsOf(d, dossierId, itemId)).find((a) => a.id === second)!.files.length, 1);
+  assert.equal((await recordOf(second)).files.length, 1);
+  refuse = null;
+
+  // Очередь: пока служба печатает одну запись, вторая ждёт. Повтор заказавшему — то же задание, другому пользователю —
+  // отказ; отменённое в очереди закрывается сразу и до службы не доходит; запись, убранную за время ожидания, не печатают.
+  const third = await attach();
+  let open!: () => void;
+  gate = new Promise((r) => { open = r; });
+  const before = calls.length;
+  const running = startWaczPdf(d, order(second));
+  const waiting = startWaczPdf(d, order(third));
+  assert.equal(startWaczPdf(d, order(second)).id, running.id);
+  assert.throws(() => startWaczPdf(d, order(second, newId())), WaczPdfRunning);
+  cancelWaczPdf(owner, waiting.id);
+  assert.deepEqual([waczPdfJob(owner, waiting.id)!.state, waczPdfJob(owner, waiting.id)!.error], ['failed', 'ARCHIVE_CANCELLED']);
+  const gone = startWaczPdf(d, order(third));
+  assert.notEqual(gone.id, waiting.id);
+  const link = (await d.dossiers.get(dossierId))!.items.find((i) => i.id === itemId)!;
+  await d.dossiers.updateItem(dossierId, { ...link, archives: (await recordsOf(d, dossierId, itemId)).filter((a) => a.id !== third) } as never);
+  open();
+  assert.equal((await settle(running.id)).state, 'done');
+  assert.deepEqual([(await settle(gone.id)).error, calls.length - before], ['ARCHIVE_RECORD_GONE', 1]);
+  assert.equal(waczPdfJob(newId(), running.id), null);
 
   assert.equal(cdxTimestamp('2026-12-17T08:56:03.780Z'), '20261217085603');
   assert.equal(cdxTimestamp('не время'), null);
 });
+
+test('wacz: клиент печати службы — PDF, коды отказов, старая служба, сорванное чтение файла', async (t) => {
+  const { HttpSiteArchiver } = await import('../src/adapters/http/archivebox.ts');
+  const { SiteArchiveError, WaczPdfRefused } = await import('../src/ports.ts');
+  const pdf = Buffer.from('%PDF-1.7\n% fake\n');
+  let answer: (req: http.IncomingMessage, body: Buffer, res: http.ServerResponse) => void = () => {};
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => answer(req, Buffer.concat(chunks), res));
+    req.on('error', () => res.destroy());
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const api = new HttpSiteArchiver({ apiUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, apiKey: 'key', timeoutMs: 5000 } as never);
+  const file = Buffer.from('wacz '.repeat(1000));
+  const src = { size: file.length, open: async () => Readable.from([file.subarray(0, 100), file.subarray(100)]) };
+  const page = { url: 'https://example.com/a?b=1&c=2', ts: '20261219091203', layout: 'single' as const };
+  const signal = new AbortController().signal;
+  const json = (status: number, body: unknown) => (_q: http.IncomingMessage, _b: Buffer, res: http.ServerResponse) => {
+    res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+  };
+
+  let seen: { url: string; key: unknown; length: unknown; body: Buffer } | null = null;
+  answer = (req, body, res) => {
+    seen = { url: req.url!, key: req.headers['x-archivebox-api-key'], length: req.headers['content-length'], body };
+    res.writeHead(200, { 'Content-Type': 'application/pdf', 'X-Pages': '3' }).end(pdf);
+  };
+  const got = await api.waczPdf(src, page, signal);
+  assert.deepEqual([got.pages, got.pdf.equals(pdf)], [3, true]);
+  const q = new URL(seen!.url, 'http://x');
+  assert.deepEqual(
+    [q.pathname, q.searchParams.get('url'), q.searchParams.get('ts'), q.searchParams.get('layout'), seen!.key, seen!.length, seen!.body.equals(file)],
+    ['/api/v1/ruleaks/wacz-pdf', page.url, page.ts, 'single', 'key', String(file.length), true],
+  );
+
+  const refusal = async () => api.waczPdf(src, { ...page, ts: null }, signal).then(() => null, (e: unknown) => e);
+  for (const [status, code, want] of [
+    [422, 'PAGE_NOT_IN_ARCHIVE', 'NO_PAGE'], [422, 'WACZ_UNREADABLE', 'UNREADABLE'], [413, 'TOO_BIG', 'TOO_BIG'], [429, 'BUSY', 'BUSY'],
+    [504, 'TIMEOUT', 'TIMEOUT'], [500, 'LOCK_BROKEN', 'FAILED'], [422, 'BAD_ARGS', 'FAILED'],
+  ] as const) {
+    answer = json(status, { code, detail: 'подробности' });
+    const e = await refusal();
+    assert.ok(e instanceof WaczPdfRefused && e.code === want, `${code} → ${(e as { code?: string })?.code}`);
+  }
+  // Служба без этой функции, чужой ключ, ответ не PDF, ответ прокси.
+  answer = json(404, { detail: 'Not Found' });
+  assert.equal(((await refusal()) as InstanceType<typeof WaczPdfRefused>).code, 'UNSUPPORTED');
+  answer = json(401, { detail: 'Unauthorized' });
+  const auth = await refusal();
+  assert.ok(auth instanceof SiteArchiveError && auth.code === 'AUTH');
+  answer = (_q, _b, res) => { res.writeHead(200, { 'Content-Type': 'application/pdf' }).end('<html>не PDF</html>'); };
+  assert.equal(((await refusal()) as InstanceType<typeof WaczPdfRefused>).code, 'FAILED');
+  answer = (_q, _b, res) => { res.writeHead(502, { 'Content-Type': 'text/html' }).end('<html>Bad Gateway</html>'); };
+  assert.equal(((await refusal()) as InstanceType<typeof WaczPdfRefused>).code, 'FAILED');
+
+  // Файл пропал, пока читался: ошибка самого файла, а не «служба недоступна» (иначе — ложная тревога о службе).
+  const gone = Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' });
+  const broken = { size: file.length, open: async () => new Readable({ read() { this.destroy(gone); } }) };
+  assert.equal(await api.waczPdf(broken, page, signal).then(() => null, (e: unknown) => e), gone);
+  // Службы нет вовсе — недоступность.
+  const dead = new HttpSiteArchiver({ apiUrl: 'http://127.0.0.1:9', apiKey: 'key', timeoutMs: 5000 } as never);
+  const net = await dead.waczPdf(src, page, signal).then(() => null, (e: unknown) => e);
+  assert.ok(net instanceof SiteArchiveError && net.code === 'NET', String(net));
+});
+
+test('wacz: ссылка Диска — долгое тело не обрывается сроком, молчание — отказ, вырезка куска закрывает источник', async (t) => {
+  const MB = 1 << 20;
+  const big = 32 * MB;
+  let sent = 0;
+  let closed: (() => void) | null = null;
+  const server = http.createServer((req, res) => {
+    const id = new URL(req.url!, 'http://x').searchParams.get('id');
+    if (id === 'slow12345678') {
+      // Шесть кусков с паузами: всё тело идёт втрое дольше срока, но молчания дольше срока нет.
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': 6 });
+      let n = 0;
+      const timer = setInterval(() => {
+        res.write('x');
+        if (++n === 6) { clearInterval(timer); res.end(); }
+      }, 80);
+      return;
+    }
+    if (id === 'stall1234567') {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': 100 });
+      res.write('начало');
+      return;
+    }
+    if (id === 'silent123456') return; // заголовков нет вовсе
+    // Большой файл без Range: сервер пишет, пока читатель не закроет соединение.
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': big });
+    res.on('close', () => closed?.());
+    const chunk = Buffer.alloc(MB, 1);
+    const pump = () => {
+      while (sent < big && !res.destroyed) {
+        sent += MB;
+        if (!res.write(chunk)) return void res.once('drain', pump);
+      }
+      if (!res.destroyed) res.end();
+    };
+    pump();
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()); }));
+  setPublicDriveBase(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  setPublicDriveTimeout(200);
+  t.after(() => setPublicDriveTimeout(60_000));
+  const dir = await tempDir(t);
+
+  const slow = await downloadPublicDrive(ref('slow12345678'), join(dir, 'slow'), MB, new AbortController().signal, () => {});
+  assert.equal(slow.size, 6);
+  await assert.rejects(downloadPublicDrive(ref('stall1234567'), join(dir, 'stall'), MB, new AbortController().signal, () => {}), (e) => e instanceof DriveLinkError && e.code === 'FAILED');
+  await assert.rejects(downloadPublicDrive(ref('silent123456'), join(dir, 'silent'), MB, new AbortController().signal, () => {}), (e) => e instanceof DriveLinkError && e.code === 'FAILED');
+  // Отмена заказчиком — его ошибка, а не «Google не ответил».
+  const ctrl = new AbortController();
+  setTimeout(() => ctrl.abort(), 30);
+  await assert.rejects(downloadPublicDrive(ref('stall1234567'), join(dir, 'cancel'), MB, ctrl.signal, () => {}), (e) => !(e instanceof DriveLinkError));
+
+  // Кусок из ответа без Range: получив свои байты, сервер сайта закрывает соединение, а не докачивает 32 МБ.
+  const gone = new Promise<void>((done) => { closed = done; });
+  const body = await openPublicDrive(ref('bigfile12345'), big, { start: 5, end: 104 });
+  const chunks: Buffer[] = [];
+  for await (const c of body as Readable) chunks.push(c as Buffer);
+  assert.equal(Buffer.concat(chunks).length, 100);
+  await Promise.race([gone, new Promise((_, no) => setTimeout(() => no(new Error('соединение с источником не закрыто')), 3000))]);
+  assert.ok(sent < big, `источник дочитан целиком: ${sent}`);
+});
+
+/** Поле каталога ZIP у элемента name: offset — смещение от начала его записи каталога. */
+function patchDirectory(zipped: Buffer, name: string, offset: number, value: number) {
+  for (let at = zipped.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])); at >= 0; at = zipped.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]), at + 4)) {
+    const len = zipped.readUInt16LE(at + 28);
+    if (zipped.toString('utf8', at + 46, at + 46 + len) === name) return void zipped.writeUInt32LE(value, at + offset);
+  }
+  throw new Error(`нет ${name} в каталоге`);
+}
+
+test('wacz: чужой файл — повтор datapackage, тысячи страниц, «бомба» и повторы при проверке, сбой источника — не «подменён»', async (t) => {
+  const dir = await tempDir(t);
+  const sha = (x: string) => `sha256:${createHash('sha256').update(x).digest('hex')}`;
+  const source = (path: string, size: number) => rangeSource(size, async (r) => createReadStream(path, r));
+  const warc = 'WARC/1.1\r\n'.repeat(20_000);
+
+  // Два datapackage.json: какой из них читать, программы решают по-разному — отказ.
+  const twin = await zip([['archive/data.warc.gz', warc], ['datapackage.json', '{"resources":[]}'], ['datapackagX.json', '{"resources":[1]}']]);
+  for (let at = twin.indexOf('datapackagX.json'); at >= 0; at = twin.indexOf('datapackagX.json')) twin.write('datapackage.json', at);
+  await writeFile(join(dir, 'twin.wacz'), twin);
+  await assert.rejects(inspectWacz(join(dir, 'twin.wacz')), (e) => e instanceof WaczRefused);
+
+  // Страниц больше, чем показывается: в список — первые, остальные только считаются (пустые строки — нет).
+  const pages = `{"format":"json-pages-1.0","id":"pages"}\n${Array.from({ length: 1234 }, (_, i) => `{"url":"https://example.com/${i}","ts":"2026-01-02T03:04:05Z"}\n`).join('')}\n\n`;
+  const many = await zip([['archive/data.warc.gz', warc], ['pages/pages.jsonl', pages], ['datapackage.json', '{"resources":[]}']]);
+  await writeFile(join(dir, 'many.wacz'), many);
+  const meta = await readWaczMetaFile(join(dir, 'many.wacz'));
+  assert.deepEqual([meta.pages?.total, meta.pages?.list.length, meta.pages?.list[0]?.url], [1234, 200, 'https://example.com/0']);
+
+  // «Бомба»: в каталоге записан размер 10 байт, а распаковывается 200 КБ; путь повторён пять раз — читается один раз.
+  const dp = JSON.stringify({ resources: Array.from({ length: 5 }, () => ({ path: 'archive/data.warc.gz', hash: sha(warc), bytes: 10 })) });
+  const bomb = await zip([['archive/data.warc.gz', warc], ['datapackage.json', dp]]);
+  const honest = Buffer.from(bomb);
+  patchDirectory(bomb, 'archive/data.warc.gz', 24, 10);
+  await writeFile(join(dir, 'bomb.wacz'), bomb);
+  await writeFile(join(dir, 'honest.wacz'), honest);
+  for (const [name, want] of [['bomb.wacz', 'bad'], ['honest.wacz', 'ok']] as const) {
+    let total = 0;
+    let read = 0;
+    const files = await verifyWaczResources(source(join(dir, name), bomb.length), new AbortController().signal, (n) => { total = n; }, (n) => { read += n; });
+    assert.deepEqual(files.map((f) => f.result), Array.from({ length: 5 }, () => want), name);
+    assert.ok(read <= total && total < warc.length, `${name}: прочитано ${read} из ${total}`);
+  }
+
+  // Сбой чтения посреди файла (сеть до Диска) и источник, отдавший меньше запрошенного, — ошибка проверки, а не
+  // «sha256 не совпал»; в готовые ответы она не попадает.
+  const plain = await zip([['archive/data.warc.gz', warc], ['datapackage.json', JSON.stringify({ resources: [{ path: 'archive/data.warc.gz', hash: sha(warc) }] })]], 0);
+  const path = join(dir, 'plain.wacz');
+  await writeFile(path, plain);
+  let mode: 'break' | 'short' | 'ok' = 'break';
+  const open = async (r?: { start: number; end: number }) => {
+    // Запись WARC — первая в файле; каталог ZIP в его конце читается как есть.
+    if (!r || r.start > 1000 || r.end - r.start < 10_000 || mode === 'ok') return createReadStream(path, r);
+    if (mode === 'short') return createReadStream(path, { start: r.start, end: r.start + 100 });
+    return new Readable({ read() { this.push(Buffer.alloc(100)); this.destroy(new Error('связь оборвалась')); } });
+  };
+  await assert.rejects(verifyWaczResources(rangeSource(plain.length, open), new AbortController().signal, () => {}, () => {}), { message: 'связь оборвалась' });
+  mode = 'short';
+  await assert.rejects(verifyWaczResources(rangeSource(plain.length, open), new AbortController().signal, () => {}, () => {}), /источник отдал/);
+
+  const file = { size: plain.length, sha256: 'y'.repeat(64), open };
+  const wait = async (id: string) => {
+    for (let i = 0; i < 100; i++) {
+      const v = waczVerifyJob('u1', id)!;
+      if (v.state !== 'running') return v;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error('проверка не закончилась');
+  };
+  const failed = await wait(startWaczVerify('u1', 'arch-broken', file).id);
+  assert.deepEqual([failed.state, failed.error], ['failed', 'WACZ_VERIFY_FAILED']);
+  mode = 'ok';
+  const retry = startWaczVerify('u1', 'arch-broken', file);
+  assert.equal(retry.state, 'running');
+  assert.deepEqual((await wait(retry.id)).files.map((f) => f.result), ['ok']);
+
+  // Имя файла записи — из адреса в чужом datapackage: длинный хост не выводит его за предел схемы (256).
+  assert.ok(archiveFileName(`https://${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(60)}.com/`, '2026-01-02T03:04:05.000Z', 'wacz').length <= 256);
+});
+

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type WaczPdfLayout, type WaczPdfView, type WaczVerifyView } from '@ft/shared';
+import { useEffect, useRef, useState } from 'react';
+import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type WaczAttachView, type WaczPdfLayout, type WaczPdfView, type WaczVerifyView } from '@ft/shared';
 import { trpc } from '../../lib/trpc.ts';
 
 // Архивы страниц ссылок досье (служба RuLeaks.ArchiveBox, routers/siteArchive.ts): настройки, задания, Google Диск.
@@ -145,11 +145,13 @@ export function uploadWacz(dossierId: string, itemId: string, file: File, onProg
     xhr.responseType = 'json';
     xhr.upload.onprogress = (e) => onProgress(e.loaded);
     xhr.onload = () => {
-      const body = xhr.response as { archiveId?: string; error?: string } | null;
-      if (xhr.status === 200 && body?.archiveId) resolve(body.archiveId);
+      const body = xhr.response as { archiveId?: unknown; error?: unknown } | null;
+      if (xhr.status === 200 && typeof body?.archiveId === 'string') return resolve(body.archiveId);
+      // Наш отказ — код заглавными буквами; иное поле error (ответ прокси, необработанная ошибка сервера) кодом не считается.
+      const code = typeof body?.error === 'string' && /^[A-Z][A-Z0-9_]*$/.test(body.error) ? body.error : null;
       // 413 без нашего ответа — отказ прокси перед сервером (у Cloudflare предел тела запроса — 100 МБ).
       // 5xx без нашего ответа — запрос не дошёл до приложения (прокси nginx / Cloudflare).
-      else reject(new Error(body?.error ?? (xhr.status === 413 ? 'WACZ_PROXY_SIZE' : xhr.status >= 500 ? 'UPLOAD_PROXY' : `HTTP_${xhr.status}`)));
+      reject(new Error(code ?? (xhr.status === 413 ? 'WACZ_PROXY_SIZE' : xhr.status >= 500 ? 'UPLOAD_PROXY' : `HTTP_${xhr.status}`)));
     };
     xhr.onerror = () => reject(new Error('NET'));
     xhr.onabort = () => reject(new DOMException('aborted', 'AbortError'));
@@ -158,12 +160,31 @@ export function uploadWacz(dossierId: string, itemId: string, file: File, onProg
   });
 }
 
+/**
+ * Фоновые задания архивов (подключение по ссылке Диска, проверка sha256, PDF из WACZ) живут в памяти сервера: после
+ * его перезапуска сервер задания не помнит и на опрос отвечает null. Такое задание считается сорвавшимся с этим
+ * кодом — иначе окно ждало бы его вечно.
+ */
+export const JOB_LOST = 'ARCHIVE_JOB_LOST';
+
+/**
+ * Последнее состояние задания id, пришедшее с сервера (до первого ответа — first, ответ на запуск). Сервер помнит
+ * законченное задание минуты: null на опрос после этого — не срыв, итог уже известен.
+ */
+function useLastView<T extends { id: string }>(id: string | null, job: T | null | undefined, first: T | null): T | null {
+  const last = useRef<T | null>(null);
+  if (job && job.id === id) last.current = job;
+  return last.current && last.current.id === id ? last.current : first;
+}
+
 /** Подключение готового WACZ по ссылке Google Диска: состояние фонового скачивания на сервере. */
-export function useWaczAttachJob(id: string | null) {
-  return trpc.siteArchive.attachJob.useQuery({ id: id ?? '' }, {
+export function useWaczAttachJob(id: string | null): WaczAttachView | null {
+  const data = trpc.siteArchive.attachJob.useQuery({ id: id ?? '' }, {
     enabled: !!id,
     refetchInterval: (q) => (q.state.data?.state === 'running' || q.state.data === undefined ? 1000 : false),
-  }).data ?? null;
+  }).data;
+  if (!id || data === undefined) return null;
+  return data ?? { id, state: 'failed', bytes: 0, total: null, error: JOB_LOST, archiveId: null };
 }
 
 /**
@@ -173,20 +194,46 @@ export function useWaczAttachJob(id: string | null) {
 export function useWaczVerify(target: { dossierId: string; itemId: string; archiveId: string } | null) {
   const [id, setId] = useState<string | null>(null);
   const [first, setFirst] = useState<WaczVerifyView | null>(null);
-  const start = trpc.siteArchive.waczVerify.useMutation({ onSuccess: (v) => { setFirst(v); setId(v.id); } });
-  const cancelM = trpc.siteArchive.waczVerifyCancel.useMutation();
+  const utils = trpc.useUtils();
+  // Поколение запуска: ответ, пришедший после reset (окно закрыли, пока проверка заводилась), не показывается — окно
+  // к тому времени может быть открыто для другого архива, — а заведённая проверка отменяется.
+  const gen = useRef(0);
+  const start = trpc.siteArchive.waczVerify.useMutation();
   const job = trpc.siteArchive.waczVerifyJob.useQuery({ id: id ?? '' }, {
     enabled: !!id && first?.state === 'running',
     refetchInterval: (q) => (q.state.data?.state === 'running' || q.state.data === undefined ? 1000 : false),
   }).data;
-  const view = id ? (job && job.id === id ? job : first) : null;
+  const known = useLastView(id, job, first);
+  const view: WaczVerifyView | null = !id ? null
+    : job && job.id === id ? job
+    : job === null && known?.state === 'running' ? { ...known, state: 'failed', error: JOB_LOST }
+    : known;
+  const cancel = (jobId: string) => void utils.client.siteArchive.waczVerifyCancel.mutate({ id: jobId }).catch(() => undefined);
+  // Страницу закрыли при идущей проверке: без отмены она дочитала бы архив впустую и занимала место в очереди.
+  const live = useRef<string | null>(null);
+  live.current = id && view?.state === 'running' ? id : null;
+  useEffect(() => () => {
+    gen.current++;
+    if (live.current) cancel(live.current);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return {
     view,
     error: start.error,
     starting: start.isPending,
-    start: () => target && start.mutate(target),
-    cancel: () => { if (id && view?.state === 'running') cancelM.mutate({ id }); },
-    reset: () => { setId(null); setFirst(null); start.reset(); },
+    start: () => {
+      if (!target) return;
+      const g = gen.current;
+      start.mutateAsync(target).then((v) => {
+        if (g !== gen.current) {
+          if (v.state === 'running') cancel(v.id);
+          return;
+        }
+        setFirst(v);
+        setId(v.id);
+      }, () => undefined);
+    },
+    cancel: () => { if (id && view?.state === 'running') cancel(id); },
+    reset: () => { gen.current++; setId(null); setFirst(null); start.reset(); },
   };
 }
 
@@ -200,13 +247,20 @@ export const waczPdfActive = (v: WaczPdfView | null | undefined) => !!v && v.sta
 export function useWaczPdf(target: { dossierId: string; itemId: string; archiveId: string } | null) {
   const [id, setId] = useState<string | null>(null);
   const [first, setFirst] = useState<WaczPdfView | null>(null);
-  const start = trpc.siteArchive.waczPdf.useMutation({ onSuccess: (v) => { setFirst(v); setId(v.id); } });
+  // Поколение запуска — как в useWaczVerify: ответ после reset (окно закрыли, пока печать заводилась) не показывается,
+  // заведённая печать отменяется.
+  const gen = useRef(0);
+  const start = trpc.siteArchive.waczPdf.useMutation();
   const cancelM = trpc.siteArchive.waczPdfCancel.useMutation();
   const job = trpc.siteArchive.waczPdfJob.useQuery({ id: id ?? '' }, {
     enabled: !!id,
     refetchInterval: (q) => (waczPdfActive(q.state.data) || q.state.data === undefined ? 1000 : false),
   }).data;
-  const view = id ? (job && job.id === id ? job : first) : null;
+  const known = useLastView(id, job, first);
+  const view: WaczPdfView | null = !id ? null
+    : job && job.id === id ? job
+    : job === null && known && waczPdfActive(known) ? { ...known, state: 'failed', error: JOB_LOST }
+    : known;
   return {
     view,
     error: start.error,
@@ -214,9 +268,15 @@ export function useWaczPdf(target: { dossierId: string; itemId: string; archiveI
     /** to — запись, если её ещё нет в target (только что подключённый WACZ). */
     start: (layout: WaczPdfLayout, to?: { dossierId: string; itemId: string; archiveId: string }) => {
       const where = to ?? target;
-      if (where) start.mutate({ ...where, layout });
+      if (!where) return;
+      const g = gen.current;
+      start.mutateAsync({ ...where, layout }).then((v) => {
+        if (g !== gen.current) return cancelM.mutate({ id: v.id });
+        setFirst(v);
+        setId(v.id);
+      }, () => undefined);
     },
     cancel: () => { if (id && waczPdfActive(view)) cancelM.mutate({ id }); },
-    reset: () => { setId(null); setFirst(null); start.reset(); },
+    reset: () => { gen.current++; setId(null); setFirst(null); start.reset(); },
   };
 }

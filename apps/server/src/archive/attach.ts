@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -56,8 +56,9 @@ export const checkAttachPlace = linkOf;
 export async function attachUploadedWacz(deps: Deps, userId: string, p: Place, body: Readable, declared: number, signal: AbortSignal): Promise<string> {
   const linkUrl = await linkOf(deps, userId, p);
   const archiveId = newId();
-  const stored = await storeWacz(deps, userId, { ...p, archiveId }, body, declared, WACZ_ATTACH_MAX_BYTES, signal);
+  // До приёма файла: сбой этого запроса после него оставил бы файл в квоте без записи в досье.
   const user = await deps.users.get(userId);
+  const stored = await storeWacz(deps, userId, { ...p, archiveId }, body, declared, WACZ_ATTACH_MAX_BYTES, signal);
   const record = recordOf(userId, user?.displayName, linkUrl, stored.info, 'upload', { storeId: stored.id, size: stored.size, sha256: stored.sha256 }, archiveId);
   return attachRecord(deps, { userId, ...p, linkUrl }, record, () => dropStored(deps, [stored.id]), signal);
 }
@@ -73,6 +74,8 @@ interface LinkJob extends WaczAttachView {
 const jobs = new Map<string, LinkJob>();
 /** Готовое или неудачное подключение помнится столько — страница успевает его прочитать. */
 const KEEP_MS = 10 * 60_000;
+/** Временные каталоги скачиваний по ссылке Диска — в каталоге временных файлов ОС. */
+const TEMP_PREFIX = 'ft-wacz-';
 /** Скачиваний сразу на пользователя и на процесс: каждое — до гигабайта через сервер. */
 const MAX_PER_USER = 2;
 const MAX_RUNNING = 4;
@@ -98,14 +101,17 @@ export async function startDriveLinkAttach(deps: Deps, userId: string, p: Place,
   sweep();
   const linkUrl = await linkOf(deps, userId, p);
   const running = [...jobs.values()].filter((j) => j.state === 'running');
-  if (running.length >= MAX_RUNNING || running.filter((j) => j.userId === userId).length >= MAX_PER_USER) throw new SaveFailed('ARCHIVE_BUSY');
+  if (running.length >= MAX_RUNNING || running.filter((j) => j.userId === userId).length >= MAX_PER_USER) throw new SaveFailed('WACZ_ATTACH_BUSY');
   const job: LinkJob = {
     id: newId(), state: 'running', bytes: 0, total: null, error: null, archiveId: null, userId, ctrl: new AbortController(), finishedAt: null,
   };
   jobs.set(job.id, job);
   void (async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'ft-wacz-'));
+    // Всё в try: отказ на любом шаге (каталог для временных файлов переполнен) — неудача задания, а не
+    // необработанное отклонение, на котором сервер останавливается.
+    let dir: string | null = null;
     try {
+      dir = await mkdtemp(join(tmpdir(), TEMP_PREFIX));
       const path = join(dir, 'link.wacz');
       const got = await downloadPublicDrive(ref, path, WACZ_ATTACH_MAX_BYTES, job.ctrl.signal, (bytes, total) => {
         job.bytes = bytes;
@@ -127,10 +133,25 @@ export async function startDriveLinkAttach(deps: Deps, userId: string, p: Place,
       console.warn(`wacz: подключение по ссылке Диска не удалось: ${(e as Error).message}${detail ? ` — ${detail}` : ''}`);
     } finally {
       job.finishedAt = Date.now();
-      await rm(dir, { recursive: true, force: true }).catch(() => {});
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   })();
   return view(job);
+}
+
+/**
+ * Запуск сервера: временные каталоги скачиваний, оставшиеся после падения или kill (в каждом до гигабайта). Только
+ * старше суток — рядом может работать другой экземпляр сервера.
+ */
+export async function sweepAttachTemp() {
+  const root = tmpdir();
+  const old = Date.now() - 24 * 3600_000;
+  for (const name of await readdir(root).catch(() => [] as string[])) {
+    if (!name.startsWith(TEMP_PREFIX)) continue;
+    const path = join(root, name);
+    const st = await stat(path).catch(() => null);
+    if (st?.isDirectory() && st.mtimeMs < old) await rm(path, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 /** Состояние подключения — только тому, кто его начал. */

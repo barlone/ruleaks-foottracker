@@ -87,6 +87,8 @@ export function registerUserFiles(app: FastifyInstance, deps: Deps) {
       const user = await deps.users.get(userId);
       if (!user) return fail(req, reply, 401, 'NO_SESSION');
       if (!(await loadAccess(deps, user.tgId)).active) return fail(req, reply, 403, 'SUBSCRIPTION_INACTIVE');
+      // Раздел архивов выключен: подключённый файл было бы нечем ни показать, ни убрать.
+      if (!deps.siteArchive) return fail(req, reply, 404, 'NOT_FOUND');
       if (!storeEnabled()) return fail(req, reply, 403, 'STORE_OFF');
       const place = { dossierId: req.params.dossierId, itemId: req.params.itemId };
       try {

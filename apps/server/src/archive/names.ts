@@ -8,7 +8,8 @@ export const ARCHIVE_MIME: Record<ArchiveFormat, string> = { pdf: 'application/p
 export function archiveFileName(url: string, at: string, format: ArchiveFormat): string {
   let host = 'page';
   try {
-    host = new URL(url).hostname.replace(/^www\./, '') || host;
+    // Адрес бывает из чужого файла (mainPageURL готового WACZ): имя хоста обрезается, имя файла в записи — до 256.
+    host = new URL(url).hostname.replace(/^www\./, '').slice(0, 120) || host;
   } catch {
     // адрес проверен при постановке
   }

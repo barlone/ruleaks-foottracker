@@ -48,10 +48,10 @@ const FORMAT_HINT: Record<ArchiveFormat, string> = {
 
 const formatShort = (f: ArchiveFormat) => (f === 'pdf' ? 'PDF' : 'WACZ');
 
-function Check({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
+function Check({ checked, onChange, disabled, children }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; children: ReactNode }) {
   return (
-    <label className="flex cursor-pointer items-start gap-2 text-sm">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-1 accent-[var(--color-mint)]" />
+    <label className={`flex items-start gap-2 text-sm ${disabled ? 'opacity-60' : 'cursor-pointer'}`}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="mt-1 accent-[var(--color-mint)]" />
       <span>{children}</span>
     </label>
   );
@@ -388,6 +388,9 @@ export function ArchiveChip({ job, onOpen }: { job: ArchiveJobView; onOpen: () =
   );
 }
 
+/** Файл записи, подключённый по общедоступной ссылке Google Диска. */
+const linked = (a: LinkArchive) => a.files.find((f) => f.publicDriveId);
+
 /** Сохранённые архивы ссылки (LinkArchive): новые сверху; файлы — с Диска того, кто снял, или из хранилища сервера. */
 export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, meId, onRemove, onView, pdfFromWacz }: {
   dossierId: string; itemId: string; linkUrl: string; archives: LinkArchive[]; editable: boolean; meId: string | null; onRemove: (archiveId: string) => void;
@@ -412,8 +415,8 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
             {a.origin && <span className="font-mono text-[10px] text-mute" title={t('Готовый WACZ, снятый другим сервисом')}>{t('готовый WACZ')}</span>}
             {a.channel && <span className="font-mono text-[10px] text-mute" title={a.channel.name}>{channelText(a.channel)}</span>}
             {a.storage === 'server' && <span className="inline-flex items-center gap-1 font-mono text-[10px] text-mute"><HardDrive size={10} /> {t('на сервере')}</span>}
-            {a.storage === 'drive-link' && a.files[0]?.publicDriveId && (
-              <a href={publicDriveViewUrl(a.files[0].publicDriveId)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-mono text-[10px] text-mute hover:text-mint">
+            {a.storage === 'drive-link' && linked(a) && (
+              <a href={publicDriveViewUrl(linked(a)!.publicDriveId!, linked(a)!.publicDriveKey)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-mono text-[10px] text-mute hover:text-mint">
                 <CloudUpload size={10} /> {t('по ссылке Google Диска')}
               </a>
             )}
@@ -559,6 +562,10 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
   const [layout, setLayout] = useState<WaczPdfLayout>('a4');
   const [printing, setPrinting] = useState(false);
   const pdf = useWaczPdf(null);
+  // «Отмена» нажата, пока сервер ещё заводит скачивание: его id ещё нет — отменяется, как только придёт.
+  const dropped = useRef(false);
+  // Страницу закрыли посреди загрузки файла — она прерывается.
+  useEffect(() => () => ctrl.current?.abort(), []);
 
   const free = okStore ? Math.max(0, okStore.quota - okStore.used) : 0;
   const fileProblem = !file ? null
@@ -568,20 +575,28 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
     : null;
   const linkOk = !!parsePublicDriveLink(link);
   const uploading = sent !== null;
-  const downloading = job?.state === 'running' || (start.isPending);
+  // Файл отправлен целиком: сервер досчитывает и проверяет его, отменить это уже нельзя.
+  const sentAll = uploading && !!file && sent >= file.size;
+  const downloading = !!jobId || start.isPending;
   const busy = uploading || downloading || printing;
 
-  const finish = (archiveId: string | null) => {
+  const refresh = () => {
     void utils.dossiers.get.invalidate({ id: dossierId });
     void utils.userStorage.status.invalidate();
+  };
+
+  /** Архив подключён; ответ — пошла ли за ним печать PDF (окно тогда остаётся занятым). */
+  const finish = (archiveId: string | null): boolean => {
+    refresh();
     toast(t('Готовый WACZ подключён к ссылке'));
     if (!makePdf || !archiveId) {
       onDone();
-      return;
+      return false;
     }
     onBusy(true);
     setPrinting(true);
     pdf.start(layout, { dossierId, itemId, archiveId });
+    return true;
   };
 
   // Печать PDF не запустилась (занято, нет прав) — архив уже подключён, окно закрывается с сообщением.
@@ -610,19 +625,33 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
       const c = new AbortController();
       ctrl.current = c;
       setSent(0);
+      let printingNext = false;
       try {
-        finish(await uploadWacz(dossierId, itemId, file!, setSent, c.signal));
+        printingNext = finish(await uploadWacz(dossierId, itemId, file!, setSent, c.signal));
       } catch (e) {
-        if ((e as Error).name !== 'AbortError') setError((e as Error).message === 'NET' ? t('Файл не удалось загрузить на сервер — проверьте соединение') : codeText((e as Error).message));
+        const code = (e as Error).message;
+        // Отмена могла опоздать: если файл уже был у сервера целиком, он подключён.
+        if ((e as Error).name === 'AbortError') refresh();
+        else {
+          setError(code === 'NET' ? t('Файл не удалось загрузить на сервер — проверьте соединение')
+            : /^HTTP_\d+$/.test(code) ? t('Сервер не принял файл (ответ HTTP {status})', { status: code.slice(5) })
+            : codeText(code));
+        }
       } finally {
         setSent(null);
         ctrl.current = null;
-        onBusy(false);
+        if (!printingNext) onBusy(false);
       }
       return;
     }
+    dropped.current = false;
     try {
       const v = await start.mutateAsync({ dossierId, itemId, link: link.trim() });
+      if (dropped.current) {
+        cancelJob.mutate({ id: v.id });
+        onBusy(false);
+        return;
+      }
       setJobId(v.id);
     } catch (e) {
       setError(errorText(e));
@@ -633,6 +662,7 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
   const cancel = () => {
     if (ctrl.current) ctrl.current.abort();
     else if (jobId) cancelJob.mutate({ id: jobId });
+    else if (start.isPending) dropped.current = true;
   };
 
   return (
@@ -650,7 +680,7 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
               {fileProblem && <WarnNote>{fileProblem}</WarnNote>}
             </div>
           )}
-          <TargetOption checked={source === 'drive-link'} disabled={busy} onPick={() => setSource('drive-link')} title={t('Ссылка Google Диска, доступная всем')}>
+          <TargetOption checked={source === 'drive-link'} disabled={busy} onPick={() => { setSource('drive-link'); setFile(null); }} title={t('Ссылка Google Диска, доступная всем')}>
             {t('файл остаётся на том Диске; если владелец закроет доступ или удалит его, архив перестанет открываться')}
           </TargetOption>
           {source === 'drive-link' && (
@@ -675,18 +705,19 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
       </Field>
       {pdfAvailable && (
         <div className="space-y-3">
-          <Check checked={makePdf} onChange={setMakePdf}>
+          <Check checked={makePdf} onChange={setMakePdf} disabled={busy}>
             {t('Сразу сделать PDF главной страницы')}
             <span className="block text-xs text-mute">{t('служба архивации откроет страницу из WACZ без выхода в интернет и напечатает её; PDF — в вашу квоту на сервере или на ваш Google Диск')}</span>
           </Check>
-          {makePdf && <div className="pl-6"><LayoutField value={layout} onChange={setLayout} /></div>}
+          {makePdf && <div className={`pl-6 ${busy ? 'pointer-events-none opacity-60' : ''}`}><LayoutField value={layout} onChange={setLayout} /></div>}
         </div>
       )}
       {uploading && <Bar done={sent} total={file?.size ?? null} />}
+      {sentAll && <div className="text-xs text-dim">{t('Файл отправлен — сервер проверяет его…')}</div>}
       {downloading && job && <><div className="text-xs text-dim">{t('Сервер скачивает файл с Google Диска и проверяет его…')}</div><Bar done={job.bytes} total={job.total} /></>}
       {error && <WarnNote>{error}</WarnNote>}
       <div className="flex justify-end gap-2">
-        {busy && <Button type="button" onClick={cancel}>{t('Отмена')}</Button>}
+        {busy && !printing && !sentAll && <Button type="button" onClick={cancel}>{t('Отмена')}</Button>}
         <Button
           type="submit"
           variant="primary"

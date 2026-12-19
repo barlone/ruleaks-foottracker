@@ -786,7 +786,8 @@ dialog, `WaczAttachForm`; server `archive/attach.ts`, editors with active access
 /user-files/wacz/<dossier>/<item>` into the user's server quota (`storeWacz`; `storage = 'server'`), or a Google Drive
 file shared «by link» (`parsePublicDriveLink`; `siteArchive.attachDriveLink` / `attachJob` / `attachCancel` — an
 in-memory job downloads it once to check it and take size + sha256; `storage = 'drive-link'`, `publicDriveId`, the
-file stays there and is read keyless by `archive/driveLink.ts`, hosts limited to Google's); the dsStalkerWorker
+file stays there and is read keyless by `archive/driveLink.ts`, hosts limited to Google's; its 60 s timeout is for
+the response headers and for each next chunk of the body, never for the whole file); the dsStalkerWorker
 source is a disabled «не реализовано» row. Both are checked by `archive/wacz.ts` (`inspectWacz`: ZIP central
 directory, `datapackage.json`, WARC entries; `WACZ_NOT_WACZ`), capped by `WACZ_ATTACH_MAX_BYTES` (1 GiB), and
 recorded with `attachRecord` (`archive/save.ts`); `LinkArchive.origin` marks them, `pageUrl` (the WACZ's
@@ -803,16 +804,24 @@ that `datapackage.json` is unchanged since signing with that (anonymous, browser
 presence and size. «Проверить sha256 файлов» (`siteArchive.waczVerify` / `waczVerifyJob` / `waczVerifyCancel`,
 `archive/verify.ts`, in-memory jobs, result cached by archive id + file sha256) streams every resource
 (`verifyWaczResources`, `ZipSource.stream`) and compares its sha256 with `datapackage.json` — step 1 of the
-wacz-auth spec; the whole archive is read, from Drive too. Shown as text, never as links (foreign data).
+wacz-auth spec; the whole archive is read, from Drive too (a read, so `authedProcedure` although a mutation). `bad`
+means the content differs; a failed read of the archive itself must throw (job `failed`, not cached), never become
+`bad`. The file is foreign: one ZIP entry is read once whatever `resources` repeats, inflating stops at the size from
+the ZIP directory, pages beyond the shown 200 are only counted — keep such bounds when reading more of a WACZ. Shown as text, never as links (foreign data).
 PDF of an attached WACZ's main page («PDF из WACZ» on a record with a WACZ and no PDF, or «Сразу сделать PDF главной
 страницы» in the attach form; `siteArchive.waczPdf` / `waczPdfJob` / `waczPdfCancel`, editors with active access):
 the WACZ is streamed to the ArchiveBox fork's `POST ruleaks/wacz-pdf?url&ts&layout` (its ARCHITECTURE.md §4.2 — keep
 `HttpSiteArchiver.waczPdf` in step; Chrome there opens the page through wabac.js with the network locked, layout
-`a4` | `single`), `archive/waczPdf.ts` runs the in-memory jobs one at a time (3 per user, 10 queued), the page is
-`record.pageUrl ?? record.url` at `cdxTimestamp(record.at)`. The PDF goes into the record itself (`addRecordFile` in
+`a4` | `single`), `archive/waczPdf.ts` runs the in-memory jobs one at a time (3 per user, 10 queued; a second order
+for the same record gets the same job, another user's — `WACZ_PDF_RUNNING`; a job cancelled in the queue ends at
+once), the page is `record.pageUrl ?? record.url` at `cdxTimestamp(record.at)`. The record, the rights and the file
+are read again when the job's turn comes (`source()`), not taken from the order: the archive may be gone by then. The PDF goes into the record itself (`addRecordFile` in
 `archive/save.ts`: rights, record and «no PDF yet» rechecked in the transaction — `WACZ_PDF_EXISTS`,
 `ARCHIVE_RECORD_GONE`): the orderer's server quota first, else their Drive when the record is theirs and not on the
 server; a record may thus mix storages per file. Codes `WACZ_PDF_*`; an older service (404) → `WACZ_PDF_UNSUPPORTED`.
+The in-memory archive jobs (Drive-link attach, sha256 check, PDF from WACZ) are lost with a server restart: the job
+query then answers `null`, and the web hooks (`useWaczAttachJob`, `useWaczVerify`, `useWaczPdf`) turn that into a
+failed job with `JOB_LOST` (`ARCHIVE_JOB_LOST`) — a new job hook must do the same, or its window waits forever.
 Tests: `apps/server/tests/wacz.test.ts` (a local fake server stands in for Google — `setPublicDriveBase`).
 Archives are not in `.ftx` export or the PDF report.
 

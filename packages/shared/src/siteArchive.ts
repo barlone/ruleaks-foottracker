@@ -198,7 +198,8 @@ export interface WaczAttachView {
 }
 
 /** Ссылка на файл Google Диска для просмотра в браузере (у записи с storage = 'drive-link'). */
-export const publicDriveViewUrl = (id: string) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
+export const publicDriveViewUrl = (id: string, resourceKey?: string | null) =>
+  `https://drive.google.com/file/d/${encodeURIComponent(id)}/view${resourceKey ? `?resourcekey=${encodeURIComponent(resourceKey)}` : ''}`;
 
 /**
  * Ссылка на файл Google Диска для подключения готового WACZ: drive.google.com/file/d/<id>/…, …/open?id=,

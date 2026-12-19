@@ -15,7 +15,7 @@ import { cancelDriveLinkAttach, driveLinkAttachJob, startDriveLinkAttach } from 
 import { playerToken, playerUrl } from '../archive/player.ts';
 import { openRecordFile, type RecordFile } from '../archive/recordFile.ts';
 import { VerifyBusy, cancelWaczVerify, startWaczVerify, waczVerifyJob } from '../archive/verify.ts';
-import { WaczPdfBusy, cancelWaczPdf, startWaczPdf, waczPdfJob } from '../archive/waczPdf.ts';
+import { WaczPdfBusy, WaczPdfRunning, cancelWaczPdf, startWaczPdf, waczPdfJob } from '../archive/waczPdf.ts';
 import { WaczRefused, rangeSource, readWaczMeta } from '../archive/wacz.ts';
 import { DriveLinkError } from '../archive/driveLink.ts';
 import { DriveError, type Deps } from '../ports.ts';
@@ -30,8 +30,13 @@ import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 
 const sa = appConfig.siteArchive;
 
-/** Сведения из WACZ по sha256 файла: файл неизменяем, повторное открытие окна не читает его заново. */
+/**
+ * Сведения из WACZ по записи и sha256 её файла: файл неизменяем, повторное открытие окна не читает его заново. Ключ —
+ * с id записи: у файла по ссылке Диска sha256 — из записи, а не посчитан при этом чтении, и сведения подменённого там
+ * файла не должны достаться другой записи с тем же sha256. metaReading — идущие чтения: одинаковые запросы ждут одно.
+ */
 const metaCache = new Map<string, WaczMetaView>();
+const metaReading = new Map<string, Promise<WaczMetaView>>();
 const META_CACHE_MAX = 200;
 const Id = z.string().min(1).max(64);
 
@@ -222,7 +227,7 @@ export const siteArchiveRouter = router({
         return await startDriveLinkAttach(ctx.deps, ctx.user.id, input, ref);
       } catch (e) {
         if (!(e instanceof SaveFailed)) throw e;
-        const code = e.message === 'ARCHIVE_BUSY' ? 'TOO_MANY_REQUESTS' : e.message === 'NO_RIGHTS' ? 'FORBIDDEN' : 'NOT_FOUND';
+        const code = e.message === 'WACZ_ATTACH_BUSY' ? 'TOO_MANY_REQUESTS' : e.message === 'NO_RIGHTS' ? 'FORBIDDEN' : 'NOT_FOUND';
         throw new TRPCError({ code, message: e.message });
       }
     })),
@@ -246,12 +251,18 @@ export const siteArchiveRouter = router({
     .input(ArchiveRef)
     .query(({ ctx, input }) => enabled(async (): Promise<WaczMetaView> => {
       const file = await waczOf(ctx.deps, ctx.user.id, input);
-      const cached = metaCache.get(file.sha256);
+      const key = `${input.archiveId}:${file.sha256}`;
+      const cached = metaCache.get(key);
       if (cached) return cached;
       try {
-        const meta = await readWaczMeta(rangeSource(file.size, (r) => file.open(r)));
+        let reading = metaReading.get(key);
+        if (!reading) {
+          reading = readWaczMeta(rangeSource(file.size, (r) => file.open(r))).finally(() => metaReading.delete(key));
+          metaReading.set(key, reading);
+        }
+        const meta = await reading;
         if (metaCache.size >= META_CACHE_MAX) metaCache.delete(metaCache.keys().next().value!);
-        metaCache.set(file.sha256, meta);
+        metaCache.set(key, meta);
         return meta;
       } catch (e) {
         if (e instanceof WaczRefused) throw new TRPCError({ code: 'UNPROCESSABLE_CONTENT', message: 'WACZ_NOT_WACZ', cause: e });
@@ -308,9 +319,10 @@ export const siteArchiveRouter = router({
       const wacz = await openRecordFile(ctx.deps, record, { dossierId: d.id, itemId: input.itemId }, 'wacz');
       if (typeof wacz === 'string') throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_FILE_GONE' });
       try {
-        return startWaczPdf(ctx.deps, { userId: ctx.user.id, dossierId: d.id, itemId: input.itemId, record, wacz, layout: input.layout });
+        return startWaczPdf(ctx.deps, { userId: ctx.user.id, dossierId: d.id, itemId: input.itemId, archiveId: record.id, layout: input.layout });
       } catch (e) {
         if (e instanceof WaczPdfBusy) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: e.message });
+        if (e instanceof WaczPdfRunning) throw new TRPCError({ code: 'CONFLICT', message: e.message });
         throw e;
       }
     })),

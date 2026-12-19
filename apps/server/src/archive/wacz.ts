@@ -49,6 +49,8 @@ const MAX_CD = 32 * 1024 * 1024;
 const MAX_JSON = 4 * 1024 * 1024;
 /** pages.jsonl больше этого не читается (в нём бывает полный текст страниц). */
 const MAX_PAGES = 16 * 1024 * 1024;
+/** Строка pages.jsonl длиннее этого (полный текст страницы) не разбирается — страница только считается. */
+const MAX_PAGE_LINE = 1024 * 1024;
 
 interface Entry {
   name: string;
@@ -172,20 +174,35 @@ function parseObject(buf: Buffer, what: string): Record<string, unknown> {
 async function readPages(src: ZipSource, byName: Map<string, Entry>): Promise<WaczMetaView['pages']> {
   const e = byName.get('pages/pages.jsonl');
   if (!e || e.size > MAX_PAGES || e.compressed > MAX_PAGES) return null;
-  let text: string;
+  let buf: Buffer;
   try {
-    text = (await readEntry(src, e, MAX_PAGES)).toString('utf8');
+    buf = await readEntry(src, e, MAX_PAGES);
   } catch (err) {
     if (err instanceof WaczRefused) return null;
     throw err;
   }
+  // Разбор идёт в общем потоке сервера, а файл чужой и до 16 МиБ: JSON разбирается только у строк, которые попадут
+  // в список; остальные лишь считаются (поиск перевода строки в буфере) — иначе один архив с миллионом строк
+  // останавливал бы сервер на секунды.
   const list: NonNullable<WaczMetaView['pages']>['list'] = [];
   let total = 0;
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
+  for (let pos = 0; pos < buf.length;) {
+    const nl = buf.indexOf(0x0a, pos);
+    const end = nl < 0 ? buf.length : nl;
+    const from = pos;
+    pos = end + 1;
+    if (list.length >= WACZ_META_PAGES_MAX) {
+      // Заголовок файла — первая строка, он уже позади: непустая строка — страница.
+      if (end - from > 2) total++;
+      continue;
+    }
+    if (end - from > MAX_PAGE_LINE) {
+      total++;
+      continue;
+    }
     let o: Record<string, unknown> | null;
     try {
-      o = JSON.parse(line) as Record<string, unknown> | null;
+      o = JSON.parse(buf.toString('utf8', from, end)) as Record<string, unknown> | null;
     } catch {
       continue;
     }
@@ -193,7 +210,7 @@ async function readPages(src: ZipSource, byName: Map<string, Entry>): Promise<Wa
     const url = str(o?.url, 4096);
     if (!o || !url) continue;
     total++;
-    if (list.length < WACZ_META_PAGES_MAX) list.push({ url, title: str(o.title, 500), ts: isoOrNull(o.ts) });
+    list.push({ url, title: str(o.title, 500), ts: isoOrNull(o.ts) });
   }
   return { total, list };
 }
@@ -204,6 +221,11 @@ async function openWacz(src0: ZipSource) {
   const head = await src0.read(0, 4);
   if (head.readUInt32LE(0) !== LFH) throw new WaczRefused('не ZIP');
   const { entries, src } = await readCentralDirectory(src0);
+  // Два элемента с одним именем разные программы читают по-разному (первый или последний): подпись и сведения
+  // относились бы к одному описанию, а воспроизводилось бы другое.
+  for (const name of ['datapackage.json', 'datapackage-digest.json']) {
+    if (entries.filter((e) => e.name === name).length > 1) throw new WaczRefused(`в архиве несколько ${name}`);
+  }
   const dpEntry = entries.find((e) => e.name === 'datapackage.json');
   if (!dpEntry) throw new WaczRefused('нет datapackage.json');
   const warcs = entries.filter((e) => /^archive\/[^/]+\.warc(\.gz)?$/i.test(e.name)).length;
@@ -378,6 +400,10 @@ export function readWaczMetaFile(path: string): Promise<WaczMetaView> {
   return withFile(path, readWaczMeta);
 }
 
+/** Проверка sha256: распаковать можно не больше этого и не больше VERIFY_OUT_RATIO размеров самого файла. */
+const VERIFY_MIN_OUT = 2 * 1024 ** 3;
+const VERIFY_OUT_RATIO = 16;
+
 /** Где в файле лежат данные элемента ZIP (после локального заголовка). */
 async function dataStart(src: ZipSource, e: Entry): Promise<number> {
   if (e.offset + 30 > src.size) throw new WaczRefused('элемент ZIP повреждён');
@@ -388,7 +414,17 @@ async function dataStart(src: ZipSource, e: Entry): Promise<number> {
   return at;
 }
 
-/** sha256 содержимого элемента (распакованного) потоком; прочитано меньше, чем записано в каталоге, — null. */
+/** Содержимое элемента не то, что записано в каталоге ZIP (распаковалось больше заявленного). */
+class EntryMismatch extends Error {}
+
+/** Ошибка распаковки: данные элемента испорчены (а не источник оборвался). */
+const zlibError = (e: unknown) => typeof (e as { code?: unknown }).code === 'string' && /^Z_/.test((e as { code: string }).code);
+
+/**
+ * sha256 содержимого элемента (распакованного) потоком; null — содержимое не то, что записано (не распаковывается,
+ * размер не сходится). Сбой чтения самого файла (сеть до Google, файл убрали) — исключение, а не null: иначе целый
+ * архив показывался бы испорченным.
+ */
 async function entrySha256(src: ZipSource, e: Entry, onBytes: (n: number) => void, signal: AbortSignal): Promise<string | null> {
   const hash = createHash('sha256');
   if (!e.compressed) return e.size ? null : hash.digest('hex');
@@ -408,6 +444,8 @@ async function entrySha256(src: ZipSource, e: Entry, onBytes: (n: number) => voi
   const sink = new Writable({
     write(c: Buffer, _enc, cb) {
       out += c.length;
+      // Больше, чем записано в каталоге, — дальше не распаковывается («бомба» в маленьком файле).
+      if (out > e.size) return cb(new EntryMismatch());
       hash.update(c);
       cb();
     },
@@ -418,10 +456,13 @@ async function entrySha256(src: ZipSource, e: Entry, onBytes: (n: number) => voi
     else await pipeline(body, count, sink, { signal });
   } catch (err) {
     if (signal.aborted) throw err;
-    // Не распаковывается или поток оборвался — содержимое не то, что записано.
-    return null;
+    if (err instanceof EntryMismatch) return null;
+    // Не распаковывается при полностью прочитанных данных — содержимое не то; оборвалось раньше — сбой источника.
+    if (zlibError(err) && (read === e.compressed || (err as { code: string }).code !== 'Z_BUF_ERROR')) return null;
+    throw err;
   }
-  return read === e.compressed && out === e.size ? hash.digest('hex') : null;
+  if (read < e.compressed) throw new Error(`источник отдал ${read} байт из ${e.compressed}`);
+  return out === e.size ? hash.digest('hex') : null;
 }
 
 /**
@@ -441,12 +482,25 @@ export async function verifyWaczResources(
     const m = typeof o.hash === 'string' ? /^sha256:([0-9a-f]{64})$/i.exec(o.hash) : null;
     return [{ path, want: m ? m[1]!.toLowerCase() : null, entry: byName.get(path) }];
   });
-  onTotal(list.reduce((n, x) => n + (x.want && x.entry ? x.entry.compressed : 0), 0));
+  onTotal([...new Set(list.flatMap((x) => (x.want && x.entry ? [x.entry] : [])))].reduce((n, e) => n + e.compressed, 0));
+  // Каждый элемент ZIP читается один раз, сколько бы строк resources на него ни ссылалось, а всего распаковывается
+  // не больше, чем весит файл на диске с запасом (сжатые deflate WARC и индексы): чужой файл в мегабайт с повторами
+  // и «бомбами» иначе занимал бы проверку на часы.
+  const sums = new Map<Entry, string | null>();
+  const limit = Math.max(VERIFY_MIN_OUT, src.size * VERIFY_OUT_RATIO);
+  let unpacked = 0;
   const files: WaczVerifyView['files'] = [];
   for (const x of list) {
     if (!x.entry) files.push({ path: x.path, result: 'missing' });
     else if (!x.want) files.push({ path: x.path, result: 'skipped' });
-    else files.push({ path: x.path, result: (await entrySha256(src, x.entry, onBytes, signal)) === x.want ? 'ok' : 'bad' });
+    else {
+      if (!sums.has(x.entry)) {
+        unpacked += x.entry.size;
+        if (unpacked > limit) throw new WaczRefused('файлы архива распаковываются в слишком большой объём');
+        sums.set(x.entry, await entrySha256(src, x.entry, onBytes, signal));
+      }
+      files.push({ path: x.path, result: sums.get(x.entry) === x.want ? 'ok' : 'bad' });
+    }
   }
   return files;
 }

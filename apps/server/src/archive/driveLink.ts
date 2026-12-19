@@ -34,8 +34,40 @@ export function setPublicDriveBase(url: string) {
   base = url.replace(/\/+$/, '');
 }
 
-const TIMEOUT_MS = 60_000;
+/** Сколько ждать заголовков ответа (каждого из переходов вместе) и сколько — очередного куска тела. */
+let TIMEOUT_MS = 60_000;
+/** Только для тестов: короткий срок ожидания. */
+export function setPublicDriveTimeout(ms: number) {
+  TIMEOUT_MS = ms;
+}
 const MAX_REDIRECTS = 5;
+
+/**
+ * Тело ответа потоком. Срок — на ожидание очередного куска от Google, а не на весь файл: гигабайт качается минуты, а
+ * читатель досье может забирать его ещё медленнее (пока он не просит данных, таймер не идёт). Молчание дольше срока
+ * или закрытие потока обрывают соединение.
+ */
+function bodyOf(res: Response, ctrl: AbortController, signal?: AbortSignal): Readable {
+  const reader = (res.body as WebReadable<Uint8Array>).getReader();
+  return new Readable({
+    read() {
+      const timer = setTimeout(() => ctrl.abort(new DriveLinkError('FAILED', 'Google перестал отдавать файл')), TIMEOUT_MS);
+      reader.read().then(({ done, value }) => {
+        clearTimeout(timer);
+        this.push(done ? null : Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      }, (e: unknown) => {
+        clearTimeout(timer);
+        const why = ctrl.signal.reason;
+        this.destroy(signal?.aborted ? (e as Error) : why instanceof DriveLinkError ? why : new DriveLinkError('FAILED', `обрыв: ${(e as Error).message}`));
+      });
+    },
+    destroy(err, cb) {
+      ctrl.abort();
+      reader.cancel().catch(() => undefined);
+      cb(err);
+    },
+  });
+}
 
 function allowedHop(u: URL): boolean {
   if (u.origin === new URL(base).origin) return true;
@@ -43,14 +75,28 @@ function allowedHop(u: URL): boolean {
 }
 
 /** Ответ Google с телом файла: total — полный размер файла (из Content-Range или Content-Length), partial — 206. */
-async function request(ref: PublicDriveRef, range: ByteRange | null, signal?: AbortSignal): Promise<{ res: Response; total: number | null; partial: boolean }> {
-  let url = new URL(`${base}/download`);
+async function request(ref: PublicDriveRef, range: ByteRange | null, signal?: AbortSignal): Promise<{ body: Readable; total: number | null; partial: boolean }> {
+  const url = new URL(`${base}/download`);
   url.searchParams.set('id', ref.id);
   if (ref.resourceKey) url.searchParams.set('resourcekey', ref.resourceKey);
   url.searchParams.set('export', 'download');
   url.searchParams.set('confirm', 't');
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
-  const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  // Свой контроллер, а не AbortSignal.timeout: тот действовал бы и на чтение тела — файл, который качается дольше
+  // срока, обрывался бы посередине.
+  const ctrl = new AbortController();
+  const sig = signal ? AbortSignal.any([signal, ctrl.signal]) : ctrl.signal;
+  const timer = setTimeout(() => ctrl.abort(new DOMException('Google не ответил в срок', 'TimeoutError')), TIMEOUT_MS);
+  try {
+    return await headers(url, range, sig, signal, ctrl);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function headers(
+  from: URL, range: ByteRange | null, sig: AbortSignal, signal: AbortSignal | undefined, ctrl: AbortController,
+): Promise<{ body: Readable; total: number | null; partial: boolean }> {
+  let url = from;
   for (let hop = 0; ; hop++) {
     let res: Response;
     try {
@@ -94,23 +140,27 @@ async function request(ref: PublicDriveRef, range: ByteRange | null, signal?: Ab
     const cr = /\/(\d+)\s*$/.exec(res.headers.get('content-range') ?? '');
     const len = Number(res.headers.get('content-length'));
     const total = cr ? Number(cr[1]) : !partial && Number.isFinite(len) && len > 0 ? len : null;
-    return { res, total, partial };
+    return { body: bodyOf(res, ctrl, signal), total, partial };
   }
 }
 
-/** Вырезать из потока всего файла байты start…end (Google не принял Range). */
-function slice(start: number, end: number) {
+/**
+ * Вырезать из потока всего файла байты start…end (Google не принял Range). Дойдя до end, источник закрывается —
+ * иначе сервер докачивал бы файл целиком ради каждого куска.
+ */
+async function* slice(body: Readable, start: number, end: number) {
   let pos = 0;
-  return new Transform({
-    transform(chunk: Buffer, _enc, cb) {
+  try {
+    for await (const chunk of body as AsyncIterable<Buffer>) {
       const from = Math.max(0, start - pos);
       const to = Math.min(chunk.length, end + 1 - pos);
       pos += chunk.length;
-      if (to > from) this.push(chunk.subarray(from, to));
-      if (pos > end) this.push(null);
-      cb();
-    },
-  });
+      if (to > from) yield chunk.subarray(from, to);
+      if (pos > end) return;
+    }
+  } finally {
+    body.destroy();
+  }
 }
 
 /**
@@ -118,17 +168,12 @@ function slice(start: number, end: number) {
  * у владельца → CHANGED / NOT_PUBLIC.
  */
 export async function openPublicDrive(ref: PublicDriveRef, size: number, range?: ByteRange): Promise<NodeJS.ReadableStream> {
-  const { res, total, partial } = await request(ref, range ?? null);
+  const { body, total, partial } = await request(ref, range ?? null);
   if (total !== null && total !== size) {
-    await res.body?.cancel();
+    body.destroy();
     throw new DriveLinkError('CHANGED', `размер ${total}, а записан ${size}`);
   }
-  const body = Readable.fromWeb(res.body as WebReadable<Uint8Array>);
-  if (!range || partial) return body;
-  const cut = slice(range.start, range.end);
-  body.on('error', (e) => cut.destroy(e));
-  cut.on('close', () => body.destroy());
-  return body.pipe(cut);
+  return !range || partial ? body : Readable.from(slice(body, range.start, range.end));
 }
 
 /**
@@ -138,9 +183,9 @@ export async function openPublicDrive(ref: PublicDriveRef, size: number, range?:
 export async function downloadPublicDrive(
   ref: PublicDriveRef, path: string, maxBytes: number, signal: AbortSignal, onBytes: (done: number, total: number | null) => void,
 ): Promise<{ size: number; sha256: string }> {
-  const { res, total } = await request(ref, null, signal);
+  const { body, total } = await request(ref, null, signal);
   if (total !== null && total > maxBytes) {
-    await res.body?.cancel();
+    body.destroy();
     throw new DriveLinkError('TOO_LARGE', `${total} байт`);
   }
   const hash = createHash('sha256');
@@ -153,7 +198,7 @@ export async function downloadPublicDrive(
       cb(bytes > maxBytes ? new DriveLinkError('TOO_LARGE', 'файл больше предела') : null, chunk);
     },
   });
-  await pipeline(Readable.fromWeb(res.body as WebReadable<Uint8Array>), count, createWriteStream(path, { flags: 'wx' }), { signal });
+  await pipeline(body, count, createWriteStream(path, { flags: 'wx' }), { signal });
   if (total !== null && bytes !== total) throw new DriveLinkError('FAILED', 'файл скачан не полностью');
   return { size: bytes, sha256: hash.digest('hex') };
 }

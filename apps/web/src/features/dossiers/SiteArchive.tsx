@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Archive, CloudUpload, Download, ExternalLink, Eye, HardDrive, Info, Link2 } from 'lucide-react';
+import { Archive, CloudUpload, Download, ExternalLink, Eye, FileText, HardDrive, Info, Link2 } from 'lucide-react';
 import {
   ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, WACZ_ATTACH_MAX_BYTES, isArchiveActive, parsePublicDriveLink, publicDriveViewUrl, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
-  type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type LinkArchive,
+  type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type LinkArchive, type WaczPdfLayout,
 } from '@ft/shared';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
 import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Field, FilePicker, Input, Segmented, Select, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
@@ -12,7 +12,8 @@ import { t, tj } from '../../lib/i18n.ts';
 import { toast } from '../../lib/toast.ts';
 import { trpc } from '../../lib/trpc.ts';
 import { WaczMetaDialog } from './WaczMeta.tsx';
-import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl, targetAllowed, uploadWacz, useWaczAttachJob } from './siteArchive.ts';
+import { LayoutField, WaczPdfDialog, WaczPdfProgress } from './WaczPdf.tsx';
+import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl, targetAllowed, uploadWacz, useWaczAttachJob, useWaczPdf } from './siteArchive.ts';
 
 // Архив страницы ссылки досье: выбор форматов (в окне добавления ссылки и из строки ссылки), окно ожидания
 // (задание идёт на сервере — окно можно свернуть), итог, сохранение на Google Диск и сохранённые архивы у ссылки.
@@ -388,13 +389,16 @@ export function ArchiveChip({ job, onOpen }: { job: ArchiveJobView; onOpen: () =
 }
 
 /** Сохранённые архивы ссылки (LinkArchive): новые сверху; файлы — с Диска того, кто снял, или из хранилища сервера. */
-export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, meId, onRemove, onView }: {
+export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, meId, onRemove, onView, pdfFromWacz }: {
   dossierId: string; itemId: string; linkUrl: string; archives: LinkArchive[]; editable: boolean; meId: string | null; onRemove: (archiveId: string) => void;
   /** url — адрес снятой страницы, если он не тот, что у ссылки сейчас. */
   onView?: (target: ArchiveViewTarget, url?: string) => void;
+  /** Служба архивации есть: у архивов с WACZ без PDF кнопка «PDF из WACZ» (редакторам). */
+  pdfFromWacz?: boolean;
 }) {
   const [all, setAll] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
+  const [pdfOf, setPdfOf] = useState<LinkArchive | null>(null);
   const list = [...archives].reverse();
   const shown = all ? list : list.slice(0, 2);
   return (
@@ -426,6 +430,16 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
                 />
               </span>
             ))}
+            {editable && pdfFromWacz && a.files.some((f) => f.format === 'wacz') && !a.files.some((f) => f.format === 'pdf') && (
+              <button
+                type="button"
+                onClick={() => setPdfOf(a)}
+                title={t('Сделать PDF главной страницы из этого WACZ')}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs text-mint hover:bg-mint/10"
+              >
+                <FileText size={11} /> {t('PDF из WACZ')}
+              </button>
+            )}
             {editable && (
               <span className="opacity-0 group-hover/arch:opacity-100">
                 <ConfirmDeleteBtn
@@ -448,6 +462,11 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
         </button>
       )}
       <WaczMetaDialog target={info ? { dossierId, itemId, archiveId: info } : null} onClose={() => setInfo(null)} />
+      <WaczPdfDialog
+        target={pdfOf ? { dossierId, itemId, archiveId: pdfOf.id } : null}
+        pageUrl={pdfOf ? pdfOf.pageUrl ?? pdfOf.url ?? linkUrl : null}
+        onClose={() => setPdfOf(null)}
+      />
     </div>
   );
 }
@@ -489,7 +508,7 @@ export function ArchiveStartDialog({ url, cfg, drive, channel, target, attach, o
               </div>
             </form>
           ) : (
-            <WaczAttachForm {...attach} store={target.store} onBusy={setAttaching} />
+            <WaczAttachForm {...attach} store={target.store} onBusy={setAttaching} pdfAvailable />
           )}
         </div>
       )}
@@ -517,8 +536,10 @@ function Bar({ done, total }: { done: number; total: number | null }) {
  * (только при выделенной квоте) или по ссылке Google Диска, открытой «всем, у кого есть ссылка». Агент dsStalkerWorker
  * как источник пока не реализован — показан выключенным.
  */
-function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy }: {
+function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable }: {
   dossierId: string; itemId: string; store: ArchiveStoreView | null; onDone: () => void; onBusy: (busy: boolean) => void;
+  /** Служба архивации умеет PDF из WACZ: галочка «Сразу сделать PDF». */
+  pdfAvailable: boolean;
 }) {
   const utils = trpc.useUtils();
   const okStore = store?.state === 'ok' ? store : null;
@@ -533,6 +554,11 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy }: {
   const job = useWaczAttachJob(jobId);
   const start = trpc.siteArchive.attachDriveLink.useMutation();
   const cancelJob = trpc.siteArchive.attachCancel.useMutation();
+  // Сразу после подключения — PDF главной страницы (служба архивации печатает её из WACZ).
+  const [makePdf, setMakePdf] = useState(true);
+  const [layout, setLayout] = useState<WaczPdfLayout>('a4');
+  const [printing, setPrinting] = useState(false);
+  const pdf = useWaczPdf(null);
 
   const free = okStore ? Math.max(0, okStore.quota - okStore.used) : 0;
   const fileProblem = !file ? null
@@ -543,14 +569,29 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy }: {
   const linkOk = !!parsePublicDriveLink(link);
   const uploading = sent !== null;
   const downloading = job?.state === 'running' || (start.isPending);
-  const busy = uploading || downloading;
+  const busy = uploading || downloading || printing;
 
-  const finish = () => {
+  const finish = (archiveId: string | null) => {
     void utils.dossiers.get.invalidate({ id: dossierId });
     void utils.userStorage.status.invalidate();
     toast(t('Готовый WACZ подключён к ссылке'));
-    onDone();
+    if (!makePdf || !archiveId) {
+      onDone();
+      return;
+    }
+    onBusy(true);
+    setPrinting(true);
+    pdf.start(layout, { dossierId, itemId, archiveId });
   };
+
+  // Печать PDF не запустилась (занято, нет прав) — архив уже подключён, окно закрывается с сообщением.
+  useEffect(() => {
+    if (!printing || !pdf.error) return;
+    toast(t('PDF из WACZ не сделан: {reason}', { reason: errorText(pdf.error) }));
+    setPrinting(false);
+    onBusy(false);
+    onDone();
+  }, [pdf.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Скачивание по ссылке Диска закончилось.
   const settled = job && job.state !== 'running' ? job : null;
@@ -558,7 +599,7 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy }: {
     if (!settled) return;
     onBusy(false);
     setJobId(null);
-    if (settled.state === 'done') finish();
+    if (settled.state === 'done') finish(settled.archiveId);
     else if (settled.error !== 'ARCHIVE_CANCELLED') setError(codeText(settled.error ?? 'ARCHIVE_ATTACH_FAILED'));
   }, [settled?.id, settled?.state]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -570,8 +611,7 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy }: {
       ctrl.current = c;
       setSent(0);
       try {
-        await uploadWacz(dossierId, itemId, file!, setSent, c.signal);
-        finish();
+        finish(await uploadWacz(dossierId, itemId, file!, setSent, c.signal));
       } catch (e) {
         if ((e as Error).name !== 'AbortError') setError((e as Error).message === 'NET' ? t('Файл не удалось загрузить на сервер — проверьте соединение') : codeText((e as Error).message));
       } finally {
@@ -633,6 +673,15 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy }: {
           </TargetOption>
         </div>
       </Field>
+      {pdfAvailable && (
+        <div className="space-y-3">
+          <Check checked={makePdf} onChange={setMakePdf}>
+            {t('Сразу сделать PDF главной страницы')}
+            <span className="block text-xs text-mute">{t('служба архивации откроет страницу из WACZ без выхода в интернет и напечатает её; PDF — в вашу квоту на сервере или на ваш Google Диск')}</span>
+          </Check>
+          {makePdf && <div className="pl-6"><LayoutField value={layout} onChange={setLayout} /></div>}
+        </div>
+      )}
       {uploading && <Bar done={sent} total={file?.size ?? null} />}
       {downloading && job && <><div className="text-xs text-dim">{t('Сервер скачивает файл с Google Диска и проверяет его…')}</div><Bar done={job.bytes} total={job.total} /></>}
       {error && <WarnNote>{error}</WarnNote>}
@@ -646,6 +695,15 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy }: {
           {busy ? <Spinner /> : <Link2 size={13} />} {t('Подключить')}
         </Button>
       </div>
+      <WaczPdfProgress
+        pdf={pdf}
+        onEnd={(v) => {
+          if (v.state === 'failed' && v.error !== 'ARCHIVE_CANCELLED') toast(t('PDF из WACZ не сделан: {reason}', { reason: codeText(v.error ?? 'WACZ_PDF_FAILED') }));
+          setPrinting(false);
+          onBusy(false);
+          onDone();
+        }}
+      />
     </form>
   );
 }

@@ -8,7 +8,7 @@ import type { VkCheck } from './vk/check.ts';
 import type { VkPool } from './vk/pool.ts';
 
 import type {
-  Access, ArchiveChannelView, ArchiveFormat, ArchivePartStatus, ArchiveStoreSettings, ArchiveStoreUserRow, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
+  Access, ArchiveChannelView, ArchiveFormat, ArchivePartStatus, WaczPdfLayout, ArchiveStoreSettings, ArchiveStoreUserRow, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
   Investigation, InvestigationSummary, DossierRelation, RelationType, SearchJob, SearchSection, Share, Tag, TgTracking, TgTrackingChange, User, UserSettings,
 } from '@ft/shared';
 
@@ -201,6 +201,27 @@ export interface SiteArchiver {
   poll(ref: string, signal: AbortSignal): Promise<ArchivePoll>;
   /** Удалить захват со всеми файлами; уже удалённый — не ошибка. */
   remove(ref: string): Promise<void>;
+  /**
+   * PDF страницы готового WACZ: служба воспроизводит её из файла и печатает (POST ruleaks/wacz-pdf). ts — время
+   * снимка (14 цифр) или null. Отказ по существу — WaczPdfRefused, недоступность службы — SiteArchiveError.
+   */
+  waczPdf(wacz: WaczPdfSource, page: { url: string; ts: string | null; layout: WaczPdfLayout }, signal: AbortSignal): Promise<{ pdf: Buffer; pages: number }>;
+}
+
+/** WACZ для печати: размер и чтение целиком. */
+export interface WaczPdfSource {
+  size: number;
+  open(): Promise<NodeJS.ReadableStream>;
+}
+
+/**
+ * Служба не сделала PDF из WACZ: NO_PAGE — страницы нет в архиве, UNREADABLE — файл не читается как WACZ, TOO_BIG —
+ * больше её предела, BUSY — занята, TIMEOUT — не успела, UNSUPPORTED — служба старше этой функции, FAILED — прочее.
+ */
+export class WaczPdfRefused extends Error {
+  constructor(public readonly code: 'NO_PAGE' | 'UNREADABLE' | 'TOO_BIG' | 'BUSY' | 'TIMEOUT' | 'UNSUPPORTED' | 'FAILED', message: string) {
+    super(message);
+  }
 }
 
 // ---------- Google Диск пользователей (архивы страниц) ----------

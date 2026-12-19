@@ -184,6 +184,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
                 meId={meId}
                 onRemove={(archiveId) => removeSaved.mutate({ dossierId, itemId: l.id, archiveId })}
                 onView={onView && ((target, url) => onView(target, url ?? (l.title || l.url)))}
+                pdfFromWacz={!!archive}
               />
             )}
             {!!l.shots?.length && (

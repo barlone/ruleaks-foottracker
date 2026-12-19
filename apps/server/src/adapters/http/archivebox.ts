@@ -1,9 +1,10 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { Readable } from 'node:stream';
 import type { AppConfig } from '@ft/config';
-import { ARCHIVE_CHANNEL_NAME, type ArchiveChannelView, type ArchiveFormat, type ArchivePartStatus } from '@ft/shared';
-import { SiteArchiveError, type ArchiveFile, type ArchivePoll, type SiteArchiver } from '../../ports.ts';
+import { ARCHIVE_CHANNEL_NAME, WACZ_PDF_MAX_BYTES, type ArchiveChannelView, type ArchiveFormat, type ArchivePartStatus, type WaczPdfLayout } from '@ft/shared';
+import { SiteArchiveError, WaczPdfRefused, type ArchiveFile, type ArchivePoll, type SiteArchiver, type WaczPdfSource } from '../../ports.ts';
 
 // Клиент службы RuLeaks.ArchiveBox (форк ArchiveBox, D:\PyProjs\RuLeaksArchiveBox; контракт — его
 // docs/ARCHITECTURE.md §4.1). Служба в том же LXC и слушает только 127.0.0.1:
@@ -11,7 +12,9 @@ import { SiteArchiveError, type ArchiveFile, type ArchivePoll, type SiteArchiver
 //  • POST cli/add — поставить захват (channel — имя канала), ответ result.crawl_id (по нему всё остальное);
 //  • GET core/snapshots?crawl_id=…&with_archiveresults=true — снимок, его status (sealed = готово) и результаты
 //    плагинов с output_files; output_dir — абсолютный путь папки снимка на диске;
-//  • DELETE crawls/crawl/{crawl_id} — удалить захват целиком (снимок, файлы, логи), 404 — уже удалён.
+//  • DELETE crawls/crawl/{crawl_id} — удалить захват целиком (снимок, файлы, логи), 404 — уже удалён;
+//  • POST ruleaks/wacz-pdf?url=&ts=&layout= — PDF страницы готового WACZ (его §4.2): тело — сам WACZ, ответ — PDF или
+//    JSON {code, detail}.
 // Файлы читаются прямо с диска (Следопыт в группе на чтение data/archive службы), не через HTTP.
 
 type Cfg = AppConfig['siteArchive'];
@@ -23,6 +26,13 @@ const EXT: Record<ArchiveFormat, string> = { pdf: '.pdf', wacz: '.wacz' };
 const BASE_PLUGINS = ['chrome', 'modalcloser', 'istilldontcareaboutcookies', 'ublock'];
 
 const FINAL = new Set(['succeeded', 'failed', 'skipped', 'noresults']);
+
+/** Печать WACZ: загрузка файла (до гигабайта по loopback), очередь службы (≤ 30 с) и печать (≤ 120 с). */
+const WACZ_PDF_TIMEOUT_MS = 10 * 60_000;
+/** Отказы службы печати WACZ → коды сайта. */
+const WACZ_PDF_CODES: Record<string, WaczPdfRefused['code']> = {
+  PAGE_NOT_IN_ARCHIVE: 'NO_PAGE', WACZ_UNREADABLE: 'UNREADABLE', TOO_BIG: 'TOO_BIG', BUSY: 'BUSY', TIMEOUT: 'TIMEOUT',
+};
 
 interface AbResult {
   plugin: string;
@@ -114,6 +124,59 @@ export class HttpSiteArchiver implements SiteArchiver {
       parts[f] = await part(f, results, snap.output_dir, sealed);
     }
     return { stage: sealed ? 'done' : snap.status === 'queued' ? 'queued' : 'capturing', parts };
+  }
+
+  async waczPdf(wacz: WaczPdfSource, page: { url: string; ts: string | null; layout: WaczPdfLayout }, signal: AbortSignal) {
+    const q = new URLSearchParams({ url: page.url, layout: page.layout, ...(page.ts ? { ts: page.ts } : {}) });
+    const path = `ruleaks/wacz-pdf?${q}`;
+    const body = Readable.toWeb(Readable.from(await wacz.open())) as ReadableStream<Uint8Array>;
+    let res: Response;
+    try {
+      res = await fetch(`${this.cfg.apiUrl}/api/v1/${path}`, {
+        method: 'POST',
+        headers: { 'X-ArchiveBox-API-Key': this.cfg.apiKey, 'Content-Type': 'application/octet-stream', 'Content-Length': String(wacz.size) },
+        body,
+        duplex: 'half',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(WACZ_PDF_TIMEOUT_MS)]),
+        redirect: 'manual',
+      } as RequestInit & { duplex: 'half' });
+    } catch (e) {
+      const err = e as Error;
+      if (signal.aborted) throw err;
+      throw new SiteArchiveError(err.name === 'TimeoutError' ? 'TIMEOUT' : 'NET', `POST ruleaks/wacz-pdf: ${err.message}`);
+    }
+    if (res.status === 401 || res.status === 403) {
+      await res.body?.cancel();
+      throw new SiteArchiveError('AUTH', `ruleaks/wacz-pdf: ${res.status} — служба не приняла [site-archive] api-key`);
+    }
+    // Служба без этой функции (форк до неё).
+    if (res.status === 404 || res.status === 405) {
+      await res.body?.cancel();
+      throw new WaczPdfRefused('UNSUPPORTED', `ruleaks/wacz-pdf: ${res.status} — служба архивации старше печати WACZ`);
+    }
+    if (!res.ok) {
+      const text = await res.text().then((t) => t.slice(0, 2000), () => '');
+      let code = '';
+      let detail = text.slice(0, 300);
+      try {
+        const j = JSON.parse(text) as { code?: unknown; detail?: unknown };
+        if (typeof j.code === 'string') code = j.code;
+        if (typeof j.detail === 'string') detail = j.detail.slice(0, 300);
+      } catch {
+        // не JSON — прокси или сбой самой службы
+      }
+      throw new WaczPdfRefused(WACZ_PDF_CODES[code] ?? 'FAILED', `ruleaks/wacz-pdf: ${res.status} ${code} ${detail}`.trim());
+    }
+    const declared = Number(res.headers.get('content-length') ?? 0);
+    if (declared > WACZ_PDF_MAX_BYTES) {
+      await res.body?.cancel();
+      throw new WaczPdfRefused('FAILED', `ruleaks/wacz-pdf: PDF ${declared} байт — больше ${WACZ_PDF_MAX_BYTES}`);
+    }
+    const pdf = Buffer.from(await res.arrayBuffer());
+    if (pdf.length > WACZ_PDF_MAX_BYTES || pdf.subarray(0, 5).toString('latin1') !== '%PDF-') {
+      throw new WaczPdfRefused('FAILED', `ruleaks/wacz-pdf: ответ не PDF (${pdf.length} байт)`);
+    }
+    return { pdf, pages: Math.max(0, Number(res.headers.get('x-pages')) || 0) };
   }
 
   async remove(ref: string): Promise<void> {

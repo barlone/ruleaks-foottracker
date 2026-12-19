@@ -359,3 +359,72 @@ test('wacz: проверка sha256 файлов — совпал, подмен�
   const again = startWaczVerify('u2', 'arch-1', file);
   assert.deepEqual([again.state, again.files.length], ['done', 4]);
 });
+
+test('wacz: PDF из WACZ — в квоту заказавшего, в ту же запись; повтор и отказ службы — коды', async (t) => {
+  const { startWaczPdf, waczPdfJob, cdxTimestamp } = await import('../src/archive/waczPdf.ts');
+  const { openRecordFile } = await import('../src/archive/recordFile.ts');
+  const { WaczPdfRefused } = await import('../src/ports.ts');
+  const d = memory(t);
+  const root = await tempDir(t);
+  await initArchiveStore(d, root, () => {});
+  t.after(() => stopArchiveStore());
+  const { owner, dossierId, itemId } = await linkDossier(d, 'https://example.com/pdf');
+  const wacz = await demoWacz('https://example.com/pdf/');
+  await d.archiveStore.setQuota([owner], 10 * wacz.length, owner);
+  const pdf = Buffer.from('%PDF-1.7\n% fake\n');
+  const calls: Array<{ url: string; ts: string | null; layout: string; got: number }> = [];
+  let refuse: InstanceType<typeof WaczPdfRefused> | null = null;
+  (d as { siteArchive: unknown }).siteArchive = {
+    demo: false,
+    waczPdf: async (src: { size: number; open(): Promise<NodeJS.ReadableStream> }, page: { url: string; ts: string | null; layout: string }) => {
+      let got = 0;
+      for await (const chunk of await src.open()) got += (chunk as Buffer).length;
+      calls.push({ ...page, got });
+      if (refuse) throw refuse;
+      return { pdf, pages: 2 };
+    },
+  };
+  const signal = new AbortController().signal;
+  const attach = () => attachUploadedWacz(d, owner, { dossierId, itemId }, Readable.from([wacz]), wacz.length, signal);
+  const order = async (archiveId: string) => {
+    const record = (await recordsOf(d, dossierId, itemId)).find((a) => a.id === archiveId)!;
+    const file = await openRecordFile(d, record, { dossierId, itemId }, 'wacz');
+    assert.notEqual(typeof file, 'string');
+    return { userId: owner, dossierId, itemId, record, wacz: file as Exclude<typeof file, string>, layout: 'a4' as const };
+  };
+  const settle = async (id: string) => {
+    for (let i = 0; i < 200; i++) {
+      const v = waczPdfJob(owner, id)!;
+      if (v.state === 'done' || v.state === 'failed') return v;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('печать не кончилась');
+  };
+
+  const first = await attach();
+  const o = await order(first);
+  const done = await settle(startWaczPdf(d, o).id);
+  assert.deepEqual([done.state, done.error, done.pages, done.saved], ['done', null, 2, 'server']);
+  // Служба получила весь файл и главную страницу архива со временем записи.
+  assert.deepEqual(calls[0], { url: 'https://example.com/pdf/', ts: cdxTimestamp(o.record.at), layout: 'a4', got: wacz.length });
+  const rec = (await recordsOf(d, dossierId, itemId)).find((a) => a.id === first)!;
+  const added = rec.files.find((f) => f.format === 'pdf')!;
+  assert.equal(added.sha256, createHash('sha256').update(pdf).digest('hex'));
+  assert.ok(added.storeId && (await readdir(join(root, owner))).includes(`${added.storeId}.pdf`));
+  assert.equal((await d.archiveStore.usage(owner)).used, wacz.length + pdf.length);
+
+  // Запись со старым видом (без PDF) — PDF уже есть: файл не остаётся в квоте.
+  const again = await settle(startWaczPdf(d, o).id);
+  assert.deepEqual([again.state, again.error], ['failed', 'WACZ_PDF_EXISTS']);
+  assert.equal((await d.archiveStore.usage(owner)).used, wacz.length + pdf.length);
+
+  // Отказ службы — код задания, записи не меняются.
+  const second = await attach();
+  refuse = new WaczPdfRefused('NO_PAGE', 'нет страницы');
+  const failed = await settle(startWaczPdf(d, await order(second)).id);
+  assert.deepEqual([failed.state, failed.error], ['failed', 'WACZ_PDF_NO_PAGE']);
+  assert.equal((await recordsOf(d, dossierId, itemId)).find((a) => a.id === second)!.files.length, 1);
+
+  assert.equal(cdxTimestamp('2026-12-17T08:56:03.780Z'), '20261217085603');
+  assert.equal(cdxTimestamp('не время'), null);
+});

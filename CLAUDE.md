@@ -804,6 +804,15 @@ presence and size. «Проверить sha256 файлов» (`siteArchive.wacz
 `archive/verify.ts`, in-memory jobs, result cached by archive id + file sha256) streams every resource
 (`verifyWaczResources`, `ZipSource.stream`) and compares its sha256 with `datapackage.json` — step 1 of the
 wacz-auth spec; the whole archive is read, from Drive too. Shown as text, never as links (foreign data).
+PDF of an attached WACZ's main page («PDF из WACZ» on a record with a WACZ and no PDF, or «Сразу сделать PDF главной
+страницы» in the attach form; `siteArchive.waczPdf` / `waczPdfJob` / `waczPdfCancel`, editors with active access):
+the WACZ is streamed to the ArchiveBox fork's `POST ruleaks/wacz-pdf?url&ts&layout` (its ARCHITECTURE.md §4.2 — keep
+`HttpSiteArchiver.waczPdf` in step; Chrome there opens the page through wabac.js with the network locked, layout
+`a4` | `single`), `archive/waczPdf.ts` runs the in-memory jobs one at a time (3 per user, 10 queued), the page is
+`record.pageUrl ?? record.url` at `cdxTimestamp(record.at)`. The PDF goes into the record itself (`addRecordFile` in
+`archive/save.ts`: rights, record and «no PDF yet» rechecked in the transaction — `WACZ_PDF_EXISTS`,
+`ARCHIVE_RECORD_GONE`): the orderer's server quota first, else their Drive when the record is theirs and not on the
+server; a record may thus mix storages per file. Codes `WACZ_PDF_*`; an older service (404) → `WACZ_PDF_UNSUPPORTED`.
 Tests: `apps/server/tests/wacz.test.ts` (a local fake server stands in for Google — `setPublicDriveBase`).
 Archives are not in `.ftx` export or the PDF report.
 

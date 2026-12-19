@@ -2,7 +2,8 @@ import { assertPublic } from '../pages/outbound.ts';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
-  ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, parsePublicDriveLink, type ArchiveChannelView, type DriveStatusView, type WaczAttachView, type WaczMetaView, type WaczVerifyView,
+  ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, WACZ_PDF_LAYOUTS, parsePublicDriveLink, type ArchiveChannelView, type DriveStatusView, type WaczAttachView,
+  type WaczMetaView, type WaczPdfView, type WaczVerifyView,
 } from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig } from '../config.ts';
@@ -14,6 +15,7 @@ import { cancelDriveLinkAttach, driveLinkAttachJob, startDriveLinkAttach } from 
 import { playerToken, playerUrl } from '../archive/player.ts';
 import { openRecordFile, type RecordFile } from '../archive/recordFile.ts';
 import { VerifyBusy, cancelWaczVerify, startWaczVerify, waczVerifyJob } from '../archive/verify.ts';
+import { WaczPdfBusy, cancelWaczPdf, startWaczPdf, waczPdfJob } from '../archive/waczPdf.ts';
 import { WaczRefused, rangeSource, readWaczMeta } from '../archive/wacz.ts';
 import { DriveLinkError } from '../archive/driveLink.ts';
 import { DriveError, type Deps } from '../ports.ts';
@@ -285,6 +287,42 @@ export const siteArchiveRouter = router({
     .input(z.object({ id: Id }))
     .mutation(({ ctx, input }) => enabled(() => {
       cancelWaczVerify(ctx.user.id, input.id);
+      return true;
+    })),
+
+  /**
+   * PDF главной страницы WACZ сохранённого архива (archive/waczPdf.ts): служба печатает, сайт добавляет PDF в ту же
+   * запись. Только редакторам и только записи с WACZ без PDF. Фоном: ответ — состояние, дальше waczPdfJob.
+   */
+  waczPdf: activeProcedure
+    .input(ArchiveRef.extend({ layout: z.enum(WACZ_PDF_LAYOUTS) }))
+    .mutation(({ ctx, input }) => enabled(async (): Promise<WaczPdfView> => {
+      if (!ctx.deps.siteArchive) throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_DISABLED' });
+      const d = await ctx.deps.dossiers.get(input.dossierId);
+      if (!d || !can(ctx.user.id, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
+      if (!can(ctx.user.id, 'edit', d)) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
+      const item = d.items.find((i) => i.id === input.itemId);
+      const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
+      if (!record) throw new TRPCError({ code: 'NOT_FOUND' });
+      if (record.files.some((f) => f.format === 'pdf')) throw new TRPCError({ code: 'CONFLICT', message: 'WACZ_PDF_EXISTS' });
+      const wacz = await openRecordFile(ctx.deps, record, { dossierId: d.id, itemId: input.itemId }, 'wacz');
+      if (typeof wacz === 'string') throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_FILE_GONE' });
+      try {
+        return startWaczPdf(ctx.deps, { userId: ctx.user.id, dossierId: d.id, itemId: input.itemId, record, wacz, layout: input.layout });
+      } catch (e) {
+        if (e instanceof WaczPdfBusy) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: e.message });
+        throw e;
+      }
+    })),
+
+  waczPdfJob: authedProcedure
+    .input(z.object({ id: Id }))
+    .query(({ ctx, input }) => enabled(() => waczPdfJob(ctx.user.id, input.id))),
+
+  waczPdfCancel: authedProcedure
+    .input(z.object({ id: Id }))
+    .mutation(({ ctx, input }) => enabled(() => {
+      cancelWaczPdf(ctx.user.id, input.id);
       return true;
     })),
 

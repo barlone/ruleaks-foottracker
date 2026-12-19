@@ -2,14 +2,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { TextReader, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
-import type { ArchiveChannelView, ArchiveFormat } from '@ft/shared';
-import type { ArchiveFile, ArchivePoll, SiteArchiver } from '../../ports.ts';
+import type { ArchiveChannelView, ArchiveFormat, WaczPdfLayout } from '@ft/shared';
+import { WaczPdfRefused, type ArchiveFile, type ArchivePoll, type SiteArchiver, type WaczPdfSource } from '../../ports.ts';
 import { renderPdf } from '../../pdf/render.ts';
 
 // Имитация службы архивации ([config] site-archive = true без [site-archive] api-key): служба не нужна, страница
 // никуда не открывается. Захват «идёт» ~15 секунд по этапам, файлы вымышленные: PDF с адресом страницы и WACZ с
 // пустой записью. Адрес со словом fail — PDF «не получается» (проверка показа ошибки формата). Каналы выхода тоже
 // вымышленные: через «недоступный» захват не получается — как у службы, когда прокси узла не отвечает.
+// PDF из готового WACZ — тоже вымышленный (~4 с, файл не читается); адрес страницы со словом fail — «страницы нет в
+// архиве».
 
 const QUEUED_MS = 3000;
 const DONE_MS: Record<ArchiveFormat, number> = { pdf: 8000, wacz: 13_000 };
@@ -67,7 +69,32 @@ export class DemoSiteArchiver implements SiteArchiver {
   async remove(ref: string): Promise<void> {
     this.captures.delete(ref);
   }
+
+  async waczPdf(wacz: WaczPdfSource, page: { url: string; ts: string | null; layout: WaczPdfLayout }, signal: AbortSignal) {
+    await new Promise<void>((done, fail) => {
+      const t = setTimeout(done, WACZ_PDF_MS);
+      signal.addEventListener('abort', () => { clearTimeout(t); fail(signal.reason); }, { once: true });
+    });
+    if (/fail/i.test(page.url)) throw new WaczPdfRefused('NO_PAGE', `demo: ${page.url} is not in the archive`);
+    const pdf = await renderPdf({
+      title: 'Демо-PDF из WACZ',
+      footerTitle: 'Демо-PDF из WACZ',
+      author: 'd.s. Stalker',
+      note: '',
+      password: '',
+      content: [
+        { text: 'Демо-PDF из готового WACZ', style: 'h1' },
+        { text: 'Это имитация: служба архивации не настроена ([site-archive] api-key пуст), архив не воспроизводился.', margin: [0, 6, 0, 12] },
+        { text: `Страница: ${page.url}` },
+        { text: `Время снимка: ${page.ts ?? 'не указано'}` },
+        { text: `Вёрстка: ${page.layout === 'a4' ? 'листы A4' : 'одна страница'}; WACZ: ${wacz.size} байт` },
+      ],
+    });
+    return { pdf, pages: 1 };
+  }
 }
+
+const WACZ_PDF_MS = 4000;
 
 const memFile = (body: Buffer): ArchiveFile => ({ size: body.length, open: (r) => Readable.from(r ? body.subarray(r.start, r.end + 1) : body) });
 

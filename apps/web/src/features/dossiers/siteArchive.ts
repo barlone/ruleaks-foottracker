@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type WaczVerifyView } from '@ft/shared';
+import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type WaczPdfLayout, type WaczPdfView, type WaczVerifyView } from '@ft/shared';
 import { trpc } from '../../lib/trpc.ts';
 
 // Архивы страниц ссылок досье (служба RuLeaks.ArchiveBox, routers/siteArchive.ts): настройки, задания, Google Диск.
@@ -186,6 +186,37 @@ export function useWaczVerify(target: { dossierId: string; itemId: string; archi
     starting: start.isPending,
     start: () => target && start.mutate(target),
     cancel: () => { if (id && view?.state === 'running') cancelM.mutate({ id }); },
+    reset: () => { setId(null); setFirst(null); start.reset(); },
+  };
+}
+
+/** Печать ещё идёт (в очереди, печатается или сохраняется). */
+export const waczPdfActive = (v: WaczPdfView | null | undefined) => !!v && v.state !== 'done' && v.state !== 'failed';
+
+/**
+ * PDF из WACZ сохранённого архива: start ставит печать (archive/waczPdf.ts), состояние опрашивается раз в секунду,
+ * пока идёт; cancel — отмена.
+ */
+export function useWaczPdf(target: { dossierId: string; itemId: string; archiveId: string } | null) {
+  const [id, setId] = useState<string | null>(null);
+  const [first, setFirst] = useState<WaczPdfView | null>(null);
+  const start = trpc.siteArchive.waczPdf.useMutation({ onSuccess: (v) => { setFirst(v); setId(v.id); } });
+  const cancelM = trpc.siteArchive.waczPdfCancel.useMutation();
+  const job = trpc.siteArchive.waczPdfJob.useQuery({ id: id ?? '' }, {
+    enabled: !!id,
+    refetchInterval: (q) => (waczPdfActive(q.state.data) || q.state.data === undefined ? 1000 : false),
+  }).data;
+  const view = id ? (job && job.id === id ? job : first) : null;
+  return {
+    view,
+    error: start.error,
+    starting: start.isPending,
+    /** to — запись, если её ещё нет в target (только что подключённый WACZ). */
+    start: (layout: WaczPdfLayout, to?: { dossierId: string; itemId: string; archiveId: string }) => {
+      const where = to ?? target;
+      if (where) start.mutate({ ...where, layout });
+    },
+    cancel: () => { if (id && waczPdfActive(view)) cancelM.mutate({ id }); },
     reset: () => { setId(null); setFirst(null); start.reset(); },
   };
 }

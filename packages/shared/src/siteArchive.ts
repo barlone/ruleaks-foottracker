@@ -295,3 +295,28 @@ export interface WaczVerifyView {
    */
   files: Array<{ path: string; result: 'ok' | 'bad' | 'missing' | 'skipped' }>;
 }
+
+/** Как печатать страницу WACZ в PDF: a4 — листами A4, single — одной длинной страницей (очень длинная — всё равно A4). */
+export const WACZ_PDF_LAYOUTS = ['a4', 'single'] as const;
+export type WaczPdfLayout = (typeof WACZ_PDF_LAYOUTS)[number];
+
+/** Самый большой PDF, который сайт примет от службы (байт). */
+export const WACZ_PDF_MAX_BYTES = 100 * 1024 * 1024;
+
+/**
+ * PDF из WACZ сохранённого архива (siteArchive.waczPdf): служба архивации печатает главную страницу архива, сайт
+ * добавляет PDF в ту же запись (LinkArchive.files) — в хранилище сервера в счёт квоты заказавшего или на его Google
+ * Диск. In-memory, страница опрашивает состояние. queued — ждёт службы (печать идёт по одной), running — служба
+ * печатает, saving — PDF сохраняется.
+ */
+export interface WaczPdfView {
+  id: string;
+  archiveId: string;
+  state: 'queued' | 'running' | 'saving' | 'done' | 'failed';
+  /** Код ошибки (WACZ_PDF_*, STORE_*, DRIVE_*, ARCHIVE_*), только при failed. */
+  error: string | null;
+  /** Страниц в готовом PDF. */
+  pages: number | null;
+  /** Куда сохранён: server — хранилище сервера, drive — Google Диск. */
+  saved: 'server' | 'drive' | null;
+}

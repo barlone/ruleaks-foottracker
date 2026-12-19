@@ -1,4 +1,4 @@
-import { newId, type ArchiveChannelRef, type ArchiveFormat, type LinkArchive } from '@ft/shared';
+import { newId, type ArchiveChannelRef, type ArchiveFormat, type LinkArchive, type LinkArchiveFile } from '@ft/shared';
 import { CommitUnknown } from '../adapters/postgres/db.ts';
 import { can } from '../authz.ts';
 import { VersionConflict, DriveError, StoreRefused, type ArchiveFile, type Deps } from '../ports.ts';
@@ -131,4 +131,39 @@ export async function attachRecord(
   const mine = gone.filter((a) => a.by === s.userId).flatMap(driveIdsOf);
   if (mine.length && deps.drive) await deps.drive.trash(s.userId, mine).catch((e: unknown) => console.warn(`drive: вытесненные архивы не убраны: ${(e as Error).message}`));
   return record.id;
+}
+
+/**
+ * Добавить файл в существующую запись архива (PDF, сделанный из её WACZ). В транзакции заново: права, ссылка, запись и
+ * что файла этого формата в ней ещё нет (WACZ_PDF_EXISTS — его успел добавить кто-то другой). Не вышло — undo.
+ */
+export async function addRecordFile(
+  deps: Deps, s: { userId: string; dossierId: string; itemId: string; archiveId: string }, file: LinkArchiveFile, undo: () => Promise<unknown>,
+): Promise<void> {
+  const add = () => deps.atomic({ kind: 'item', id: s.dossierId }, async (tx) => {
+    const fresh = await tx.dossiers.get(s.dossierId);
+    if (!fresh || !can(s.userId, 'edit', fresh)) throw new SaveFailed('NO_RIGHTS');
+    const item = fresh.items.find((i) => i.id === s.itemId);
+    if (item?.type !== 'link') throw new SaveFailed('ARCHIVE_LINK_GONE');
+    const record = item.archives?.find((a) => a.id === s.archiveId);
+    if (!record) throw new SaveFailed('ARCHIVE_RECORD_GONE');
+    if (record.files.some((f) => f.format === file.format)) throw new SaveFailed('WACZ_PDF_EXISTS');
+    const archives = item.archives!.map((a) => (a.id === s.archiveId ? { ...a, files: [...a.files, file] } : a));
+    await tx.dossiers.updateItem(fresh.id, { ...item, archives });
+  });
+  try {
+    await add().catch((e) => {
+      if (e instanceof VersionConflict) return add();
+      throw e;
+    });
+  } catch (e) {
+    if (e instanceof CommitUnknown) {
+      const exists = await deps.atomic({ kind: 'item', id: s.dossierId }, async (tx) =>
+        (await tx.dossiers.get(s.dossierId))?.items.some((i) => i.type === 'link' && i.archives?.some((a) => a.id === s.archiveId
+          && a.files.some((f) => f.format === file.format && f.sha256 === file.sha256))));
+      if (exists) return;
+    }
+    await undo().catch((err) => console.warn('archive: cleanup failed', err));
+    throw e;
+  }
 }

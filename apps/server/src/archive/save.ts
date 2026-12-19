@@ -84,11 +84,23 @@ export async function saveArchive(deps: Deps, target: SaveTarget, s: SaveInput, 
     })),
     ...(s.channel ? { channel: { name: s.channel.name, label: s.channel.label } } : {}),
   };
-  const attach = () => deps.atomic({ kind: 'item', id: d.id }, async (tx) => {
-    const fresh = await tx.dossiers.get(d.id);
+  return attachRecord(deps, { userId: s.userId, dossierId: d.id, itemId: s.itemId, linkUrl: s.url }, record, undo, signal);
+}
+
+/**
+ * Записать LinkArchive в ссылку досье (снятый службой архив или подключённый готовый WACZ). Права и сама ссылка
+ * (с тем же адресом linkUrl) проверяются в транзакции заново. Не вышло — undo убирает уже сохранённые файлы.
+ * Записей больше MAX_ARCHIVES — старые вытесняются вместе с их файлами в хранилище сервера и своими файлами на Диске.
+ */
+export async function attachRecord(
+  deps: Deps, s: { userId: string; dossierId: string; itemId: string; linkUrl: string }, record: LinkArchive, undo: () => Promise<unknown>,
+  signal?: AbortSignal,
+): Promise<string> {
+  const attach = () => deps.atomic({ kind: 'item', id: s.dossierId }, async (tx) => {
+    const fresh = await tx.dossiers.get(s.dossierId);
     if (!fresh || !can(s.userId, 'edit', fresh)) throw new SaveFailed('NO_RIGHTS');
     const item = fresh.items.find((i) => i.id === s.itemId);
-    if (item?.type !== 'link' || item.url !== s.url) throw new SaveFailed('ARCHIVE_LINK_GONE');
+    if (item?.type !== 'link' || item.url !== s.linkUrl) throw new SaveFailed('ARCHIVE_LINK_GONE');
     const next = [...(item.archives ?? []), record];
     await tx.dossiers.updateItem(fresh.id, { ...item, archives: next.slice(-MAX_ARCHIVES) });
     return next;
@@ -96,7 +108,7 @@ export async function saveArchive(deps: Deps, target: SaveTarget, s: SaveInput, 
   let all: LinkArchive[];
   try {
     // В памяти конкурирующая запись прерывает транзакцию. Повторно читаем ссылку без второй загрузки.
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     all = await attach().catch((e) => {
       if (e instanceof VersionConflict) return attach();
       throw e;
@@ -104,18 +116,19 @@ export async function saveArchive(deps: Deps, target: SaveTarget, s: SaveInput, 
   } catch (e) {
     if (e instanceof CommitUnknown) {
       // Отсутствие ответа на COMMIT ещё не означает откат. Дождаться блокировки и сверить id операции.
-      const exists = await deps.atomic({ kind: 'item', id: d.id }, async (tx) =>
-        (await tx.dossiers.get(d.id))?.items.some((i) => i.type === 'link' && i.archives?.some((a) => a.id === archiveId)));
-      if (exists) return archiveId;
+      const exists = await deps.atomic({ kind: 'item', id: s.dossierId }, async (tx) =>
+        (await tx.dossiers.get(s.dossierId))?.items.some((i) => i.type === 'link' && i.archives?.some((a) => a.id === record.id)));
+      if (exists) return record.id;
     }
     await undo().catch((err) => console.warn('archive: cleanup failed', err));
     throw e;
   }
   // Вытесненные записи. Файлы в хранилище сервера убираются всегда (иначе занимали бы квоту без записи в досье);
-  // с Диска — только свои: чужие лежат на Диске другого пользователя и остаются ему.
+  // с Диска — только свои: чужие лежат на Диске другого пользователя и остаются ему. Файлы по ссылке чужого Диска
+  // (drive-link) не трогаются никогда.
   const gone = all.slice(0, Math.max(0, all.length - MAX_ARCHIVES));
   await dropStored(deps, gone.flatMap(storeIdsOf)).catch((e: unknown) => console.warn(`хранилище архивов: вытесненные архивы не убраны: ${(e as Error).message}`));
   const mine = gone.filter((a) => a.by === s.userId).flatMap(driveIdsOf);
-  if (mine.length && drive) await drive.trash(s.userId, mine).catch((e: unknown) => console.warn(`drive: вытесненные архивы не убраны: ${(e as Error).message}`));
+  if (mine.length && deps.drive) await deps.drive.trash(s.userId, mine).catch((e: unknown) => console.warn(`drive: вытесненные архивы не убраны: ${(e as Error).message}`));
   return record.id;
 }

@@ -255,6 +255,13 @@ export const LinkArchiveFile = z.object({
   driveFileId: z.string().regex(/^[\w-]{1,128}$/).optional(),
   /** Файл в хранилище сервера (storage = 'server'): archive_store_files.id. */
   storeId: Id.optional(),
+  /**
+   * Чужой файл Google Диска, открытый по ссылке «всем» (storage = 'drive-link'): подключённый готовый WACZ. Сервер
+   * читает его без входа в Google; удалить или изменить его может только владелец — размер и sha256 сверяются.
+   */
+  publicDriveId: z.string().regex(/^[\w-]{10,128}$/).optional(),
+  /** Ключ ресурса файла по ссылке (resourcekey у старых файлов Диска). */
+  publicDriveKey: z.string().regex(/^[\w-]{1,128}$/).optional(),
   name: z.string().max(256),
   size: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -268,8 +275,18 @@ export const LinkArchive = z.object({
   url: z.string().max(4096).optional(),
   /** Кто снял архив: его Диск или его квота в хранилище сервера. */
   by: Id,
-  /** Где лежат файлы; нет — на Google Диске (записи до появления хранилища сервера). */
-  storage: z.enum(['drive', 'server']).optional(),
+  /**
+   * Где лежат файлы; нет — на Google Диске (записи до появления хранилища сервера). drive-link — по общедоступной
+   * ссылке чужого Диска (подключённый готовый WACZ).
+   */
+  storage: z.enum(['drive', 'server', 'drive-link']).optional(),
+  /**
+   * Архив снят не службой сайта, а подключён готовым WACZ: upload — загружен с компьютера, drive-link — по ссылке
+   * Google Диска. Нет — снят службой архивации. at и url тогда — из самого WACZ (datapackage.json), если он их знает.
+   */
+  origin: z.enum(['upload', 'drive-link']).optional(),
+  /** Главная страница внутри подключённого WACZ (mainPageURL из datapackage.json) — с неё плеер открывает архив. */
+  pageUrl: z.string().max(4096).regex(/^https?:\/\//i).optional(),
   byName: z.string().max(256).optional(),
   files: z.array(LinkArchiveFile).min(1).max(2),
   /** Канал выхода службы, через который снята страница (ArchiveChannelRef); нет — с адреса сервера. */

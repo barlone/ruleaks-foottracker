@@ -75,7 +75,7 @@ export class MemoryArchiveStore implements ArchiveStoreRepo {
 
   async describeMedia(id: string, file: Pick<StoredArchiveFile, 'format' | 'mime' | 'sha256'>) {
     const row = this.files.get(id);
-    if (!row || row.kind !== 'media' || row.state !== 'reserved' || this.deleting.has(id)) throw new Conflict('MEDIA_FILE_GONE');
+    if (!row || row.state !== 'reserved' || this.deleting.has(id)) throw new Conflict('MEDIA_FILE_GONE');
     row.format = file.format;
     row.mime = file.mime;
     row.sha256 = file.sha256;

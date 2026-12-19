@@ -1,15 +1,18 @@
 import { assertPublic } from '../pages/outbound.ts';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, type ArchiveChannelView, type DriveStatusView } from '@ft/shared';
+import {
+  ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, parsePublicDriveLink, type ArchiveChannelView, type DriveStatusView, type WaczAttachView,
+} from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig } from '../config.ts';
 import { takeConnectError } from '../archive-files.ts';
 import {
   ArchiveRefused, archiveChannels, archiveFile, archiveJob, cancelArchive, dismissArchive, dossierArchives, resolveChannel, saveArchiveJob, startArchive,
 } from '../archive/jobs.ts';
+import { cancelDriveLinkAttach, driveLinkAttachJob, startDriveLinkAttach } from '../archive/attach.ts';
 import { playerToken, playerUrl } from '../archive/player.ts';
-import { driveIdsOf, storeIdsOf } from '../archive/save.ts';
+import { SaveFailed, driveIdsOf, storeIdsOf } from '../archive/save.ts';
 import { dropStored, storeView } from '../archive/store.ts';
 import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 
@@ -75,7 +78,7 @@ export const siteArchiveRouter = router({
       const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
       if (!item || item.type !== 'link' || !record?.files.some((f) => f.format === 'wacz')) throw new TRPCError({ code: 'NOT_FOUND' });
       const token = playerToken(ctx.user.id, { k: 's', d: d.id, i: item.id, a: record.id }, sa.playerLinkMs);
-      return { url: playerUrl(sa.playerUrl, token, record.url ?? item.url) };
+      return { url: playerUrl(sa.playerUrl, token, record.pageUrl ?? record.url ?? item.url) };
     })),
 
   /**
@@ -180,6 +183,36 @@ export const siteArchiveRouter = router({
    * чужой Диск редактор досье не трогает. Файлы в хранилище сервера удаляются всегда: без записи в досье они только
    * занимали бы квоту того, кто снял архив.
    */
+  /**
+   * Подключить к ссылке готовый WACZ по ссылке Google Диска, открытой «всем, у кого есть ссылка» (archive/attach.ts):
+   * файл скачивается фоном для проверки и sha256, сам остаётся на том Диске. Ответ — состояние; дальше attachJob.
+   * Загрузка с компьютера — не здесь, а POST /user-files/wacz/… (user-files.ts).
+   */
+  attachDriveLink: activeProcedure
+    .input(z.object({ dossierId: Id, itemId: Id, link: z.string().min(1).max(2048) }))
+    .mutation(({ ctx, input }) => enabled(async (): Promise<WaczAttachView> => {
+      const ref = parsePublicDriveLink(input.link);
+      if (!ref) throw new TRPCError({ code: 'BAD_REQUEST', message: 'DRIVE_LINK_BAD' });
+      try {
+        return await startDriveLinkAttach(ctx.deps, ctx.user.id, input, ref);
+      } catch (e) {
+        if (!(e instanceof SaveFailed)) throw e;
+        const code = e.message === 'ARCHIVE_BUSY' ? 'TOO_MANY_REQUESTS' : e.message === 'NO_RIGHTS' ? 'FORBIDDEN' : 'NOT_FOUND';
+        throw new TRPCError({ code, message: e.message });
+      }
+    })),
+
+  attachJob: authedProcedure
+    .input(z.object({ id: Id }))
+    .query(({ ctx, input }) => enabled(() => driveLinkAttachJob(ctx.user.id, input.id))),
+
+  attachCancel: authedProcedure
+    .input(z.object({ id: Id }))
+    .mutation(({ ctx, input }) => enabled(() => {
+      cancelDriveLinkAttach(ctx.user.id, input.id);
+      return true;
+    })),
+
   removeSaved: activeProcedure
     .input(z.object({ dossierId: Id, itemId: Id, archiveId: Id }))
     .mutation(({ ctx, input }) => enabled(async () => {

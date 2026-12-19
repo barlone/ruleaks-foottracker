@@ -11,6 +11,7 @@ import {
 } from '@ft/shared';
 import type { DocumentBudget } from '../limits.ts';
 import { Conflict, StoreRefused, type ByteRange, type Deps, type StoredArchiveFile } from '../ports.ts';
+import { inspectWacz, type WaczInfo } from './wacz.ts';
 
 // Хранилище файлов пользователей на диске сервера ([userstorage] store-dir): архивы страниц и медиафайлы досье
 // больше лимита встраивания. Файл — <каталог>/<владелец>/<id>.<расширение>.
@@ -163,6 +164,58 @@ export async function storeFiles(
     temp.end(ids);
   }
   return ids;
+}
+
+/**
+ * Готовый WACZ, загруженный с компьютера, — в хранилище в счёт квоты владельца (подключение архива, снятого другим
+ * сервисом). declared — Content-Length: по нему отказ до приёма тела. Тело пишется во временный файл, проверяется
+ * (inspectWacz — не WACZ: WaczRefused) и только потом переносится. Ответ — строка учёта, размер, sha256 и сведения
+ * из datapackage.json. Строка сразу привязана к ссылке (itemId, archiveId): запись в досье делает вызывающий; не
+ * вышло — dropStored.
+ */
+export async function storeWacz(
+  deps: Deps, ownerId: string, place: { dossierId: string; itemId: string; archiveId: string }, body: Readable, declared: number, maxBytes: number,
+  signal?: AbortSignal,
+): Promise<{ id: string; size: number; sha256: string; info: WaczInfo }> {
+  if (!dir) throw new StoreOff();
+  if (!(declared > 0) || declared > maxBytes) throw new MediaRefused('SIZE');
+  const id = newId();
+  const part = temp.part(id);
+  const row = {
+    id, tempOwner: temp.owner, ownerId, kind: 'archive' as const, ...place, format: 'wacz', mime: null, size: declared, sha256: '0'.repeat(64),
+  };
+  temp.begin([id]);
+  try {
+    await deps.archiveStore.reserve([row], freeBytes);
+  } catch (e) {
+    temp.end([id]);
+    throw e;
+  }
+  try {
+    const hash = createHash('sha256');
+    let bytes = 0;
+    const count = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        hash.update(chunk);
+        bytes += chunk.length;
+        cb(bytes > declared ? new MediaRefused('SIZE') : null, chunk);
+      },
+    });
+    await pipeline(body, count, createWriteStream(part, { flags: 'wx' }), { signal });
+    if (bytes !== declared) throw new MediaRefused('SIZE');
+    const info = await inspectWacz(part);
+    const sha256 = hash.digest('hex');
+    await deps.archiveStore.describeMedia(id, { format: 'wacz', mime: null, sha256 });
+    await mkdir(join(dir, ownerId), { recursive: true });
+    await rename(part, pathOf(row));
+    await deps.archiveStore.commit([id]);
+    return { id, size: bytes, sha256, info };
+  } catch (e) {
+    await dropStored(deps, [id]).catch((err) => console.warn('wacz: cleanup failed', err));
+    throw e;
+  } finally {
+    temp.end([id]);
+  }
 }
 
 /**

@@ -162,7 +162,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
               {editable && (
                 <span className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
                   {archive && (
-                    <button type="button" onClick={() => setArchiveFor(l)} title={t('Снять архив страницы (PDF, веб-архив)')} className="cursor-pointer text-mute hover:text-mint"><Archive size={12} /></button>
+                    <button type="button" onClick={() => setArchiveFor(l)} title={t('Архив страницы: снять (PDF, веб-архив) или подключить готовый WACZ')} className="cursor-pointer text-mute hover:text-mint"><Archive size={12} /></button>
                   )}
                   <button type="button" onClick={() => setShotFor(l)} title={t('Добавить снимок страницы')} className="cursor-pointer text-mute hover:text-mint"><Camera size={12} /></button>
                   <button type="button" onClick={() => onEdit(l)} title={t('Править')} className="cursor-pointer text-mute hover:text-mint"><Pencil size={12} /></button>
@@ -244,6 +244,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
             channel={channel}
             target={target}
             onDisconnect={onDisconnect}
+            attach={{ dossierId, itemId: archiveFor?.id ?? '', onDone: () => setArchiveFor(null) }}
             onClose={() => setArchiveFor(null)}
             onStart={async (formats, channelName, to) => {
               try {

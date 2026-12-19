@@ -986,6 +986,31 @@ RuLeaks.ArchiveBox (форк ArchiveBox в том же LXC, `D:\PyProjs\RuLeaksA
   - Разработка: `[site-archive] player-port` поднимает второй Fastify на 127.0.0.1 (`player-server.ts`) с теми же
     заголовками, что nginx, и `/wacz/`; `player-url = http://localhost:<порт>`. Имитация архивов (`DemoSiteArchiver`)
     собирает WACZ, который плеер действительно открывает: запись WARC отдельным gzip-членом, индекс CDXJ, pages.jsonl.
+- **Готовый WACZ, снятый другим сервисом** (ArchiveWeb.page, Browsertrix, Webrecorder…): в окне «Архив страницы»
+  вкладка «Подключить готовый WACZ» (`WaczAttachForm` в `SiteArchive.tsx`, сервер — `archive/attach.ts`). Подключает
+  редактор досье с действующим доступом, к ссылке досье; запись — тот же `LinkArchive` (`origin` = откуда; `at` и
+  `pageUrl` — из `datapackage.json`: `mainPageDate` / `created`, `mainPageURL` — с неё открывает плеер), пишется
+  `attachRecord` из `archive/save.ts`, как у снятых. Файл проверяется до записи (`archive/wacz.ts` `inspectWacz`: ZIP,
+  каталог из конца файла с ZIP64, `datapackage.json` и хотя бы одна запись `archive/*.warc[.gz]`; иначе `WACZ_NOT_WACZ`).
+  Предел — `WACZ_ATTACH_MAX_BYTES` (1 ГБ). Источники:
+  - **С компьютера** — только при квоте в хранилище сервера: `POST /user-files/wacz/<досье>/<ссылка>` (`user-files.ts`,
+    тело — сам файл потоком). Права, квота и `Content-Length` проверяются до приёма тела; файл больше 25 МБ при отказе
+    не дочитывается (соединение закрывается), поэтому страница проверяет квоту и размер заранее. `storeWacz`
+    (`archive/store.ts`): резерв объявленного размера → временный файл с sha256 → проверка → `describeMedia`
+    (принятый потоком файл, теперь и для `kind = 'archive'`) → перенос → `commit`. `storage = 'server'`,
+    `origin = 'upload'`; удаление и вытеснение — как у архивов на сервере. Шкала — XMLHttpRequest (`uploadWacz`).
+  - **Ссылка Google Диска, открытая «всем, у кого есть ссылка»** (`parsePublicDriveLink` в `@ft/shared`: только
+    файлы — не папки и не документы Google). `siteArchive.attachDriveLink` начинает фоновое задание в памяти
+    (`attachJob` — состояние для опроса, `attachCancel`; по 2 на пользователя и 4 на процесс), сервер один раз
+    скачивает файл во временный каталог ОС — проверка, размер, sha256 — и пишет запись `storage = 'drive-link'` с
+    `publicDriveId` (и `publicDriveKey` — ключ ресурса старых файлов). Сам файл остаётся на том Диске: сервер читает
+    его без входа в Google (`archive/driveLink.ts`: `drive.usercontent.google.com/download?id=…&confirm=t`,
+    переадресации вручную и только на `*.google.com` / `*.googleusercontent.com` по https; вход в Google, HTML вместо
+    файла, 401/403/404 — `DRIVE_LINK_NOT_PUBLIC`). При каждой отдаче и в плеере сверяется размер (`CHANGED`); Range,
+    который Google не принял (200 вместо 206), вырезается из потока; при скачивании целиком сверяется sha256, как у
+    своего Диска. Закроет владелец доступ или удалит файл — архив перестанет открываться; удаление записи файл не
+    трогает. Квоты и Google Диск пользователя для этого не нужны.
+  - **Агент dsStalkerWorker** — показан выключенным с пометкой «не реализовано».
 - **Открыть с сервера** (`siteArchive.preview`, иконка у ссылки, только при настроенном плеере). Для ссылок, которые
   у пользователя открываются только через VPN: служба снимает страницу (только WACZ — быстрее, без PDF и метаданных),
   готовый файл сразу открывается в плеере, закрытие плеера удаляет захват (`dismiss`). Это задание с `preview = true`:

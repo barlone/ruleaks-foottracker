@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ARCHIVE_FORMATS, type ArchiveFormat } from '@ft/shared';
 import { can } from './authz.ts';
 import { config } from './config.ts';
+import { DriveLinkError, openPublicDrive } from './archive/driveLink.ts';
 import { archiveFile } from './archive/jobs.ts';
 import { ARCHIVE_MIME, archiveFileName, contentDisposition } from './archive/names.ts';
 import { ARCHIVE_FILES_PATH, DRIVE_CALLBACK_PATH, DRIVE_CONNECT_PATH, SAVED_FILES_PATH } from './archive/paths.ts';
@@ -89,10 +90,8 @@ export function registerArchiveFiles(app: FastifyInstance, deps: Deps) {
     return reply.send(got.file.open());
   });
 
-  const drive = deps.drive;
-  if (!drive) return;
-
-  // Сохранённый на Диск архив — любому читателю досье.
+  // Сохранённый архив — любому читателю досье: с Диска того, кто снял, из хранилища сервера или по общедоступной
+  // ссылке чужого Диска (подключённый готовый WACZ).
   app.get<{ Params: { dossierId: string; itemId: string; archiveId: string; format: string }; Querystring: { inline?: string } }>(
     `${SAVED_FILES_PATH}/:dossierId/:itemId/:archiveId/:format`,
     async (req, reply) => {
@@ -113,10 +112,19 @@ export function registerArchiveFiles(app: FastifyInstance, deps: Deps) {
         const stored = await openStored(deps, { storeId: file.storeId, dossierId, itemId, size: file.size, sha256: file.sha256 });
         if (!stored) return plain(reply, 404, 'Архив недоступен: файла нет в хранилище сервера');
         got = { size: stored.size, body: stored.open() };
-      } else if (!file.driveFileId) {
+      } else if (file.publicDriveId) {
+        try {
+          got = { size: file.size, body: await openPublicDrive({ id: file.publicDriveId, resourceKey: file.publicDriveKey ?? null }, file.size) };
+        } catch (e) {
+          if (e instanceof DriveLinkError && e.code === 'NOT_PUBLIC') return plain(reply, 410, 'Файл по ссылке Google Диска закрыт владельцем или удалён');
+          if (e instanceof DriveLinkError && e.code === 'CHANGED') return plain(reply, 409, DRIVE_TEXT.CHANGED!);
+          req.log.warn(`wacz: отдача архива ${archiveId} по ссылке Диска: ${(e as Error).message}`);
+          return plain(reply, 502, 'Google Диск не ответил — повторите позже');
+        }
+      } else if (!file.driveFileId || !deps.drive) {
         return reply.code(404).send();
       } else try {
-        got = await drive.open(record.by, { dossierId, itemId, fileId: file.driveFileId });
+        got = await deps.drive.open(record.by, { dossierId, itemId, fileId: file.driveFileId });
       } catch (e) {
         if (e instanceof DriveError && DRIVE_TEXT[e.code]) return plain(reply, e.code === 'NOT_FOUND' ? 404 : 410, DRIVE_TEXT[e.code]!);
         req.log.warn(`drive: отдача архива ${archiveId}: ${(e as Error).message}`);
@@ -162,6 +170,9 @@ export function registerArchiveFiles(app: FastifyInstance, deps: Deps) {
       return reply.send(body.pipe(check));
     },
   );
+
+  const drive = deps.drive;
+  if (!drive) return;
 
   // Подключение Диска: только со своей страницы (хук same-origin), затем — к Google.
   app.get<{ Querystring: { back?: string } }>(DRIVE_CONNECT_PATH, async (req, reply) => {

@@ -146,7 +146,7 @@ export class PgArchiveStore implements ArchiveStoreRepo {
 
   async describeMedia(id: string, file: Pick<StoredArchiveFile, 'format' | 'mime' | 'sha256'>) {
     const r = await this.db.query(`UPDATE archive_store_files SET format=$2, mime=$3, sha256=$4
-      WHERE id=$1 AND state='reserved' AND kind='media' AND NOT pending_delete`, [id, file.format, file.mime, file.sha256]);
+      WHERE id=$1 AND state='reserved' AND kind IN ('media', 'archive') AND NOT pending_delete`, [id, file.format, file.mime, file.sha256]);
     if (r.rowCount !== 1) throw new Conflict('MEDIA_FILE_GONE');
   }
 

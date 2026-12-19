@@ -92,7 +92,7 @@ function demoPdf(url: string): Promise<Buffer> {
  * Минимальный WACZ, который открывает плеер (ReplayWeb): запись WARC с HTML-страницей, индекс CDXJ (по нему плеер
  * находит запись — без индекса архив не откроется), список страниц и datapackage.json.
  */
-async function demoWacz(url: string): Promise<Buffer> {
+export async function demoWacz(url: string): Promise<Buffer> {
   const now = new Date().toISOString();
   // 20261206205126 — метка времени CDX: только цифры даты и времени (UTC).
   const ts = now.replace(/[^0-9]/g, '').slice(0, 14);

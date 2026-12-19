@@ -5,6 +5,7 @@ import { config } from '../config.ts';
 import type { LinkArchive } from '@ft/shared';
 import { DriveError, type ByteRange, type Deps } from '../ports.ts';
 import { archiveFile } from './jobs.ts';
+import { DriveLinkError, openPublicDrive } from './driveLink.ts';
 import { openStored } from './store.ts';
 
 // Плеер веб-архивов WACZ на своём поддомене ([site-archive] player-url, страница apps/waczplayer/public).
@@ -108,6 +109,11 @@ async function resolve(deps: Deps, p: Payload): Promise<{ size: number; open: (r
     const stored = await openStored(deps, { storeId: file.storeId, dossierId: p.d, itemId: p.i, size: file.size, sha256: file.sha256 });
     return stored ? { size: stored.size, open: async (r) => stored.open(r) } : 'Файла архива нет в хранилище сервера';
   }
+  if (file.publicDriveId) {
+    // Подключённый по общедоступной ссылке чужой Диск: размер сверяет openPublicDrive.
+    const ref = { id: file.publicDriveId, resourceKey: file.publicDriveKey ?? null };
+    return { size: file.size, open: (r) => openPublicDrive(ref, file.size, r) };
+  }
   if (!deps.drive || !file.driveFileId) return 'Архива нет';
   const drive = deps.drive;
   const ref = { dossierId: p.d, itemId: p.i, fileId: file.driveFileId };
@@ -147,6 +153,12 @@ export function registerWaczRoute(app: FastifyInstance, deps: Deps) {
       if (e instanceof DriveError) {
         req.log.warn(`wacz: ${e.code}: ${e.message}`);
         return plain(reply, e.code === 'NOT_FOUND' ? 404 : e.code === 'CHANGED' ? 409 : 410, 'Архив недоступен на Google Диске владельца');
+      }
+      if (e instanceof DriveLinkError) {
+        req.log.warn(`wacz: ссылка Диска: ${e.message} — ${e.detail}`);
+        if (e.code === 'NOT_PUBLIC') return plain(reply, 410, 'Файл по ссылке Google Диска закрыт владельцем или удалён');
+        if (e.code === 'CHANGED') return plain(reply, 409, 'Файл по ссылке Google Диска изменён — архив не совпадает с записанным');
+        return plain(reply, 502, 'Google Диск не ответил — повторите позже');
       }
       throw e;
     }

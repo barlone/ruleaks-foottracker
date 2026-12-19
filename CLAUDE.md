@@ -781,6 +781,18 @@ changed, `archivesOf`); when it differs from the link, the UI says the archive i
 `appProperties` and size, sha256 verified on the fly (mismatch aborts the transfer). `siteArchive.drive` /
 `disconnectDrive` / `removeSaved` (trashes the files only when the Drive owner removes it). UI: `DriveLine` (connect /
 «Сохранится на Google Диск …» / disconnect) under the format checkboxes, `SavedArchives` under each web link.
+A ready WACZ captured elsewhere can be attached to a link instead («Подключить готовый WACZ» tab of the archive
+dialog, `WaczAttachForm`; server `archive/attach.ts`, editors with active access): from the computer — `POST
+/user-files/wacz/<dossier>/<item>` into the user's server quota (`storeWacz`; `storage = 'server'`), or a Google Drive
+file shared «by link» (`parsePublicDriveLink`; `siteArchive.attachDriveLink` / `attachJob` / `attachCancel` — an
+in-memory job downloads it once to check it and take size + sha256; `storage = 'drive-link'`, `publicDriveId`, the
+file stays there and is read keyless by `archive/driveLink.ts`, hosts limited to Google's); the dsStalkerWorker
+source is a disabled «не реализовано» row. Both are checked by `archive/wacz.ts` (`inspectWacz`: ZIP central
+directory, `datapackage.json`, WARC entries; `WACZ_NOT_WACZ`), capped by `WACZ_ATTACH_MAX_BYTES` (1 GiB), and
+recorded with `attachRecord` (`archive/save.ts`); `LinkArchive.origin` marks them, `pageUrl` (the WACZ's
+`mainPageURL`) is where the player starts. nginx `/user-files/` needs `client_max_body_size` ≥ 1 GiB for it; Cloudflare in front still refuses bodies over 100 MB (plan
+limit) — the page then shows `WACZ_PROXY_SIZE` (attach such a file by a Drive link).
+Tests: `apps/server/tests/wacz.test.ts` (a local fake server stands in for Google — `setPublicDriveBase`).
 Archives are not in `.ftx` export or the PDF report.
 
 Where a capture is saved is the user's choice («Куда сохранить», `TargetField` in `SiteArchive.tsx`; `ARCHIVE_TARGETS`

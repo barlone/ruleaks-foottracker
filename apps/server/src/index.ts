@@ -17,6 +17,7 @@ import { closeHttp, shutdown } from './shutdown.ts';
 import { drainArchives, initArchiveJobs } from './archive/jobs.ts';
 import { initArchiveStore, stopArchiveStore } from './archive/store.ts';
 import { registerWaczRoute } from './archive/player.ts';
+import { stopDriveLinkAttach } from './archive/attach.ts';
 import { startPlayerServer } from './player-server.ts';
 import { listSearchSteps } from './search/listSearch.ts';
 import { stepTaskHandler } from './tasks/steps.ts';
@@ -122,7 +123,7 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const) {
       tasks: () => Promise.all([stopTasks(), stopTrackingWatch()]),
       archives: drainArchives,
       activity: stopActivity,
-      database: async () => { stopArchiveStore(); await deps.close?.(); },
+      database: async () => { stopArchiveStore(); stopDriveLinkAttach(); await deps.close?.(); },
     }).then(() => process.exit(0), (err) => {
       app.log.error({ err }, 'Ошибка при остановке');
       process.exit(1);

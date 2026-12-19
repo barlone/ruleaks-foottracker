@@ -168,3 +168,56 @@ export interface ArchiveJobView {
 }
 
 export const isArchiveActive = (s: ArchiveJobState) => ARCHIVE_JOB_ACTIVE.includes(s);
+
+// ---------- Готовый WACZ, снятый другим сервисом ----------
+
+/**
+ * Откуда подключён готовый веб-архив: upload — загружен с компьютера в хранилище сервера (в счёт квоты);
+ * drive-link — файл Google Диска, открытый «всем, у кого есть ссылка» (сервер читает его оттуда при каждом просмотре).
+ * Агент dsStalkerWorker как источник ещё не реализован — в окне показан выключенным.
+ */
+export const WACZ_SOURCES = ['upload', 'drive-link'] as const;
+export type WaczSource = (typeof WACZ_SOURCES)[number];
+
+/** Самый большой подключаемый WACZ — и загрузка, и ссылка (видео в архиве бывает большим). */
+export const WACZ_ATTACH_MAX_BYTES = 1024 ** 3;
+
+/** Загрузка WACZ с компьютера: POST /user-files/wacz/<досье>/<ссылка>, тело — сам файл (nginx: location /user-files/). */
+export const WACZ_UPLOAD_PATH = '/user-files/wacz';
+
+/** Подключение по ссылке Google Диска идёт на сервере (скачивание и проверка файла): его состояние. */
+export interface WaczAttachView {
+  id: string;
+  state: 'running' | 'done' | 'failed';
+  /** Скачано байт и сколько всего (если Google сообщил размер). */
+  bytes: number;
+  total: number | null;
+  /** Код ошибки (WACZ_*, DRIVE_LINK_*, ARCHIVE_*) — текст в apps/web/src/lib/errors.ts. */
+  error: string | null;
+  archiveId: string | null;
+}
+
+/** Ссылка на файл Google Диска для просмотра в браузере (у записи с storage = 'drive-link'). */
+export const publicDriveViewUrl = (id: string) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
+
+/**
+ * Ссылка на файл Google Диска для подключения готового WACZ: drive.google.com/file/d/<id>/…, …/open?id=,
+ * …/uc?id=, drive.usercontent.google.com/download?id=. Папки и документы Google не подходят — null.
+ * resourceKey — ключ ресурса у старых файлов, открытых по ссылке (параметр resourcekey).
+ */
+export function parsePublicDriveLink(raw: string): { id: string; resourceKey: string | null } | null {
+  const q = raw.trim();
+  let u: URL;
+  try {
+    u = new URL(/^https?:\/\//i.test(q) ? q : `https://${q}`);
+  } catch {
+    return null;
+  }
+  if (!/^(drive|docs|drive\.usercontent)\.google\.com$/i.test(u.hostname)) return null;
+  const byPath = /^\/file(?:\/u\/\d+)?\/d\/([\w-]+)/.exec(u.pathname)?.[1];
+  const byParam = /^\/(open|uc|download)\/?$/.test(u.pathname) ? u.searchParams.get('id') : null;
+  const id = byPath ?? byParam;
+  if (!id || !/^[\w-]{10,128}$/.test(id)) return null;
+  const key = u.searchParams.get('resourcekey') ?? u.searchParams.get('resourceKey');
+  return { id, resourceKey: key && /^[\w-]{1,128}$/.test(key) ? key : null };
+}

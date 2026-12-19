@@ -1,15 +1,17 @@
-import { useState, type ReactNode } from 'react';
-import { Archive, CloudUpload, Download, ExternalLink, Eye, HardDrive } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Archive, CloudUpload, Download, ExternalLink, Eye, HardDrive, Link2 } from 'lucide-react';
 import {
-  ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
+  ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, WACZ_ATTACH_MAX_BYTES, isArchiveActive, parsePublicDriveLink, publicDriveViewUrl, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
   type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type LinkArchive,
 } from '@ft/shared';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
-import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Field, Select, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
-import { codeText } from '../../lib/errors.ts';
+import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Field, FilePicker, Input, Segmented, Select, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
+import { codeText, errorText } from '../../lib/errors.ts';
 import { fmtBytes, fmtDate } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
-import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl, targetAllowed } from './siteArchive.ts';
+import { toast } from '../../lib/toast.ts';
+import { trpc } from '../../lib/trpc.ts';
+import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl, targetAllowed, uploadWacz, useWaczAttachJob } from './siteArchive.ts';
 
 // Архив страницы ссылки досье: выбор форматов (в окне добавления ссылки и из строки ссылки), окно ожидания
 // (задание идёт на сервере — окно можно свернуть), итог, сохранение на Google Диск и сохранённые архивы у ссылки.
@@ -385,9 +387,15 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
           <div className="flex flex-wrap items-center gap-2">
             <Archive size={12} className="text-mint" />
             <span className="font-mono text-[11px] text-dim">{t('архив {date}', { date: fmtDate(a.at, true) })}</span>
-            {a.byName && a.by !== meId && <span className="font-mono text-[10px] text-mute">{t('снял {name}', { name: a.byName })}</span>}
+            {a.byName && a.by !== meId && <span className="font-mono text-[10px] text-mute">{a.origin ? t('подключил {name}', { name: a.byName }) : t('снял {name}', { name: a.byName })}</span>}
+            {a.origin && <span className="font-mono text-[10px] text-mute" title={t('Готовый WACZ, снятый другим сервисом')}>{t('готовый WACZ')}</span>}
             {a.channel && <span className="font-mono text-[10px] text-mute" title={a.channel.name}>{channelText(a.channel)}</span>}
             {a.storage === 'server' && <span className="inline-flex items-center gap-1 font-mono text-[10px] text-mute"><HardDrive size={10} /> {t('на сервере')}</span>}
+            {a.storage === 'drive-link' && a.files[0]?.publicDriveId && (
+              <a href={publicDriveViewUrl(a.files[0].publicDriveId)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-mono text-[10px] text-mute hover:text-mint">
+                <CloudUpload size={10} /> {t('по ссылке Google Диска')}
+              </a>
+            )}
             <span className="flex-1" />
             {a.files.map((f) => (
               <span key={f.format} className="inline-flex items-center gap-1.5">
@@ -406,6 +414,7 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
                   onConfirm={() => onRemove(a.id)}
                   title={a.storage === 'server'
                     ? t('Удалить архив (файлы удаляются с сервера)')
+                    : a.storage === 'drive-link' ? t('Убрать архив из досье (файл останется на Google Диске по ссылке)')
                     : a.by === meId ? t('Удалить архив (файлы — в корзину вашего Google Диска)') : t('Убрать архив из досье (файлы останутся на Диске владельца)')}
                 />
               </span>
@@ -424,32 +433,201 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
   );
 }
 
-/** Снять архив уже сохранённой ссылки (из строки раздела «Ссылки»). */
-export function ArchiveStartDialog({ url, cfg, drive, channel, target, onClose, onStart, onDisconnect }: {
-  url: string | null; cfg: ArchiveCfg; drive: DriveStatusView | null; channel: ChannelChoice; target: TargetChoice; onClose: () => void;
+/** Снять архив уже сохранённой ссылки (из строки раздела «Ссылки») или подключить к ней готовый WACZ. */
+export function ArchiveStartDialog({ url, cfg, drive, channel, target, attach, onClose, onStart, onDisconnect }: {
+  url: string | null; cfg: ArchiveCfg; drive: DriveStatusView | null; channel: ChannelChoice; target: TargetChoice;
+  /** Подключение готового WACZ к этой ссылке; onDone — запись появилась в досье. */
+  attach: { dossierId: string; itemId: string; onDone: () => void };
+  onClose: () => void;
   onStart: (formats: ArchiveFormat[], channel: string | undefined, target: ArchiveTarget) => Promise<void>; onDisconnect: () => void;
 }) {
   const [formats, setFormats] = useState<ArchiveFormat[]>([...ARCHIVE_FORMATS]);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<'capture' | 'attach'>('capture');
+  const [attaching, setAttaching] = useState(false);
   return (
-    <Dialog open={!!url} onOpenChange={(v) => !v && onClose()} title={t('Архив страницы')}>
+    <Dialog open={!!url} onOpenChange={(v) => !v && !attaching && onClose()} title={t('Архив страницы')}>
       {url && (
-        <form
-          className="space-y-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setBusy(true);
-            onStart(formats, channel.value, target.value).finally(() => setBusy(false));
-          }}
-        >
+        <div className="space-y-4">
           <div className="truncate font-mono text-xs text-mint" title={url}>{url}</div>
-          <ArchiveFormatsField cfg={cfg} drive={drive} value={formats} onChange={setFormats} label={t('Что снять')} onDisconnect={onDisconnect} channel={channel} target={target} />
-          <div className="flex justify-end">
-            <Button type="submit" variant="primary" disabled={busy || !formats.length}><Archive size={13} /> {t('Снять архив')}</Button>
-          </div>
-        </form>
+          <Segmented
+            value={mode}
+            onChange={(m) => !attaching && setMode(m)}
+            options={[{ value: 'capture', label: t('Снять архив') }, { value: 'attach', label: t('Подключить готовый WACZ') }]}
+          />
+          {mode === 'capture' ? (
+            <form
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setBusy(true);
+                onStart(formats, channel.value, target.value).finally(() => setBusy(false));
+              }}
+            >
+              <ArchiveFormatsField cfg={cfg} drive={drive} value={formats} onChange={setFormats} label={t('Что снять')} onDisconnect={onDisconnect} channel={channel} target={target} />
+              <div className="flex justify-end">
+                <Button type="submit" variant="primary" disabled={busy || !formats.length}><Archive size={13} /> {t('Снять архив')}</Button>
+              </div>
+            </form>
+          ) : (
+            <WaczAttachForm {...attach} store={target.store} onBusy={setAttaching} />
+          )}
+        </div>
       )}
     </Dialog>
+  );
+}
+
+type AttachSource = 'upload' | 'drive-link';
+
+/** Шкала загрузки / скачивания внутри окна. */
+function Bar({ done, total }: { done: number; total: number | null }) {
+  const pct = total ? Math.min(100, Math.round((done / total) * 100)) : null;
+  return (
+    <div className="space-y-1">
+      <div className="h-2 overflow-hidden rounded-full border border-line bg-mint/5" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
+        <div className={`h-full rounded-full bg-mint transition-[width] duration-300 ${pct === null ? 'progress-indeterminate' : ''}`} style={pct === null ? undefined : { width: `${pct}%` }} />
+      </div>
+      <div className="font-mono text-[11px] text-mute">{total ? `${fmtBytes(done)} / ${fmtBytes(total)}` : fmtBytes(done)}</div>
+    </div>
+  );
+}
+
+/**
+ * Подключить готовый WACZ, снятый другим сервисом (ArchiveWeb.page, Browsertrix…): с компьютера в хранилище сервера
+ * (только при выделенной квоте) или по ссылке Google Диска, открытой «всем, у кого есть ссылка». Агент dsStalkerWorker
+ * как источник пока не реализован — показан выключенным.
+ */
+function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy }: {
+  dossierId: string; itemId: string; store: ArchiveStoreView | null; onDone: () => void; onBusy: (busy: boolean) => void;
+}) {
+  const utils = trpc.useUtils();
+  const okStore = store?.state === 'ok' ? store : null;
+  const serverOk = !!okStore;
+  const [source, setSource] = useState<AttachSource>(serverOk ? 'upload' : 'drive-link');
+  const [file, setFile] = useState<File | null>(null);
+  const [link, setLink] = useState('');
+  const [sent, setSent] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const ctrl = useRef<AbortController | null>(null);
+  const job = useWaczAttachJob(jobId);
+  const start = trpc.siteArchive.attachDriveLink.useMutation();
+  const cancelJob = trpc.siteArchive.attachCancel.useMutation();
+
+  const free = okStore ? Math.max(0, okStore.quota - okStore.used) : 0;
+  const fileProblem = !file ? null
+    : !/\.wacz$/i.test(file.name) ? t('Нужен файл .wacz')
+    : file.size > WACZ_ATTACH_MAX_BYTES ? t('Файл {size} — больше {max}', { size: fmtBytes(file.size), max: fmtBytes(WACZ_ATTACH_MAX_BYTES) })
+    : file.size > free ? t('Файл {size} не помещается в вашу квоту на сервере: свободно {free}', { size: fmtBytes(file.size), free: fmtBytes(free) })
+    : null;
+  const linkOk = !!parsePublicDriveLink(link);
+  const uploading = sent !== null;
+  const downloading = job?.state === 'running' || (start.isPending);
+  const busy = uploading || downloading;
+
+  const finish = () => {
+    void utils.dossiers.get.invalidate({ id: dossierId });
+    void utils.userStorage.status.invalidate();
+    toast(t('Готовый WACZ подключён к ссылке'));
+    onDone();
+  };
+
+  // Скачивание по ссылке Диска закончилось.
+  const settled = job && job.state !== 'running' ? job : null;
+  useEffect(() => {
+    if (!settled) return;
+    onBusy(false);
+    setJobId(null);
+    if (settled.state === 'done') finish();
+    else if (settled.error !== 'ARCHIVE_CANCELLED') setError(codeText(settled.error ?? 'ARCHIVE_ATTACH_FAILED'));
+  }, [settled?.id, settled?.state]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const submit = async () => {
+    setError(null);
+    onBusy(true);
+    if (source === 'upload') {
+      const c = new AbortController();
+      ctrl.current = c;
+      setSent(0);
+      try {
+        await uploadWacz(dossierId, itemId, file!, setSent, c.signal);
+        finish();
+      } catch (e) {
+        if ((e as Error).name !== 'AbortError') setError((e as Error).message === 'NET' ? t('Файл не удалось загрузить на сервер — проверьте соединение') : codeText((e as Error).message));
+      } finally {
+        setSent(null);
+        ctrl.current = null;
+        onBusy(false);
+      }
+      return;
+    }
+    try {
+      const v = await start.mutateAsync({ dossierId, itemId, link: link.trim() });
+      setJobId(v.id);
+    } catch (e) {
+      setError(errorText(e));
+      onBusy(false);
+    }
+  };
+
+  const cancel = () => {
+    if (ctrl.current) ctrl.current.abort();
+    else if (jobId) cancelJob.mutate({ id: jobId });
+  };
+
+  return (
+    <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <Field label={t('Откуда')} hint={t('WACZ, снятый другим сервисом: ArchiveWeb.page, Browsertrix, Webrecorder и т. п.')}>
+        <div className="space-y-3">
+          <TargetOption checked={source === 'upload'} disabled={!serverOk || busy} onPick={() => setSource('upload')} title={t('С компьютера — на сервер')}>
+            {okStore
+              ? t('в счёт квоты: занято {used} из {quota}', { used: fmtBytes(okStore.used), quota: fmtBytes(okStore.quota) })
+              : store?.state === 'off' ? t('хранилище на сервере не настроено') : t('нужна квота на сервере — её выдаёт администратор')}
+          </TargetOption>
+          {source === 'upload' && serverOk && (
+            <div className="space-y-2 pl-6">
+              <FilePicker accept=".wacz" disabled={busy} onFiles={(f) => { setFile(f[0] ?? null); setError(null); }} />
+              {fileProblem && <WarnNote>{fileProblem}</WarnNote>}
+            </div>
+          )}
+          <TargetOption checked={source === 'drive-link'} disabled={busy} onPick={() => setSource('drive-link')} title={t('Ссылка Google Диска, доступная всем')}>
+            {t('файл остаётся на том Диске; если владелец закроет доступ или удалит его, архив перестанет открываться')}
+          </TargetOption>
+          {source === 'drive-link' && (
+            <div className="space-y-2 pl-6">
+              <Input
+                value={link}
+                disabled={busy}
+                onChange={(e) => { setLink(e.target.value); setError(null); }}
+                placeholder="https://drive.google.com/file/d/…/view?usp=sharing"
+                className="w-full"
+              />
+              {link.trim() && !linkOk && <WarnNote>{t('Это не ссылка на файл Google Диска')}</WarnNote>}
+            </div>
+          )}
+          <TargetOption checked={false} disabled onPick={() => {}} title={t('Агент dsStalkerWorker')}>
+            <span className="flex flex-wrap items-center gap-x-2">
+              <span>{t('файл, подключённый в агенте на вашем компьютере или сервере')}</span>
+              <Tag tone="dim">{t('не реализовано')}</Tag>
+            </span>
+          </TargetOption>
+        </div>
+      </Field>
+      {uploading && <Bar done={sent} total={file?.size ?? null} />}
+      {downloading && job && <><div className="text-xs text-dim">{t('Сервер скачивает файл с Google Диска и проверяет его…')}</div><Bar done={job.bytes} total={job.total} /></>}
+      {error && <WarnNote>{error}</WarnNote>}
+      <div className="flex justify-end gap-2">
+        {busy && <Button type="button" onClick={cancel}>{t('Отмена')}</Button>}
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={busy || (source === 'upload' ? !serverOk || !file || !!fileProblem : !linkOk)}
+        >
+          {busy ? <Spinner /> : <Link2 size={13} />} {t('Подключить')}
+        </Button>
+      </div>
+    </form>
   );
 }
 

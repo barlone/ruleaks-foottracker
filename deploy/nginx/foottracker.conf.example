@@ -75,12 +75,14 @@ server {
         proxy_pass http://127.0.0.1:3001;
         proxy_buffering off;
         proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
     }
 
-    # Медиафайлы досье в хранилище сервера ([userstorage] store-dir): загрузка (до 25 МБ телом запроса) и чтение.
+    # Медиафайлы досье в хранилище сервера ([userstorage] store-dir): загрузка (медиа до 25 МБ, готовый WACZ до 1 ГБ телом запроса) и чтение.
+    # Cloudflare перед nginx режет тело запроса больше 100 МБ (Free/Pro) — такие WACZ подключают ссылкой Google Диска.
     location /user-files/ {
         proxy_pass http://127.0.0.1:3001;
-        client_max_body_size 26m;                     # SERVER_MEDIA_MAX_BYTES (25 МБ) с запасом
+        client_max_body_size 1025m;                   # готовый WACZ до 1 ГБ (WACZ_ATTACH_MAX_BYTES); медиа — до 25 МБ, проверяет приложение
         proxy_request_buffering off;                  # файл идёт в приложение потоком, без копии на диске nginx
         proxy_read_timeout 300s;
     }

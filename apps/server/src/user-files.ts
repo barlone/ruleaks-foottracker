@@ -1,9 +1,12 @@
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { SERVER_MEDIA_MAX_BYTES, SERVER_MEDIA_PATH } from '@ft/shared';
+import { SERVER_MEDIA_MAX_BYTES, SERVER_MEDIA_PATH, WACZ_ATTACH_MAX_BYTES, WACZ_UPLOAD_PATH } from '@ft/shared';
 import { can } from './authz.ts';
 import { errorLine } from './alerting.ts';
-import { MediaRefused, StoreOff, openStoredMedia, storeEnabled, storeMedia } from './archive/store.ts';
+import { attachErrorCode, attachUploadedWacz, checkAttachPlace } from './archive/attach.ts';
+import { SaveFailed } from './archive/save.ts';
+import { MediaRefused, StoreOff, openStoredMedia, storeEnabled, storeMedia, storeView } from './archive/store.ts';
+import { WaczRefused } from './archive/wacz.ts';
 import { StoreRefused, type Deps } from './ports.ts';
 import { loadAccess, sessionOf } from './trpc.ts';
 
@@ -13,6 +16,8 @@ import { loadAccess, sessionOf } from './trpc.ts';
 //    Ответ — JSON { url, size, mime } или { error: КОД } (тексты — apps/web/src/lib/errors.ts). Файл считается
 //    непривязанным, пока не сохранён элемент досье с этим адресом (routers/dossiers.ts); непривязанные через час
 //    убираются.
+//  • POST /user-files/wacz/<досье>/<ссылка> — готовый WACZ, снятый другим сервисом, как архив ссылки досье
+//    (archive/attach.ts): в счёт квоты, до WACZ_ATTACH_MAX_BYTES; проверяется, что это WACZ. Ответ — { archiveId }.
 //  • GET /user-files/media/<досье>/<файл> — любому, кто может читать досье. Файл неизменяем: ETag = sha256, кэш в
 //    браузере без срока (private). Тип — тот, что определён при загрузке; ответ помечен CSP sandbox: открытый
 //    отдельной вкладкой файл не исполняет скриптов на origin сайта.
@@ -71,6 +76,49 @@ export function registerUserFiles(app: FastifyInstance, deps: Deps) {
         if (ctrl.signal.aborted) return reply.code(499).send();
         req.log.warn(`user-files: загрузка в досье ${head.id} не удалась: ${errorLine(e)}`);
         return fail(req, reply, 500, 'STORE_FAILED');
+      }
+    });
+
+    // Готовый WACZ с компьютера. Отказ по правам и квоте — до приёма тела; файл больше 25 МБ при отказе не
+    // дочитывается (соединение закрывается), поэтому страница проверяет квоту и размер заранее.
+    scope.post<{ Params: { dossierId: string; itemId: string } }>(`${WACZ_UPLOAD_PATH}/:dossierId/:itemId`, async (req, reply) => {
+      const { userId } = await sessionOf(deps, req);
+      if (!userId) return fail(req, reply, 401, 'NO_SESSION');
+      const user = await deps.users.get(userId);
+      if (!user) return fail(req, reply, 401, 'NO_SESSION');
+      if (!(await loadAccess(deps, user.tgId)).active) return fail(req, reply, 403, 'SUBSCRIPTION_INACTIVE');
+      if (!storeEnabled()) return fail(req, reply, 403, 'STORE_OFF');
+      const place = { dossierId: req.params.dossierId, itemId: req.params.itemId };
+      try {
+        await checkAttachPlace(deps, userId, place);
+      } catch (e) {
+        if (e instanceof SaveFailed) return fail(req, reply, e.message === 'NO_RIGHTS' ? 403 : 404, e.message);
+        throw e;
+      }
+      const declared = Number(req.headers['content-length']);
+      if (!Number.isInteger(declared) || declared <= 0 || declared > WACZ_ATTACH_MAX_BYTES) return fail(req, reply, 413, 'WACZ_SIZE');
+      const st = await storeView(deps, userId);
+      if (st.state !== 'ok') return fail(req, reply, 403, st.state === 'off' ? 'STORE_OFF' : 'STORE_DENIED');
+      if (st.used + declared > st.quota) return fail(req, reply, 403, 'STORE_QUOTA');
+      const ctrl = new AbortController();
+      req.raw.once('close', () => {
+        if (!req.raw.complete) ctrl.abort();
+      });
+      try {
+        const archiveId = await attachUploadedWacz(deps, userId, place, req.body as Readable, declared, ctrl.signal);
+        req.log.info(`user-files: WACZ ${archiveId} к ссылке ${place.itemId} досье ${place.dossierId} — ${declared} байт`);
+        return reply.header('Cache-Control', 'no-store').send({ archiveId });
+      } catch (e) {
+        if (e instanceof StoreRefused || e instanceof StoreOff) return fail(req, reply, 403, e.message);
+        if (e instanceof MediaRefused) return fail(req, reply, 413, 'WACZ_SIZE');
+        if (e instanceof WaczRefused) {
+          req.log.info(`user-files: не WACZ (${e.detail})`);
+          return fail(req, reply, 415, e.message);
+        }
+        if (e instanceof SaveFailed) return fail(req, reply, 409, e.message);
+        if (ctrl.signal.aborted) return reply.code(499).send();
+        req.log.warn(`user-files: WACZ к ссылке ${place.itemId} не сохранён: ${errorLine(e)}`);
+        return fail(req, reply, 500, attachErrorCode(e) === 'ARCHIVE_ATTACH_FAILED' ? 'STORE_FAILED' : attachErrorCode(e));
       }
     });
   });

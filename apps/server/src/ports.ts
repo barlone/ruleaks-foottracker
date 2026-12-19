@@ -322,6 +322,7 @@ export interface ArchiveStoreRepo {
    * одной блокировкой, чтобы два сохранения разом не превысили квоту. Места нет — StoreRefused.
    */
   reserve(files: Array<Omit<StoredArchiveFile, 'state' | 'createdAt'>>, diskFree?: () => Promise<number>): Promise<void>;
+  /** Принятый потоком файл (медиа или загруженный WACZ): тип и sha256 стали известны после приёма. */
   describeMedia(id: string, file: Pick<StoredArchiveFile, 'format' | 'mime' | 'sha256'>): Promise<void>;
   /** Файлы записаны: reserved → stored. */
   commit(ids: string[]): Promise<void>;

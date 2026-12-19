@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView } from '@ft/shared';
+import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView } from '@ft/shared';
 import { trpc } from '../../lib/trpc.ts';
 
 // Архивы страниц ссылок досье (служба RuLeaks.ArchiveBox, routers/siteArchive.ts): настройки, задания, Google Диск.
@@ -130,4 +130,37 @@ export function archiveProgress(j: ArchiveJobView): number | null {
   const running = j.parts.filter((p) => p.status === 'running').length;
   // Последние доли — проверка файлов и сохранение на Диск.
   return j.state === 'finishing' ? n / (n + 2) : (finished + running * 0.4) / (n + 2);
+}
+
+/**
+ * Загрузить готовый WACZ с компьютера к ссылке досье (POST /user-files/wacz/…, в счёт квоты). XMLHttpRequest, а не
+ * fetch — ради шкалы отправки. Ответ — id записи об архиве; отказ — Error с кодом в message (WACZ_*, STORE_*…), обрыв
+ * соединения — код NET, отмена — AbortError.
+ */
+export function uploadWacz(dossierId: string, itemId: string, file: File, onProgress: (sent: number) => void, signal: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${WACZ_UPLOAD_PATH}/${encodeURIComponent(dossierId)}/${encodeURIComponent(itemId)}`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.responseType = 'json';
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.onload = () => {
+      const body = xhr.response as { archiveId?: string; error?: string } | null;
+      if (xhr.status === 200 && body?.archiveId) resolve(body.archiveId);
+      // 413 без нашего ответа — отказ прокси перед сервером (у Cloudflare предел тела запроса — 100 МБ).
+      else reject(new Error(body?.error ?? (xhr.status === 413 ? 'WACZ_PROXY_SIZE' : `HTTP_${xhr.status}`)));
+    };
+    xhr.onerror = () => reject(new Error('NET'));
+    xhr.onabort = () => reject(new DOMException('aborted', 'AbortError'));
+    signal.addEventListener('abort', () => xhr.abort(), { once: true });
+    xhr.send(file);
+  });
+}
+
+/** Подключение готового WACZ по ссылке Google Диска: состояние фонового скачивания на сервере. */
+export function useWaczAttachJob(id: string | null) {
+  return trpc.siteArchive.attachJob.useQuery({ id: id ?? '' }, {
+    enabled: !!id,
+    refetchInterval: (q) => (q.state.data?.state === 'running' || q.state.data === undefined ? 1000 : false),
+  }).data ?? null;
 }

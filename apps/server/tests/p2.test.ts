@@ -283,7 +283,10 @@ test('2.5, 2.8, 3.4 proxy templates omit request data, enforce CSP and stream me
     assert.equal(src.match(/^\s*error_log \/dev\/null crit;/gm)?.length, blocks);
     if (file === 'waczplayer') continue;
     const route = src.match(/location \/user-files\/ \{([^}]+)\}/)![1]!;
-    assert.match(route, /client_max_body_size\s+26m;/);
+    // Готовый WACZ до 1 ГБ (WACZ_ATTACH_MAX_BYTES) — на обоих уровнях, иначе nginx отказывает раньше приложения.
+    assert.match(route, /client_max_body_size\s+1025m;/);
+    // Гипервизор ведёт в nginx LXC, только LXC — в само приложение (на проде /user-files/ гипервизора указывал на :3001 — 502).
+    assert.match(route, file === 'hypervisor' ? /proxy_pass\s+http:\/\/<IP LXC>:8080;/ : /proxy_pass\s+http:\/\/127\.0\.0\.1:3001;/);
     assert.match(route, /proxy_request_buffering\s+off;/);
     assert.match(src, /location \/trpc\/ \{[^}]*client_max_body_size\s+16m;/);
   }

@@ -61,9 +61,11 @@ server {
         # Ответы потоком, без временных файлов: PDF/WACZ из досье не оседают на диске гипервизора.
         proxy_buffering             off;
 
+        # Загрузка файлов пользователей: медиа до 25 МБ, готовый WACZ до 1 ГБ (Cloudflare сам пропускает не больше 100 МБ).
+        # proxy_pass — в nginx LXC, как у остальных путей; 127.0.0.1:3001 — только для nginx внутри LXC.
         location /user-files/ {
             proxy_pass              http://<IP LXC>:8080;
-            client_max_body_size    26m;
+            client_max_body_size    1025m;
             proxy_request_buffering off;
             proxy_read_timeout      300s;
         }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Archive, CloudUpload, Download, ExternalLink, Eye, HardDrive, Link2 } from 'lucide-react';
+import { Archive, CloudUpload, Download, ExternalLink, Eye, HardDrive, Info, Link2 } from 'lucide-react';
 import {
   ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, WACZ_ATTACH_MAX_BYTES, isArchiveActive, parsePublicDriveLink, publicDriveViewUrl, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
   type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type LinkArchive,
@@ -11,6 +11,7 @@ import { fmtBytes, fmtDate } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
 import { toast } from '../../lib/toast.ts';
 import { trpc } from '../../lib/trpc.ts';
+import { WaczMetaDialog } from './WaczMeta.tsx';
 import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl, targetAllowed, uploadWacz, useWaczAttachJob } from './siteArchive.ts';
 
 // Архив страницы ссылки досье: выбор форматов (в окне добавления ссылки и из строки ссылки), окно ожидания
@@ -231,9 +232,14 @@ export function ArchiveProgress({ job, title, onHide, onCancel, cancelling }: {
 export type ArchiveViewTarget = { dossierId: string; itemId: string; archiveId: string } | { jobId: string };
 
 /** Ссылки «просмотр» (WACZ, если есть плеер), «открыть» (PDF) и «скачать» одного файла. */
-function FileLinks({ format, href, inlineHref, onView }: { format: ArchiveFormat; href: string; inlineHref: string; onView?: () => void }) {
+function FileLinks({ format, href, inlineHref, onView, onInfo }: { format: ArchiveFormat; href: string; inlineHref: string; onView?: () => void; onInfo?: () => void }) {
   return (
     <>
+      {format === 'wacz' && onInfo && (
+        <button type="button" onClick={onInfo} title={t('Сведения об архиве: datapackage.json, подпись, страницы')} className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs text-mint hover:bg-mint/10">
+          <Info size={12} /> {t('Сведения')}
+        </button>
+      )}
       {format === 'wacz' && onView && (
         <button type="button" onClick={onView} className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line px-2 py-0.5 text-xs text-mint hover:bg-mint/10">
           <Eye size={12} /> {t('Просмотр')}
@@ -378,6 +384,7 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
   onView?: (target: ArchiveViewTarget, url?: string) => void;
 }) {
   const [all, setAll] = useState(false);
+  const [info, setInfo] = useState<string | null>(null);
   const list = [...archives].reverse();
   const shown = all ? list : list.slice(0, 2);
   return (
@@ -405,6 +412,7 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
                   href={savedFileUrl(dossierId, itemId, a.id, f.format)}
                   inlineHref={savedFileUrl(dossierId, itemId, a.id, f.format, true)}
                   onView={onView && (() => onView({ dossierId, itemId, archiveId: a.id }, a.url !== linkUrl ? a.url : undefined))}
+                  onInfo={() => setInfo(a.id)}
                 />
               </span>
             ))}
@@ -429,6 +437,7 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
           {all ? t('свернуть') : t('ещё архивов: {n}', { n: list.length - 2 })}
         </button>
       )}
+      <WaczMetaDialog target={info ? { dossierId, itemId, archiveId: info } : null} onClose={() => setInfo(null)} />
     </div>
   );
 }

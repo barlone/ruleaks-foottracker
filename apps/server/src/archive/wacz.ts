@@ -1,11 +1,12 @@
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
+import { WACZ_META_PAGES_MAX, WACZ_META_RAW_MAX, type WaczMetaView } from '@ft/shared';
 
-// Проверка подключаемого готового WACZ (снят другим сервисом: ArchiveWeb.page, Browsertrix, Webrecorder…), до того как
-// он станет архивом ссылки досье. WACZ — ZIP с datapackage.json и записями WARC в archive/. Проверяется структура
-// (ничем другим плеер файл не откроет, а с чужого компьютера может прийти что угодно) и читается datapackage.json —
-// адрес главной страницы и время снимка для записи в досье. Файл читается выборочно (конец — каталог ZIP, затем один
-// элемент), целиком в память не попадает.
+// WACZ (ZIP с datapackage.json и записями WARC в archive/) — проверка подключаемого готового архива и чтение его
+// метаданных для окна «Сведения об архиве». Файл читается выборочно (конец — каталог ZIP, затем нужные элементы),
+// целиком в память не попадает; источник — файл на диске или любой поток с Range (Google Диск, ссылка Диска).
+// Всё прочитанное — данные чужого файла: размеры и длины ограничены, JSON разбирается в try.
 
 /** Файл не WACZ (не ZIP, нет datapackage.json или записей WARC) — код WACZ_NOT_WACZ. */
 export class WaczRefused extends Error {
@@ -25,6 +26,12 @@ export interface WaczInfo {
   warcs: number;
 }
 
+/** Откуда читать: размер и кусок [pos, pos + len). Кусок короче len — ошибка источника. */
+export interface ZipSource {
+  size: number;
+  read(pos: number, len: number): Promise<Buffer>;
+}
+
 const EOCD = 0x06054b50;
 const EOCD64 = 0x06064b50;
 const EOCD64_LOC = 0x07064b50;
@@ -34,8 +41,10 @@ const LFH = 0x04034b50;
 const TAIL = 22 + 0xffff + 20;
 /** Каталог ZIP больше этого — не WACZ (их файлов десятки, а не миллионы). */
 const MAX_CD = 32 * 1024 * 1024;
-/** datapackage.json больше этого не читается. */
-const MAX_DATAPACKAGE = 4 * 1024 * 1024;
+/** JSON-элементы (datapackage, digest) больше этого не читаются. */
+const MAX_JSON = 4 * 1024 * 1024;
+/** pages.jsonl больше этого не читается (в нём бывает полный текст страниц). */
+const MAX_PAGES = 16 * 1024 * 1024;
 
 interface Entry {
   name: string;
@@ -45,11 +54,23 @@ interface Entry {
   offset: number;
 }
 
-/** Каталог ZIP из конца файла (с ZIP64). */
-async function readCentralDirectory(read: (pos: number, len: number) => Promise<Buffer>, fileSize: number): Promise<Entry[]> {
+/** Источник с запомненным концом файла: каталог ZIP небольших архивов целиком лежит в нём — второго запроса нет. */
+function withTail(src: ZipSource, tailStart: number, tail: Buffer): ZipSource {
+  return {
+    size: src.size,
+    read: (pos, len) => (pos >= tailStart && pos + len <= tailStart + tail.length
+      ? Promise.resolve(tail.subarray(pos - tailStart, pos - tailStart + len))
+      : src.read(pos, len)),
+  };
+}
+
+/** Каталог ZIP из конца файла (с ZIP64). Ответ — элементы и источник с запомненным концом. */
+async function readCentralDirectory(src0: ZipSource): Promise<{ entries: Entry[]; src: ZipSource }> {
+  const fileSize = src0.size;
   if (fileSize < 22) throw new WaczRefused('файл слишком мал для ZIP');
   const tailStart = Math.max(0, fileSize - TAIL);
-  const tail = await read(tailStart, fileSize - tailStart);
+  const tail = await src0.read(tailStart, fileSize - tailStart);
+  const src = withTail(src0, tailStart, tail);
   let at = -1;
   for (let i = tail.length - 22; i >= 0; i--) {
     if (tail.readUInt32LE(i) === EOCD) {
@@ -66,14 +87,15 @@ async function readCentralDirectory(read: (pos: number, len: number) => Promise<
     const loc = at - 20;
     if (loc < 0 || tail.readUInt32LE(loc) !== EOCD64_LOC) throw new WaczRefused('нет локатора ZIP64');
     const pos = Number(tail.readBigUInt64LE(loc + 8));
-    const rec = await read(pos, 56);
+    if (pos + 56 > fileSize) throw new WaczRefused('каталог ZIP повреждён');
+    const rec = await src.read(pos, 56);
     if (rec.readUInt32LE(0) !== EOCD64) throw new WaczRefused('нет записи ZIP64');
     count = Number(rec.readBigUInt64LE(32));
     cdSize = Number(rec.readBigUInt64LE(40));
     cdOffset = Number(rec.readBigUInt64LE(48));
   }
   if (cdSize > MAX_CD || cdOffset + cdSize > fileSize) throw new WaczRefused('каталог ZIP повреждён');
-  const cd = await read(cdOffset, cdSize);
+  const cd = await src.read(cdOffset, cdSize);
   const entries: Entry[] = [];
   let p = 0;
   for (let n = 0; n < count; n++) {
@@ -85,6 +107,7 @@ async function readCentralDirectory(read: (pos: number, len: number) => Promise<
     const extraLen = cd.readUInt16LE(p + 30);
     const commentLen = cd.readUInt16LE(p + 32);
     let offset = cd.readUInt32LE(p + 42);
+    if (p + 46 + nameLen + extraLen > cd.length) throw new WaczRefused('каталог ZIP повреждён');
     const name = cd.toString('utf8', p + 46, p + 46 + nameLen);
     // ZIP64 extra (0x0001): 64-битные размеры и смещение — в порядке полей, равных 0xFFFFFFFF.
     let e = p + 46 + nameLen;
@@ -94,60 +117,256 @@ async function readCentralDirectory(read: (pos: number, len: number) => Promise<
       const len = cd.readUInt16LE(e + 2);
       if (id === 0x0001) {
         let q = e + 4;
-        if (size === 0xffffffff) { size = Number(cd.readBigUInt64LE(q)); q += 8; }
-        if (compressed === 0xffffffff) { compressed = Number(cd.readBigUInt64LE(q)); q += 8; }
-        if (offset === 0xffffffff) { offset = Number(cd.readBigUInt64LE(q)); }
+        if (size === 0xffffffff && q + 8 <= end) { size = Number(cd.readBigUInt64LE(q)); q += 8; }
+        if (compressed === 0xffffffff && q + 8 <= end) { compressed = Number(cd.readBigUInt64LE(q)); q += 8; }
+        if (offset === 0xffffffff && q + 8 <= end) { offset = Number(cd.readBigUInt64LE(q)); }
       }
       e += 4 + len;
     }
     entries.push({ name, method, compressed, size, offset });
     p = end + commentLen;
   }
-  return entries;
+  return { entries, src };
 }
 
-async function readEntry(read: (pos: number, len: number) => Promise<Buffer>, e: Entry): Promise<Buffer> {
-  if (e.size > MAX_DATAPACKAGE || e.compressed > MAX_DATAPACKAGE) throw new WaczRefused('datapackage.json слишком велик');
-  const head = await read(e.offset, 30);
+async function readEntry(src: ZipSource, e: Entry, max: number): Promise<Buffer> {
+  if (e.size > max || e.compressed > max) throw new WaczRefused(`${e.name} слишком велик`);
+  if (e.offset + 30 > src.size) throw new WaczRefused('элемент ZIP повреждён');
+  const head = await src.read(e.offset, 30);
   if (head.readUInt32LE(0) !== LFH) throw new WaczRefused('элемент ZIP повреждён');
   const dataAt = e.offset + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
-  const raw = await read(dataAt, e.compressed);
+  if (dataAt + e.compressed > src.size) throw new WaczRefused('элемент ZIP повреждён');
+  const raw = e.compressed ? await src.read(dataAt, e.compressed) : Buffer.alloc(0);
   if (e.method === 0) return raw;
-  if (e.method === 8) return inflateRawSync(raw, { maxOutputLength: MAX_DATAPACKAGE });
+  if (e.method === 8) {
+    try {
+      return inflateRawSync(raw, { maxOutputLength: max });
+    } catch {
+      throw new WaczRefused(`${e.name} не распаковывается`);
+    }
+  }
   throw new WaczRefused(`неизвестное сжатие элемента ZIP (${e.method})`);
 }
 
 const isoOrNull = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+const httpUrl = (v: unknown) => (typeof v === 'string' && /^https?:\/\//i.test(v) && v.length <= 4096 ? v : null);
+const str = (v: unknown, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : null);
 
-/** Проверить WACZ в файле path; не WACZ — WaczRefused. */
-export async function inspectWacz(path: string): Promise<WaczInfo> {
+function parseObject(buf: Buffer, what: string): Record<string, unknown> {
+  let v: unknown;
+  try {
+    v = JSON.parse(buf.toString('utf8'));
+  } catch {
+    throw new WaczRefused(`${what} не читается`);
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new WaczRefused(`${what} не объект`);
+  return v as Record<string, unknown>;
+}
+
+/** Страницы из pages/pages.jsonl; null — его нет, он слишком велик или не читается. */
+async function readPages(src: ZipSource, byName: Map<string, Entry>): Promise<WaczMetaView['pages']> {
+  const e = byName.get('pages/pages.jsonl');
+  if (!e || e.size > MAX_PAGES || e.compressed > MAX_PAGES) return null;
+  let text: string;
+  try {
+    text = (await readEntry(src, e, MAX_PAGES)).toString('utf8');
+  } catch (err) {
+    if (err instanceof WaczRefused) return null;
+    throw err;
+  }
+  const list: NonNullable<WaczMetaView['pages']>['list'] = [];
+  let total = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let o: Record<string, unknown> | null;
+    try {
+      o = JSON.parse(line) as Record<string, unknown> | null;
+    } catch {
+      continue;
+    }
+    // Первая строка — заголовок файла (format: json-pages-1.0), не страница.
+    const url = str(o?.url, 4096);
+    if (!o || !url) continue;
+    total++;
+    if (list.length < WACZ_META_PAGES_MAX) list.push({ url, title: str(o.title, 500), ts: isoOrNull(o.ts) });
+  }
+  return { total, list };
+}
+
+/** Структура WACZ и datapackage.json; не WACZ — WaczRefused. */
+async function openWacz(src0: ZipSource) {
+  if (src0.size < 4) throw new WaczRefused('файл слишком мал для ZIP');
+  const head = await src0.read(0, 4);
+  if (head.readUInt32LE(0) !== LFH) throw new WaczRefused('не ZIP');
+  const { entries, src } = await readCentralDirectory(src0);
+  const dpEntry = entries.find((e) => e.name === 'datapackage.json');
+  if (!dpEntry) throw new WaczRefused('нет datapackage.json');
+  const warcs = entries.filter((e) => /^archive\/[^/]+\.warc(\.gz)?$/i.test(e.name)).length;
+  if (!warcs) throw new WaczRefused('нет записей WARC в archive/');
+  const dpBytes = await readEntry(src, dpEntry, MAX_JSON);
+  const pkg = parseObject(dpBytes, 'datapackage.json');
+  const info: WaczInfo = { mainUrl: httpUrl(pkg.mainPageURL), capturedAt: isoOrNull(pkg.mainPageDate) ?? isoOrNull(pkg.created), warcs };
+  return { src, entries, dpBytes, pkg, info };
+}
+
+/** Источник — файл на диске. */
+async function withFile<T>(path: string, fn: (src: ZipSource) => Promise<T>): Promise<T> {
   const fh = await open(path, 'r');
   try {
     const { size } = await fh.stat();
-    const read = async (pos: number, len: number) => {
-      const buf = Buffer.alloc(len);
-      const { bytesRead } = await fh.read(buf, 0, len, pos);
-      if (bytesRead !== len) throw new WaczRefused('файл обрывается');
-      return buf;
-    };
-    const head = await read(0, 4);
-    if (head.readUInt32LE(0) !== LFH) throw new WaczRefused('не ZIP');
-    const entries = await readCentralDirectory(read, size);
-    const dp = entries.find((e) => e.name === 'datapackage.json');
-    if (!dp) throw new WaczRefused('нет datapackage.json');
-    const warcs = entries.filter((e) => /^archive\/[^/]+\.warc(\.gz)?$/i.test(e.name)).length;
-    if (!warcs) throw new WaczRefused('нет записей WARC в archive/');
-    let pkg: Record<string, unknown>;
-    try {
-      pkg = JSON.parse((await readEntry(read, dp)).toString('utf8')) as Record<string, unknown>;
-    } catch (e) {
-      if (e instanceof WaczRefused) throw e;
-      throw new WaczRefused('datapackage.json не читается');
-    }
-    if (!pkg || typeof pkg !== 'object') throw new WaczRefused('datapackage.json не объект');
-    const main = typeof pkg.mainPageURL === 'string' && /^https?:\/\//i.test(pkg.mainPageURL) && pkg.mainPageURL.length <= 4096 ? pkg.mainPageURL : null;
-    return { mainUrl: main, capturedAt: isoOrNull(pkg.mainPageDate) ?? isoOrNull(pkg.created), warcs };
+    return await fn({
+      size,
+      async read(pos, len) {
+        const buf = Buffer.alloc(len);
+        const { bytesRead } = await fh.read(buf, 0, len, pos);
+        if (bytesRead !== len) throw new WaczRefused('файл обрывается');
+        return buf;
+      },
+    });
   } finally {
     await fh.close();
   }
+}
+
+/** Проверить WACZ в файле path; не WACZ — WaczRefused. */
+export function inspectWacz(path: string): Promise<WaczInfo> {
+  return withFile(path, async (src0) => {
+    const { src, entries, info, pkg } = await openWacz(src0);
+    // ArchiveWeb.page не пишет mainPageURL / mainPageDate, а created у него — начало сессии записи, не снимок:
+    // тогда адрес и время — первой страницы из pages.jsonl.
+    if (info.mainUrl && isoOrNull(pkg.mainPageDate)) return info;
+    const first = (await readPages(src, new Map(entries.map((e) => [e.name, e]))))?.list[0];
+    if (!first) return info;
+    const url = info.mainUrl ?? httpUrl(first.url);
+    return { ...info, mainUrl: url, capturedAt: isoOrNull(pkg.mainPageDate) ?? (url === first.url ? first.ts : null) ?? info.capturedAt };
+  });
+}
+
+/**
+ * Источник из «открыть кусок потоком» (хранилище сервера, Google Диск, ссылка Диска): каждый read — один запрос с
+ * Range. Кусок короче запрошенного — ошибка (файл подменили или оборвали).
+ */
+export function rangeSource(size: number, openRange: (r: { start: number; end: number }) => Promise<NodeJS.ReadableStream>): ZipSource {
+  return {
+    size,
+    async read(pos, len) {
+      if (len === 0) return Buffer.alloc(0);
+      const body = await openRange({ start: pos, end: pos + len - 1 });
+      const chunks: Buffer[] = [];
+      let got = 0;
+      try {
+        for await (const c of body as AsyncIterable<Buffer>) {
+          chunks.push(c);
+          got += c.length;
+          if (got >= len) break;
+        }
+      } finally {
+        (body as { destroy?: () => void }).destroy?.();
+      }
+      const buf = Buffer.concat(chunks);
+      if (buf.length < len) throw new WaczRefused('файл обрывается');
+      return buf.subarray(0, len);
+    },
+  };
+}
+
+const pretty = (buf: Buffer) => {
+  let text: string;
+  try {
+    text = JSON.stringify(JSON.parse(buf.toString('utf8')), null, 2);
+  } catch {
+    text = buf.toString('utf8');
+  }
+  return text.length > WACZ_META_RAW_MAX ? `${text.slice(0, WACZ_META_RAW_MAX)}\n…` : text;
+};
+
+/** Подпись ArchiveWeb.page / authsign: ECDSA (P-384) по SHA-256 строки hash, подпись — r‖s в base64, ключ — SPKI DER. */
+function checkSignature(signed: Record<string, unknown>, hash: string): { valid: boolean | null; keyFingerprint: string | null } {
+  const sig = str(signed.signature, 4096);
+  const pub = str(signed.publicKey, 4096);
+  if (!sig || !pub) return { valid: null, keyFingerprint: null };
+  try {
+    const der = Buffer.from(pub, 'base64');
+    const key = createPublicKey({ key: der, format: 'der', type: 'spki' });
+    const fp = createHash('sha256').update(der).digest('hex');
+    if (key.asymmetricKeyType !== 'ec') return { valid: null, keyFingerprint: fp };
+    return { valid: verify('sha256', Buffer.from(hash), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64')), keyFingerprint: fp };
+  } catch {
+    return { valid: null, keyFingerprint: null };
+  }
+}
+
+const KNOWN = new Set(['profile', 'resources', 'wacz_version', 'software', 'created', 'modified', 'title', 'description', 'mainPageURL', 'mainPageDate']);
+
+/** Метаданные WACZ для окна «Сведения об архиве»; не WACZ — WaczRefused. */
+export async function readWaczMeta(src0: ZipSource): Promise<WaczMetaView> {
+  const { src, entries, dpBytes, pkg } = await openWacz(src0);
+  const byName = new Map(entries.map((e) => [e.name, e]));
+
+  const resources = (Array.isArray(pkg.resources) ? pkg.resources : []).slice(0, 1000).flatMap((r): WaczMetaView['resources'] => {
+    if (!r || typeof r !== 'object') return [];
+    const o = r as Record<string, unknown>;
+    const path = str(o.path, 1000);
+    if (!path) return [];
+    const bytes = typeof o.bytes === 'number' && Number.isFinite(o.bytes) ? o.bytes : null;
+    const e = byName.get(path);
+    return [{ path, bytes, hash: str(o.hash, 200), check: !e ? 'missing' : bytes !== null && e.size !== bytes ? 'size' : 'ok' }];
+  });
+
+  const extra = Object.entries(pkg)
+    .filter(([k, v]) => !KNOWN.has(k) && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'))
+    .slice(0, 50)
+    .map(([k, v]) => ({ key: k.slice(0, 200), value: String(v).slice(0, 2000) }));
+
+  let digest: WaczMetaView['digest'] = null;
+  let digestRaw: string | null = null;
+  const dgEntry = byName.get('datapackage-digest.json');
+  if (dgEntry) {
+    try {
+      const dgBytes = await readEntry(src, dgEntry, MAX_JSON);
+      digestRaw = pretty(dgBytes);
+      const dg = parseObject(dgBytes, 'datapackage-digest.json');
+      const actual = `sha256:${createHash('sha256').update(dpBytes).digest('hex')}`;
+      const signedData = dg.signedData && typeof dg.signedData === 'object' ? (dg.signedData as Record<string, unknown>) : null;
+      // Подписан хеш из signedData; он же должен быть хешем самого datapackage.json.
+      const signedHash = str(signedData?.hash, 200);
+      digest = {
+        hashOk: str(dg.hash, 200) === actual && (!signedHash || signedHash === actual),
+        signed: signedData && signedHash ? {
+          ...checkSignature(signedData, signedHash),
+          created: str(signedData.created, 100),
+          software: str(signedData.software, 500),
+          domain: str(signedData.domain, 300),
+        } : null,
+      };
+    } catch (e) {
+      if (!(e instanceof WaczRefused)) throw e;
+      digest = { hashOk: false, signed: null };
+    }
+  }
+
+  const pages = await readPages(src, byName);
+
+  return {
+    title: str(pkg.title, 500),
+    description: str(pkg.description, 4000),
+    software: str(pkg.software, 500),
+    created: isoOrNull(pkg.created),
+    modified: isoOrNull(pkg.modified),
+    waczVersion: str(pkg.wacz_version, 50),
+    mainPageUrl: httpUrl(pkg.mainPageURL),
+    mainPageDate: isoOrNull(pkg.mainPageDate),
+    extra,
+    resources,
+    entries: entries.length,
+    size: src.size,
+    digest,
+    pages,
+    raw: { datapackage: pretty(dpBytes), digest: digestRaw },
+  };
+}
+
+/** Метаданные WACZ из файла на диске (тесты). */
+export function readWaczMetaFile(path: string): Promise<WaczMetaView> {
+  return withFile(path, readWaczMeta);
 }

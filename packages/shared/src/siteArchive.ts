@@ -221,3 +221,57 @@ export function parsePublicDriveLink(raw: string): { id: string; resourceKey: st
   const key = u.searchParams.get('resourcekey') ?? u.searchParams.get('resourceKey');
   return { id, resourceKey: key && /^[\w-]{1,128}$/.test(key) ? key : null };
 }
+
+/**
+ * Метаданные WACZ для окна «Сведения об архиве» (siteArchive.waczMeta): datapackage.json из корня архива, его
+ * подпись (datapackage-digest.json) и список страниц (pages/pages.jsonl). Всё — данные чужого файла: строки
+ * показываются как текст, ссылки — как текст, не как переходы.
+ */
+export interface WaczMetaView {
+  title: string | null;
+  description: string | null;
+  software: string | null;
+  created: string | null;
+  modified: string | null;
+  waczVersion: string | null;
+  mainPageUrl: string | null;
+  mainPageDate: string | null;
+  /** Прочие простые поля datapackage.json (строки, числа) — как есть. */
+  extra: Array<{ key: string; value: string }>;
+  /**
+   * Файлы по списку datapackage.json: check — есть ли такой элемент в ZIP и совпадает ли размер (ok / missing / size).
+   * Содержимое (sha256) не пересчитывается — это потребовало бы прочитать архив целиком.
+   */
+  resources: Array<{ path: string; bytes: number | null; hash: string | null; check: 'ok' | 'missing' | 'size' }>;
+  /** Элементов в ZIP и размер файла. */
+  entries: number;
+  size: number;
+  /** datapackage-digest.json; null — его нет (архив не подписан). */
+  digest: null | {
+    /** sha256 datapackage.json совпал с записанным в digest. */
+    hashOk: boolean;
+    /** Подпись (signedData); null — нет. */
+    signed: null | {
+      /**
+       * Подпись проверена открытым ключом из того же файла: true — datapackage.json не менялся после подписи этим
+       * ключом; false — не сходится; null — проверить нечем (неизвестный формат ключа или подписи).
+       */
+      valid: boolean | null;
+      created: string | null;
+      software: string | null;
+      /** Подпись доменом (сертификат домена) — иначе ключ анонимный, созданный браузером. */
+      domain: string | null;
+      /** Отпечаток открытого ключа: sha256 от его DER, hex. */
+      keyFingerprint: string | null;
+    };
+  };
+  /** Страницы архива; null — pages/pages.jsonl нет или он слишком велик. */
+  pages: null | { total: number; list: Array<{ url: string; title: string | null; ts: string | null }> };
+  /** Сами файлы JSON (с отступами), для вкладки «Как в файле»; обрезаны до WACZ_META_RAW_MAX. */
+  raw: { datapackage: string; digest: string | null };
+}
+
+/** Больше этого JSON-текст на вкладке «Как в файле» обрезается. */
+export const WACZ_META_RAW_MAX = 64 * 1024;
+/** Сколько страниц архива показывать в окне сведений. */
+export const WACZ_META_PAGES_MAX = 200;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -12,7 +13,7 @@ import { newId, parsePublicDriveLink } from '@ft/shared';
 import { demoWacz } from '../src/adapters/memory/archiver.ts';
 import { DriveLinkError, downloadPublicDrive, openPublicDrive, setPublicDriveBase } from '../src/archive/driveLink.ts';
 import { initArchiveStore, stopArchiveStore } from '../src/archive/store.ts';
-import { WaczRefused, inspectWacz } from '../src/archive/wacz.ts';
+import { WaczRefused, inspectWacz, rangeSource, readWaczMeta, readWaczMetaFile } from '../src/archive/wacz.ts';
 import type { Deps } from '../src/ports.ts';
 
 // Подключение готового WACZ к ссылке досье: проверка файла, загрузка в квоту, ссылка Google Диска (свой сервер вместо Google).
@@ -230,4 +231,80 @@ test('wacz: загрузка с компьютера — в квоту, не WAC
   // Второй не помещается в квоту.
   await assert.rejects(attachUploadedWacz(d, owner, { dossierId, itemId }, Readable.from([file]), file.length, signal), { message: 'STORE_QUOTA' });
   assert.equal((await readdir(join(root, owner))).length, 1);
+});
+
+/** WACZ, подписанный как в ArchiveWeb.page: ECDSA P-384, SHA-256 по строке «sha256:<hex datapackage.json>», подпись r‖s. */
+async function signedWacz(opts: { tamper?: boolean; badSig?: boolean } = {}) {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-384' });
+  const pages = [
+    JSON.stringify({ format: 'json-pages-1.0', id: 'pages', title: 'All Pages' }),
+    JSON.stringify({ url: 'https://example.com/a', title: 'Страница А', ts: '2026-12-17T08:56:03Z', text: 'длинный текст' }),
+    JSON.stringify({ url: 'https://example.com/b', ts: '2026-12-17T08:57:00Z' }),
+  ].join('\n') + '\n';
+  const dp = JSON.stringify({
+    profile: 'data-package', title: 'My Archiving Session', software: 'Webrecorder ArchiveWeb.page 0.17.3', wacz_version: '1.1.1',
+    created: '2026-12-17T08:56:03.780Z', modified: '2026-12-19T09:12:12.938Z', note: 'своё поле',
+    resources: [
+      { name: 'pages.jsonl', path: 'pages/pages.jsonl', hash: 'sha256:00', bytes: Buffer.byteLength(pages) },
+      { name: 'data.warc.gz', path: 'archive/data.warc.gz', hash: 'sha256:11', bytes: 999 },
+      { name: 'index.cdx', path: 'indexes/index.cdx', hash: 'sha256:22', bytes: 1 },
+    ],
+  }, null, 2);
+  const hash = `sha256:${createHash('sha256').update(dp).digest('hex')}`;
+  const signature = sign('sha256', Buffer.from(opts.badSig ? `${hash}x` : hash), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
+  const digest = JSON.stringify({
+    path: 'datapackage.json', hash,
+    signedData: { hash, signature, publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64'), created: '2026-12-17T08:56:03.780Z', software: 'ArchiveWeb.page' },
+  });
+  return zip([
+    ['pages/pages.jsonl', pages],
+    ['archive/data.warc.gz', 'x'.repeat(999)],
+    ['datapackage.json', opts.tamper ? dp.replace('My Archiving Session', 'Подменено') : dp],
+    ['datapackage-digest.json', digest],
+  ]);
+}
+
+test('wacz: сведения — поля datapackage, подпись, файлы, страницы', async (t) => {
+  const dir = await tempDir(t);
+  const path = join(dir, 'signed.wacz');
+  await writeFile(path, await signedWacz());
+  const m = await readWaczMetaFile(path);
+  assert.deepEqual([m.title, m.software, m.waczVersion, m.created, m.modified], [
+    'My Archiving Session', 'Webrecorder ArchiveWeb.page 0.17.3', '1.1.1', '2026-12-17T08:56:03.780Z', '2026-12-19T09:12:12.938Z',
+  ]);
+  assert.deepEqual(m.extra, [{ key: 'note', value: 'своё поле' }]);
+  assert.deepEqual(m.resources.map((r) => [r.path, r.check]), [['pages/pages.jsonl', 'ok'], ['archive/data.warc.gz', 'ok'], ['indexes/index.cdx', 'missing']]);
+  assert.equal(m.digest?.hashOk, true);
+  assert.equal(m.digest?.signed?.valid, true);
+  assert.match(m.digest?.signed?.keyFingerprint ?? '', /^[0-9a-f]{64}$/);
+  assert.deepEqual(m.pages, { total: 2, list: [
+    { url: 'https://example.com/a', title: 'Страница А', ts: '2026-12-17T08:56:03.000Z' },
+    { url: 'https://example.com/b', title: null, ts: '2026-12-17T08:57:00.000Z' },
+  ] });
+  assert.match(m.raw.datapackage, /"title": "My Archiving Session"/);
+  // Без mainPageURL / mainPageDate (ArchiveWeb.page) адрес и время снимка — первой страницы, а не created сессии.
+  assert.deepEqual(await inspectWacz(path), { mainUrl: 'https://example.com/a', capturedAt: '2026-12-17T08:56:03.000Z', warcs: 1 });
+  assert.ok(m.raw.digest);
+
+  // Тот же файл кусками через Range — как с Google Диска.
+  let reads = 0;
+  const viaRange = await readWaczMeta(rangeSource(m.size, async (r) => {
+    reads++;
+    return createReadStream(path, r);
+  }));
+  assert.deepEqual(viaRange, m);
+  assert.ok(reads <= 8, `запросов: ${reads}`);
+
+  // datapackage изменён после подписи; подпись не сходится; без подписи.
+  const tampered = join(dir, 'tampered.wacz');
+  await writeFile(tampered, await signedWacz({ tamper: true }));
+  assert.equal((await readWaczMetaFile(tampered)).digest?.hashOk, false);
+  const badSig = join(dir, 'bad-sig.wacz');
+  await writeFile(badSig, await signedWacz({ badSig: true }));
+  const bad = await readWaczMetaFile(badSig);
+  assert.deepEqual([bad.digest?.hashOk, bad.digest?.signed?.valid], [true, false]);
+  const plain = join(dir, 'plain.wacz');
+  await writeFile(plain, await demoWacz('https://example.com/p'));
+  const pm = await readWaczMetaFile(plain);
+  assert.deepEqual([pm.digest, pm.mainPageUrl, pm.pages?.total], [null, 'https://example.com/p', 1]);
 });

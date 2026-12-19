@@ -5,8 +5,8 @@ import { config } from '../config.ts';
 import type { LinkArchive } from '@ft/shared';
 import { DriveError, type ByteRange, type Deps } from '../ports.ts';
 import { archiveFile } from './jobs.ts';
-import { DriveLinkError, openPublicDrive } from './driveLink.ts';
-import { openStored } from './store.ts';
+import { DriveLinkError } from './driveLink.ts';
+import { openRecordFile } from './recordFile.ts';
 
 // Плеер веб-архивов WACZ на своём поддомене ([site-archive] player-url, страница apps/waczplayer/public).
 // Сайт выдаёт ссылку на просмотр (siteArchive.playerLink): адрес плеера с токеном во фрагменте (#t=…). Плеер берёт
@@ -103,28 +103,8 @@ async function resolve(deps: Deps, p: Payload): Promise<{ size: number; open: (r
     savedSeen.set(key, hit);
   }
   const record = hit.record;
-  const file = record?.files.find((f) => f.format === 'wacz');
-  if (!record || !file) return 'Архива нет';
-  if (file.storeId) {
-    const stored = await openStored(deps, { storeId: file.storeId, dossierId: p.d, itemId: p.i, size: file.size, sha256: file.sha256 });
-    return stored ? { size: stored.size, open: async (r) => stored.open(r) } : 'Файла архива нет в хранилище сервера';
-  }
-  if (file.publicDriveId) {
-    // Подключённый по общедоступной ссылке чужой Диск: размер сверяет openPublicDrive.
-    const ref = { id: file.publicDriveId, resourceKey: file.publicDriveKey ?? null };
-    return { size: file.size, open: (r) => openPublicDrive(ref, file.size, r) };
-  }
-  if (!deps.drive || !file.driveFileId) return 'Архива нет';
-  const drive = deps.drive;
-  const ref = { dossierId: p.d, itemId: p.i, fileId: file.driveFileId };
-  return {
-    size: file.size,
-    open: async (r) => {
-      const got = await drive.open(record.by, ref, r);
-      if (got.size && got.size !== file.size) throw new DriveError('CHANGED', 'размер файла на Диске изменился');
-      return got.body;
-    },
-  };
+  if (!record) return 'Архива нет';
+  return openRecordFile(deps, record, { dossierId: p.d, itemId: p.i }, 'wacz');
 }
 
 /** GET/HEAD /wacz/<токен>/archive.wacz — на сервере сайта (прод, через nginx поддомена) и на dev-сервере плеера. */

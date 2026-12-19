@@ -792,6 +792,15 @@ directory, `datapackage.json`, WARC entries; `WACZ_NOT_WACZ`), capped by `WACZ_A
 recorded with `attachRecord` (`archive/save.ts`); `LinkArchive.origin` marks them, `pageUrl` (the WACZ's
 `mainPageURL`) is where the player starts. nginx `/user-files/` needs `client_max_body_size` ≥ 1 GiB for it; Cloudflare in front still refuses bodies over 100 MB (plan
 limit) — the page then shows `WACZ_PROXY_SIZE` (attach such a file by a Drive link).
+Without `mainPageURL` / `mainPageDate` (ArchiveWeb.page writes neither; its `created` is the session start) the
+address and time of the record come from the first page of `pages/pages.jsonl`.
+«Сведения» on a saved WACZ (`WaczMetaDialog` in `features/dossiers/WaczMeta.tsx`, `siteArchive.waczMeta`, any reader of
+the dossier): `readWaczMeta` reads `datapackage.json`, `datapackage-digest.json` and `pages/pages.jsonl` by Range
+(`rangeSource` over `openRecordFile` — `archive/recordFile.ts`, the one opener of a record's file for all three
+storages, also used by the player), cached by the file's sha256. The signature is checked like ArchiveWeb.page /
+authsign make it: ECDSA P-384 over SHA-256 of the `hash` string, signature r‖s base64, key SPKI DER — it proves only
+that `datapackage.json` is unchanged since signing with that (anonymous, browser-made) key; resources are checked by
+presence and size, not re-hashed. Shown as text, never as links (foreign data).
 Tests: `apps/server/tests/wacz.test.ts` (a local fake server stands in for Google — `setPublicDriveBase`).
 Archives are not in `.ftx` export or the PDF report.
 

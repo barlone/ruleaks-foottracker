@@ -2,7 +2,7 @@ import { assertPublic } from '../pages/outbound.ts';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
-  ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, parsePublicDriveLink, type ArchiveChannelView, type DriveStatusView, type WaczAttachView,
+  ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, parsePublicDriveLink, type ArchiveChannelView, type DriveStatusView, type WaczAttachView, type WaczMetaView,
 } from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig } from '../config.ts';
@@ -12,6 +12,10 @@ import {
 } from '../archive/jobs.ts';
 import { cancelDriveLinkAttach, driveLinkAttachJob, startDriveLinkAttach } from '../archive/attach.ts';
 import { playerToken, playerUrl } from '../archive/player.ts';
+import { openRecordFile } from '../archive/recordFile.ts';
+import { WaczRefused, rangeSource, readWaczMeta } from '../archive/wacz.ts';
+import { DriveLinkError } from '../archive/driveLink.ts';
+import { DriveError } from '../ports.ts';
 import { SaveFailed, driveIdsOf, storeIdsOf } from '../archive/save.ts';
 import { dropStored, storeView } from '../archive/store.ts';
 import { activeProcedure, authedProcedure, router } from '../trpc.ts';
@@ -22,6 +26,10 @@ import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 // пользователь вправе править. Выключено — config → null, остальное — ARCHIVE_DISABLED.
 
 const sa = appConfig.siteArchive;
+
+/** Сведения из WACZ по sha256 файла: файл неизменяем, повторное открытие окна не читает его заново. */
+const metaCache = new Map<string, WaczMetaView>();
+const META_CACHE_MAX = 200;
 const Id = z.string().min(1).max(64);
 /** Канал выхода службы (channels); не указан — канал службы по умолчанию. */
 const Channel = z.string().regex(ARCHIVE_CHANNEL_NAME).optional();
@@ -211,6 +219,37 @@ export const siteArchiveRouter = router({
     .mutation(({ ctx, input }) => enabled(() => {
       cancelDriveLinkAttach(ctx.user.id, input.id);
       return true;
+    })),
+
+  /**
+   * Сведения из WACZ сохранённого архива ссылки (datapackage.json, подпись, список страниц) — любому, кто читает
+   * досье. Файл читается кусками с Range (archive/wacz.ts), откуда бы он ни хранился.
+   */
+  waczMeta: authedProcedure
+    .input(z.object({ dossierId: Id, itemId: Id, archiveId: Id }))
+    .query(({ ctx, input }) => enabled(async (): Promise<WaczMetaView> => {
+      const d = await ctx.deps.dossiers.get(input.dossierId);
+      if (!d || !can(ctx.user.id, 'read', d)) throw new TRPCError({ code: 'NOT_FOUND' });
+      const item = d.items.find((i) => i.id === input.itemId);
+      const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
+      if (!record) throw new TRPCError({ code: 'NOT_FOUND' });
+      const file = await openRecordFile(ctx.deps, record, { dossierId: d.id, itemId: input.itemId }, 'wacz');
+      if (typeof file === 'string') throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_FILE_GONE' });
+      const cached = metaCache.get(file.sha256);
+      if (cached) return cached;
+      try {
+        const meta = await readWaczMeta(rangeSource(file.size, (r) => file.open(r)));
+        if (metaCache.size >= META_CACHE_MAX) metaCache.delete(metaCache.keys().next().value!);
+        metaCache.set(file.sha256, meta);
+        return meta;
+      } catch (e) {
+        if (e instanceof WaczRefused) throw new TRPCError({ code: 'UNPROCESSABLE_CONTENT', message: 'WACZ_NOT_WACZ', cause: e });
+        if (e instanceof DriveLinkError) {
+          throw new TRPCError({ code: e.code === 'FAILED' ? 'BAD_GATEWAY' : 'NOT_FOUND', message: e.message, cause: e });
+        }
+        if (e instanceof DriveError) throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_FILE_GONE', cause: e });
+        throw e;
+      }
     })),
 
   removeSaved: activeProcedure

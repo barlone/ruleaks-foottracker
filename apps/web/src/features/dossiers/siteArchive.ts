@@ -148,7 +148,8 @@ export function uploadWacz(dossierId: string, itemId: string, file: File, onProg
       const body = xhr.response as { archiveId?: string; error?: string } | null;
       if (xhr.status === 200 && body?.archiveId) resolve(body.archiveId);
       // 413 без нашего ответа — отказ прокси перед сервером (у Cloudflare предел тела запроса — 100 МБ).
-      else reject(new Error(body?.error ?? (xhr.status === 413 ? 'WACZ_PROXY_SIZE' : `HTTP_${xhr.status}`)));
+      // 5xx без нашего ответа — запрос не дошёл до приложения (прокси nginx / Cloudflare).
+      else reject(new Error(body?.error ?? (xhr.status === 413 ? 'WACZ_PROXY_SIZE' : xhr.status >= 500 ? 'UPLOAD_PROXY' : `HTTP_${xhr.status}`)));
     };
     xhr.onerror = () => reject(new Error('NET'));
     xhr.onabort = () => reject(new DOMException('aborted', 'AbortError'));

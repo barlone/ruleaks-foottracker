@@ -69,6 +69,19 @@ test('config: wireguard transport resolves the tunnel address and the gateway pr
   assert.equal(appConfig.workers.gatewayUrl, 'http://10.78.0.1:8090/worker/v1/gw');
 });
 
+test('config: [workers] gateway-url sends wireguard workers to the gateway directly, https only', async () => {
+  const { loadConfig, ConfigError } = await import('@ft/config');
+  const load = (url: string) => {
+    process.env.FT_WORKERS_GATEWAY_URL = url;
+    try { return loadConfig(); } finally { delete process.env.FT_WORKERS_GATEWAY_URL; }
+  };
+  assert.equal(load('https://api.example.net/').workers.gatewayUrl, 'https://api.example.net');
+  assert.equal(load('').workers.gatewayUrl, 'http://10.78.0.1:8090/worker/v1/gw');
+  for (const bad of ['http://api.example.net', 'https://user@api.example.net', 'ftp://api.example.net']) {
+    assert.throws(() => load(bad), ConfigError, bad);
+  }
+});
+
 test('generated keys are a real X25519 pair in wg format', () => {
   const a = wgKeyPair();
   const b = wgKeyPair();

@@ -517,10 +517,14 @@ export function findConfig(): string | null {
 
 export const localDb = (host: string) => ['localhost', '127.0.0.1', '::1'].includes(host.toLowerCase()) || host.startsWith('/');
 
-/** [workers]: при wireguard адрес шлюза для воркеров — прокси на слушателе в туннеле, а сам шлюз — [api] base-url. */
+/**
+ * [workers]: адрес шлюза для воркеров. При wireguard — [workers] gateway-url (публичный https-адрес шлюза: воркер ходит
+ * к нему напрямую, мимо ретранслятора), а если он пуст — прокси на слушателе в туннеле к [api] base-url.
+ */
 function workersConfig(c: Raw): AppConfig['workers'] {
   const w = c.workers;
-  const direct = (w['gateway-url'].trim() || c.api['base-url']).replace(/\/+$/, '');
+  const own = w['gateway-url'].trim().replace(/\/+$/, '');
+  const direct = own || c.api['base-url'].replace(/\/+$/, '');
   if (w.transport !== 'wireguard') return { enabled: c.config.workers, gatewayUrl: direct, transport: 'https', wg: null };
   // Проверка формы — в validate(); здесь только разбор, неверная подсеть даёт пустой префикс.
   const m = /^(\d{1,3})\.(\d{1,3})\.0\.0\/16$/.exec(w['wg-subnet']);
@@ -529,7 +533,7 @@ function workersConfig(c: Raw): AppConfig['workers'] {
   const port = w['wg-api-port'];
   return {
     enabled: c.config.workers,
-    gatewayUrl: `http://${siteAddress}:${port}/worker/v1/gw`,
+    gatewayUrl: own || `http://${siteAddress}:${port}/worker/v1/gw`,
     transport: 'wireguard',
     wg: {
       prefix, siteAddress, apiPort: port,
@@ -880,6 +884,10 @@ function validate(cfg: AppConfig) {
     if (!isWgKey(wg.publicKey)) missing.push('[workers] wg-public-key (содержимое /etc/wireguard/wgw.pub)');
     if (!wg.relays.length || !wg.relays.every(isRelay)) missing.push('[workers] relays (адрес:порт ретранслятора, через запятую)');
     if (wg.peersFile && !isAbsolute(wg.peersFile)) missing.push('[workers] wg-peers-file (абсолютный путь)');
+    // Воркер ходит к шлюзу мимо туннеля — с токеном владельца задания, поэтому только https.
+    if (!cfg.workers.gatewayUrl.startsWith('http://' + wg.siteAddress + ':') && !/^https:\/\/[^/?#@\s]+(\/[^?#\s]*)?$/i.test(cfg.workers.gatewayUrl)) {
+      missing.push('[workers] gateway-url (https://… — с запросами воркера уходит токен; пусто — шлюз через туннель)');
+    }
     if (!wg.peersFile) cfg.warnings.push('[workers] wg-peers-file не задан: пиры wgw никуда не пишутся — воркеры не подключатся (только для разработки)');
   }
   if (missing.length) throw new ConfigError(`Не заданы или недопустимы: ${missing.join(', ')}`);
@@ -915,7 +923,7 @@ export function describeConfig(cfg: AppConfig): string[] {
     `Google:    ${!cfg.google.enabled ? 'выключен' : `${cfg.google.masterToken ? 'поиск по Google' : 'Gaia ID, Drive — имитация (нет мастер-токена); Wi-Fi и Asset Links — настоящие'} (таймаут ${cfg.google.timeoutMs / 1000} с, пауза ${cfg.google.minIntervalMs / 1000} с, адрес Wi-Fi: ${cfg.google.reverseGeocodeUrl || 'не определяется'})`}`,
     `Email:     ${cfg.email.enabled ? describeEmail(cfg) : 'выключен'}`,
     `архивы:    ${!cfg.siteArchive.enabled ? 'выключены' : cfg.siteArchive.apiKey ? `${cfg.siteArchive.apiUrl} (ожидание до ${cfg.siteArchive.jobTimeoutMs / 1000} с, файлы ${cfg.siteArchive.keepMs / 60_000} мин)` : 'имитация (нет api-key)'}${cfg.siteArchive.enabled ? `; Google Диск: ${cfg.drive.clientId ? `OAuth, папка «${cfg.drive.folderName}»` : 'имитация в памяти'}; плеер WACZ: ${cfg.siteArchive.playerUrl ? `${cfg.siteArchive.playerUrl}${cfg.siteArchive.playerPort ? ` (свой, порт ${cfg.siteArchive.playerPort})` : ''}` : 'нет'}` : ''}`,
-    `воркеры:   ${!cfg.workers.enabled ? 'выключены' : cfg.workers.wg ? `через WireGuard: API ${cfg.workers.wg.siteAddress}:${cfg.workers.wg.apiPort}, ретрансляторы ${cfg.workers.wg.relays.join(', ')}, пиры ${cfg.workers.wg.peersFile || '— (не пишутся)'}` : `по HTTPS (/worker/v1), шлюз ${cfg.workers.gatewayUrl}`}`,
+    `воркеры:   ${!cfg.workers.enabled ? 'выключены' : cfg.workers.wg ? `через WireGuard: API ${cfg.workers.wg.siteAddress}:${cfg.workers.wg.apiPort}, ретрансляторы ${cfg.workers.wg.relays.join(', ')}, пиры ${cfg.workers.wg.peersFile || '— (не пишутся)'}, шлюз ${cfg.workers.gatewayUrl.startsWith('https://') ? `напрямую ${cfg.workers.gatewayUrl}` : 'через туннель'}` : `по HTTPS (/worker/v1), шлюз ${cfg.workers.gatewayUrl}`}`,
     `хранилище: ${cfg.userStorage.storeDir || 'нет ([userstorage] store-dir не задан)'}`,
     `алертинг:  ${cfg.alerting.enabled ? `${cfg.alerting.apiUrl} → ${[cfg.alerting.userAlias && `пользователь ${cfg.alerting.userAlias}`, cfg.alerting.groupAlias && `группа ${cfg.alerting.groupAlias}`].filter(Boolean).join(', ')}` : 'выключен (нет секции [alerting])'}`,
   ];

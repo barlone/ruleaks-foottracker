@@ -739,7 +739,8 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   minute; root `dsstalker-wgw-sync` (`.path` unit) validates every line and runs `wg syncconf`. The entry peer is
   dropped 2 s after the `pair` answer (the answer travels through it). Gateway proxy `GET /worker/v1/gw/<method>`:
   only `/ruleaks/v1/*` and `/tgcmnts/v1/*`, only from an active tunnel worker, token passed as is; `gatewayUrl` in
-  `context` points to it. Migration `20261220120000_workers-wireguard`. Tests: `tests/workers-wg.test.ts`, PG part in
+  `context` points to it unless `[workers] gateway-url` is set (https only, checked in `validate`) — then workers call
+  the public gateway directly, bypassing the relay. Migration `20261220120000_workers-wireguard`. Tests: `tests/workers-wg.test.ts`, PG part in
   `p3`.
 
 ### Site archives

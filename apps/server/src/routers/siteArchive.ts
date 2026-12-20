@@ -2,7 +2,7 @@ import { assertPublic } from '../pages/outbound.ts';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
-  ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, WACZ_PDF_LAYOUTS, parsePublicDriveLink, type ArchiveChannelView, type DriveStatusView, type WaczAttachView,
+  ARCHIVE_CHANNEL_NAME, ARCHIVE_FORMATS, ARCHIVE_TARGETS, WACZ_PDF_LAYOUTS, WORKER_PATH_MAX, parsePublicDriveLink, type ArchiveChannelView, type DriveStatusView, type WaczAttachView,
   type WaczMetaView, type WaczPdfView, type WaczVerifyView,
 } from '@ft/shared';
 import { can } from '../authz.ts';
@@ -11,9 +11,10 @@ import { takeConnectError } from '../archive-files.ts';
 import {
   ArchiveRefused, archiveChannels, archiveFile, archiveJob, cancelArchive, dismissArchive, dossierArchives, resolveChannel, saveArchiveJob, startArchive,
 } from '../archive/jobs.ts';
-import { cancelDriveLinkAttach, driveLinkAttachJob, startDriveLinkAttach } from '../archive/attach.ts';
+import { cancelDriveLinkAttach, driveLinkAttachJob, startDriveLinkAttach, startWorkerAttach } from '../archive/attach.ts';
+import { WorkerFilesError } from '../worker-files.ts';
 import { playerToken, playerUrl } from '../archive/player.ts';
-import { openRecordFile, type RecordFile } from '../archive/recordFile.ts';
+import { missingCode, openRecordFile, type RecordFile } from '../archive/recordFile.ts';
 import { VerifyBusy, cancelWaczVerify, startWaczVerify, waczVerifyJob } from '../archive/verify.ts';
 import { WaczPdfBusy, WaczPdfRunning, cancelWaczPdf, startWaczPdf, waczPdfJob } from '../archive/waczPdf.ts';
 import { WaczRefused, rangeSource, readWaczMeta } from '../archive/wacz.ts';
@@ -50,7 +51,7 @@ async function waczOf(deps: Deps, userId: string, input: z.infer<typeof ArchiveR
   const record = item?.type === 'link' ? item.archives?.find((a) => a.id === input.archiveId) : undefined;
   if (!record) throw new TRPCError({ code: 'NOT_FOUND' });
   const file = await openRecordFile(deps, record, { dossierId: d.id, itemId: input.itemId }, 'wacz');
-  if (typeof file === 'string') throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_FILE_GONE' });
+  if (typeof file === 'string') throw new TRPCError({ code: 'NOT_FOUND', message: missingCode(file) });
   return file;
 }
 /** Канал выхода службы (channels); не указан — канал службы по умолчанию. */
@@ -232,6 +233,25 @@ export const siteArchiveRouter = router({
       }
     })),
 
+  /**
+   * Подключить готовый WACZ из папки своего воркера (worker-files.ts): сервер проверяет файл на месте, кусками через
+   * туннель, и пишет ссылку на него — файл остаётся у пользователя. Фоном, как ссылка Диска; дальше attachJob.
+   */
+  attachWorkerFile: activeProcedure
+    .input(z.object({ dossierId: Id, itemId: Id, workerId: Id, path: z.string().min(1).max(WORKER_PATH_MAX) }))
+    .mutation(({ ctx, input }) => enabled(async (): Promise<WaczAttachView> => {
+      try {
+        return await startWorkerAttach(ctx.deps, ctx.user.id, input, { workerId: input.workerId, path: input.path });
+      } catch (e) {
+        if (e instanceof WorkerFilesError) {
+          throw new TRPCError({ code: e.code === 'WORKER_PATH_BAD' ? 'BAD_REQUEST' : e.code === 'WORKER_OFFLINE' ? 'PRECONDITION_FAILED' : 'NOT_FOUND', message: e.code });
+        }
+        if (!(e instanceof SaveFailed)) throw e;
+        const code = e.message === 'WACZ_ATTACH_BUSY' ? 'TOO_MANY_REQUESTS' : e.message === 'NO_RIGHTS' ? 'FORBIDDEN' : 'NOT_FOUND';
+        throw new TRPCError({ code, message: e.message });
+      }
+    })),
+
   attachJob: authedProcedure
     .input(z.object({ id: Id }))
     .query(({ ctx, input }) => enabled(() => driveLinkAttachJob(ctx.user.id, input.id))),
@@ -317,7 +337,7 @@ export const siteArchiveRouter = router({
       if (!record) throw new TRPCError({ code: 'NOT_FOUND' });
       if (record.files.some((f) => f.format === 'pdf')) throw new TRPCError({ code: 'CONFLICT', message: 'WACZ_PDF_EXISTS' });
       const wacz = await openRecordFile(ctx.deps, record, { dossierId: d.id, itemId: input.itemId }, 'wacz');
-      if (typeof wacz === 'string') throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_FILE_GONE' });
+      if (typeof wacz === 'string') throw new TRPCError({ code: 'NOT_FOUND', message: missingCode(wacz) });
       try {
         return startWaczPdf(ctx.deps, { userId: ctx.user.id, dossierId: d.id, itemId: input.itemId, archiveId: record.id, layout: input.layout });
       } catch (e) {

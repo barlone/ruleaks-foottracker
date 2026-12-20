@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Archive, CloudUpload, Download, ExternalLink, Eye, FileText, HardDrive, Info, Link2 } from 'lucide-react';
+import { Archive, CloudUpload, Download, ExternalLink, Eye, FileText, HardDrive, Info, Link2, Monitor } from 'lucide-react';
 import {
-  ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, WACZ_ATTACH_MAX_BYTES, isArchiveActive, parsePublicDriveLink, publicDriveViewUrl, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
+  ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, WACZ_ATTACH_MAX_BYTES, WORKER_WACZ_MAX_BYTES, isArchiveActive, parsePublicDriveLink, publicDriveViewUrl, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
   type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type LinkArchive, type WaczPdfLayout,
 } from '@ft/shared';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
@@ -12,6 +12,7 @@ import { t, tj } from '../../lib/i18n.ts';
 import { toast } from '../../lib/toast.ts';
 import { trpc } from '../../lib/trpc.ts';
 import { WaczMetaDialog } from './WaczMeta.tsx';
+import { WorkerFilePicker, type WorkerFilePick } from './WorkerFiles.tsx';
 import { LayoutField, WaczPdfDialog, WaczPdfProgress } from './WaczPdf.tsx';
 import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl, targetAllowed, uploadWacz, useWaczAttachJob, useWaczPdf } from './siteArchive.ts';
 
@@ -390,6 +391,8 @@ export function ArchiveChip({ job, onOpen }: { job: ArchiveJobView; onOpen: () =
 
 /** Файл записи, подключённый по общедоступной ссылке Google Диска. */
 const linked = (a: LinkArchive) => a.files.find((f) => f.publicDriveId);
+/** Файл записи из папки воркера. */
+const onWorker = (a: LinkArchive) => a.files.find((f) => f.workerId);
 
 /** Сохранённые архивы ссылки (LinkArchive): новые сверху; файлы — с Диска того, кто снял, или из хранилища сервера. */
 export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, meId, onRemove, onView, pdfFromWacz }: {
@@ -419,6 +422,11 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
               <a href={publicDriveViewUrl(linked(a)!.publicDriveId!, linked(a)!.publicDriveKey)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-mono text-[10px] text-mute hover:text-mint">
                 <CloudUpload size={10} /> {t('по ссылке Google Диска')}
               </a>
+            )}
+            {a.storage === 'worker' && onWorker(a) && (
+              <span className="inline-flex items-center gap-1 font-mono text-[10px] text-mute" title={onWorker(a)!.workerPath}>
+                <Monitor size={10} /> {t('на компьютере «{name}»', { name: onWorker(a)!.workerName ?? t('с воркером') })}
+              </span>
             )}
             <span className="flex-1" />
             {a.files.map((f) => (
@@ -450,6 +458,7 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
                   title={a.storage === 'server'
                     ? t('Удалить архив (файлы удаляются с сервера)')
                     : a.storage === 'drive-link' ? t('Убрать архив из досье (файл останется на Google Диске по ссылке)')
+                    : a.storage === 'worker' ? t('Убрать архив из досье (файл останется в папке воркера)')
                     : a.by === meId ? t('Удалить архив (файлы — в корзину вашего Google Диска)') : t('Убрать архив из досье (файлы останутся на Диске владельца)')}
                 />
               </span>
@@ -519,7 +528,7 @@ export function ArchiveStartDialog({ url, cfg, drive, channel, target, attach, o
   );
 }
 
-type AttachSource = 'upload' | 'drive-link';
+type AttachSource = 'upload' | 'drive-link' | 'worker';
 
 /** Шкала загрузки / скачивания внутри окна. */
 function Bar({ done, total }: { done: number; total: number | null }) {
@@ -536,8 +545,8 @@ function Bar({ done, total }: { done: number; total: number | null }) {
 
 /**
  * Подключить готовый WACZ, снятый другим сервисом (ArchiveWeb.page, Browsertrix…): с компьютера в хранилище сервера
- * (только при выделенной квоте) или по ссылке Google Диска, открытой «всем, у кого есть ссылка». Агент dsStalkerWorker
- * как источник пока не реализован — показан выключенным.
+ * (только при выделенной квоте), по ссылке Google Диска, открытой «всем, у кого есть ссылка», или из папки своего
+ * воркера (dsStalkerWorker, WorkerFiles.tsx): файл остаётся на компьютере, сервер читает его через туннель.
  */
 function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable }: {
   dossierId: string; itemId: string; store: ArchiveStoreView | null; onDone: () => void; onBusy: (busy: boolean) => void;
@@ -550,12 +559,14 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
   const [source, setSource] = useState<AttachSource>(serverOk ? 'upload' : 'drive-link');
   const [file, setFile] = useState<File | null>(null);
   const [link, setLink] = useState('');
+  const [wfile, setWfile] = useState<WorkerFilePick | null>(null);
   const [sent, setSent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const ctrl = useRef<AbortController | null>(null);
   const job = useWaczAttachJob(jobId);
   const start = trpc.siteArchive.attachDriveLink.useMutation();
+  const startWorker = trpc.siteArchive.attachWorkerFile.useMutation();
   const cancelJob = trpc.siteArchive.attachCancel.useMutation();
   // Сразу после подключения — PDF главной страницы (служба архивации печатает её из WACZ).
   const [makePdf, setMakePdf] = useState(true);
@@ -577,7 +588,8 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
   const uploading = sent !== null;
   // Файл отправлен целиком: сервер досчитывает и проверяет его, отменить это уже нельзя.
   const sentAll = uploading && !!file && sent >= file.size;
-  const downloading = !!jobId || start.isPending;
+  const downloading = !!jobId || start.isPending || startWorker.isPending;
+  const wfileProblem = wfile && wfile.size > WORKER_WACZ_MAX_BYTES ? t('Файл {size} — больше {max}', { size: fmtBytes(wfile.size), max: fmtBytes(WORKER_WACZ_MAX_BYTES) }) : null;
   const busy = uploading || downloading || printing;
 
   const refresh = () => {
@@ -646,7 +658,9 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
     }
     dropped.current = false;
     try {
-      const v = await start.mutateAsync({ dossierId, itemId, link: link.trim() });
+      const v = source === 'worker'
+        ? await startWorker.mutateAsync({ dossierId, itemId, workerId: wfile!.workerId, path: wfile!.path })
+        : await start.mutateAsync({ dossierId, itemId, link: link.trim() });
       if (dropped.current) {
         cancelJob.mutate({ id: v.id });
         onBusy(false);
@@ -695,12 +709,16 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
               {link.trim() && !linkOk && <WarnNote>{t('Это не ссылка на файл Google Диска')}</WarnNote>}
             </div>
           )}
-          <TargetOption checked={false} disabled onPick={() => {}} title={t('Агент dsStalkerWorker')}>
-            <span className="flex flex-wrap items-center gap-x-2">
-              <span>{t('файл, подключённый в агенте на вашем компьютере или сервере')}</span>
-              <Tag tone="dim">{t('не реализовано')}</Tag>
-            </span>
+          <TargetOption checked={source === 'worker'} disabled={busy} onPick={() => { setSource('worker'); setFile(null); setError(null); }} title={t('Из папки файлов воркера')}>
+            {t('файл остаётся на компьютере с dsStalkerWorker; архив открывается, пока воркер на связи')}
           </TargetOption>
+          {source === 'worker' && (
+            <div className="space-y-2 pl-6">
+              <WorkerFilePicker accept={/\.wacz$/i} value={wfile} onChange={(v) => { setWfile(v); setError(null); }} disabled={busy} />
+              {wfile && <div className="truncate font-mono text-xs text-mint" title={wfile.path}>{wfile.path} · {fmtBytes(wfile.size)}</div>}
+              {wfileProblem && <WarnNote>{wfileProblem}</WarnNote>}
+            </div>
+          )}
         </div>
       </Field>
       {pdfAvailable && (
@@ -714,14 +732,15 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
       )}
       {uploading && <Bar done={sent} total={file?.size ?? null} />}
       {sentAll && <div className="text-xs text-dim">{t('Файл отправлен — сервер проверяет его…')}</div>}
-      {downloading && job && <><div className="text-xs text-dim">{t('Сервер скачивает файл с Google Диска и проверяет его…')}</div><Bar done={job.bytes} total={job.total} /></>}
+      {downloading && source === 'drive-link' && job && <><div className="text-xs text-dim">{t('Сервер скачивает файл с Google Диска и проверяет его…')}</div><Bar done={job.bytes} total={job.total} /></>}
+      {downloading && source === 'worker' && <div className="text-xs text-dim"><Spinner /> {t('Воркер считает sha256 файла, сервер проверяет WACZ на месте — большой файл займёт до минуты…')}</div>}
       {error && <WarnNote>{error}</WarnNote>}
       <div className="flex justify-end gap-2">
         {busy && !printing && !sentAll && <Button type="button" onClick={cancel}>{t('Отмена')}</Button>}
         <Button
           type="submit"
           variant="primary"
-          disabled={busy || (source === 'upload' ? !serverOk || !file || !!fileProblem : !linkOk)}
+          disabled={busy || (source === 'upload' ? !serverOk || !file || !!fileProblem : source === 'worker' ? !wfile || !!wfileProblem : !linkOk)}
         >
           {busy ? <Spinner /> : <Link2 size={13} />} {t('Подключить')}
         </Button>

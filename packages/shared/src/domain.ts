@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { mediaUrlOk } from './media.ts';
+import { WORKER_PATH_MAX, isWorkerPath } from './workerFiles.ts';
 
 // Общие Zod-схемы предметной области. Источник истины для tRPC-ввода на сервере,
 // типов на фронте и (в будущем) для проверки JSONB-колонок перед записью в БД.
@@ -260,6 +261,14 @@ export const LinkArchiveFile = z.object({
    * читает его без входа в Google; удалить или изменить его может только владелец — размер и sha256 сверяются.
    */
   publicDriveId: z.string().regex(/^[\w-]{10,128}$/).optional(),
+  /**
+   * Файл в папке воркера того, кто подключил архив (storage = 'worker'): workers.id и путь от корня папки. Сервер
+   * читает его через туннель, пока воркер на связи; файл остаётся у пользователя — размер и sha256 сверяются.
+   */
+  workerId: Id.optional(),
+  workerPath: z.string().max(WORKER_PATH_MAX).refine((p) => isWorkerPath(p)).optional(),
+  /** Имя воркера на момент подключения — для подписи «на компьютере …». */
+  workerName: z.string().max(64).optional(),
   /** Ключ ресурса файла по ссылке (resourcekey у старых файлов Диска). */
   publicDriveKey: z.string().regex(/^[\w-]{1,128}$/).optional(),
   name: z.string().max(256),
@@ -277,14 +286,15 @@ export const LinkArchive = z.object({
   by: Id,
   /**
    * Где лежат файлы; нет — на Google Диске (записи до появления хранилища сервера). drive-link — по общедоступной
-   * ссылке чужого Диска (подключённый готовый WACZ).
+   * ссылке чужого Диска, worker — в папке воркера того, кто подключил (подключённый готовый WACZ). PDF, сделанный
+   * потом из WACZ, может лежать в другом месте: у каждого файла — свои поля места.
    */
-  storage: z.enum(['drive', 'server', 'drive-link']).optional(),
+  storage: z.enum(['drive', 'server', 'drive-link', 'worker']).optional(),
   /**
    * Архив снят не службой сайта, а подключён готовым WACZ: upload — загружен с компьютера, drive-link — по ссылке
-   * Google Диска. Нет — снят службой архивации. at и url тогда — из самого WACZ (datapackage.json), если он их знает.
+   * Google Диска, worker — из папки воркера. Нет — снят службой архивации. at и url тогда — из самого WACZ (datapackage.json), если он их знает.
    */
-  origin: z.enum(['upload', 'drive-link']).optional(),
+  origin: z.enum(['upload', 'drive-link', 'worker']).optional(),
   /** Главная страница внутри подключённого WACZ (mainPageURL из datapackage.json) — с неё плеер открывает архив. */
   pageUrl: z.string().max(4096).regex(/^https?:\/\//i).optional(),
   byName: z.string().max(256).optional(),

@@ -2,21 +2,25 @@ import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
-import { WACZ_ATTACH_MAX_BYTES, newId, type LinkArchive, type WaczAttachView } from '@ft/shared';
+import { WACZ_ATTACH_MAX_BYTES, WORKER_WACZ_MAX_BYTES, isWorkerPath, newId, type LinkArchive, type WaczAttachView } from '@ft/shared';
 import { can } from '../authz.ts';
 import type { Deps } from '../ports.ts';
 import { DriveLinkError, downloadPublicDrive, type PublicDriveRef } from './driveLink.ts';
 import { archiveFileName } from './names.ts';
 import { SaveFailed, attachRecord } from './save.ts';
 import { dropStored, storeWacz } from './store.ts';
-import { WaczRefused, inspectWacz, type WaczInfo } from './wacz.ts';
+import { WaczRefused, inspectWacz, inspectWaczSource, rangeSource, type WaczInfo } from './wacz.ts';
+import { WorkerFilesError, fileWorker, openWorkerFile, statFile } from '../worker-files.ts';
 
 // Подключение к ссылке досье готового WACZ, снятого другим сервисом (ArchiveWeb.page, Browsertrix, Webrecorder…):
 //  • с компьютера — файл загружается в хранилище сервера в счёт квоты (POST /user-files/wacz/…, user-files.ts);
 //  • по ссылке Google Диска, открытой «всем, у кого есть ссылка», — файл скачивается один раз целиком: проверка, что
 //    это WACZ, размер и sha256 для записи; сам файл остаётся на Диске владельца ссылки и читается оттуда при каждом
 //    просмотре (archive/driveLink.ts). Скачивание идёт фоном, страница опрашивает состояние (in-memory, как задания
-//    архивации; после перезапуска сервера пропадает — подключение просто повторяют).
+//    архивации; после перезапуска сервера пропадает — подключение просто повторяют);
+//  • из папки своего воркера (worker-files.ts) — файл проверяется на месте, кусками через туннель (каталог ZIP,
+//    datapackage.json, pages.jsonl), sha256 считает сам воркер; файл остаётся у пользователя и читается оттуда, пока
+//    воркер на связи. Тоже фоном и в том же списке заданий.
 // Подключает только редактор досье с действующим доступом; запись в досье — attachRecord (как у снятых архивов).
 
 type Place = { dossierId: string; itemId: string };
@@ -32,7 +36,7 @@ async function linkOf(deps: Deps, userId: string, p: Place): Promise<string> {
 }
 
 function recordOf(
-  userId: string, byName: string | undefined, linkUrl: string, info: WaczInfo, origin: 'upload' | 'drive-link',
+  userId: string, byName: string | undefined, linkUrl: string, info: WaczInfo, origin: 'upload' | 'drive-link' | 'worker',
   file: Omit<LinkArchive['files'][number], 'format' | 'name'>, archiveId: string,
 ): LinkArchive {
   const at = info.capturedAt ?? new Date().toISOString();
@@ -42,7 +46,7 @@ function recordOf(
     url: linkUrl,
     by: userId,
     byName,
-    storage: origin === 'upload' ? 'server' : 'drive-link',
+    storage: origin === 'upload' ? 'server' : origin,
     origin,
     ...(info.mainUrl ? { pageUrl: info.mainUrl } : {}),
     files: [{ format: 'wacz', name: archiveFileName(info.mainUrl ?? linkUrl, at, 'wacz'), ...file }],
@@ -89,7 +93,7 @@ const view = (j: LinkJob): WaczAttachView => ({ id: j.id, state: j.state, bytes:
 
 /** Код отказа для страницы: DRIVE_LINK_*, WACZ_*, STORE_*, NO_RIGHTS… */
 export function attachErrorCode(e: unknown): string {
-  if (e instanceof DriveLinkError || e instanceof WaczRefused || e instanceof SaveFailed) return e.message;
+  if (e instanceof DriveLinkError || e instanceof WaczRefused || e instanceof SaveFailed || e instanceof WorkerFilesError) return e.message;
   return 'ARCHIVE_ATTACH_FAILED';
 }
 
@@ -134,6 +138,54 @@ export async function startDriveLinkAttach(deps: Deps, userId: string, p: Place,
     } finally {
       job.finishedAt = Date.now();
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  })();
+  return view(job);
+}
+
+// ---------- Из папки воркера ----------
+
+/**
+ * Начать подключение файла из папки своего воркера; права, ссылка, воркер (свой, на связи) и путь проверяются сразу
+ * (отказ — SaveFailed / WorkerFilesError), проверка самого файла — фоном.
+ */
+export async function startWorkerAttach(deps: Deps, userId: string, p: Place, src: { workerId: string; path: string }): Promise<WaczAttachView> {
+  sweep();
+  const linkUrl = await linkOf(deps, userId, p);
+  if (!isWorkerPath(src.path) || !/\.wacz$/i.test(src.path)) throw new WorkerFilesError('WORKER_PATH_BAD');
+  const worker = await fileWorker(deps, userId, src.workerId);
+  const running = [...jobs.values()].filter((j) => j.state === 'running');
+  if (running.length >= MAX_RUNNING || running.filter((j) => j.userId === userId).length >= MAX_PER_USER) throw new SaveFailed('WACZ_ATTACH_BUSY');
+  const job: LinkJob = {
+    id: newId(), state: 'running', bytes: 0, total: null, error: null, archiveId: null, userId, ctrl: new AbortController(), finishedAt: null,
+  };
+  jobs.set(job.id, job);
+  void (async () => {
+    const signal = job.ctrl.signal;
+    try {
+      const first = await statFile(worker, src.path, false, signal);
+      if (first.size > WORKER_WACZ_MAX_BYTES) throw new SaveFailed('WORKER_WACZ_SIZE');
+      job.total = first.size;
+      // sha256 считает воркер (читает файл целиком у себя) — через туннель файл не идёт.
+      const st = await statFile(worker, src.path, true, signal);
+      if (st.size !== first.size || st.mtime !== first.mtime) throw new WorkerFilesError('WORKER_FILE_CHANGED');
+      const info = await inspectWaczSource(rangeSource(st.size, (r) => openWorkerFile(worker, src.path, st.size, r, signal)));
+      job.bytes = st.size;
+      const user = await deps.users.get(userId);
+      const archiveId = newId();
+      const record = recordOf(userId, user?.displayName, linkUrl, info, 'worker', {
+        workerId: worker.id, workerPath: src.path, workerName: worker.name.slice(0, 64), size: st.size, sha256: st.sha256!,
+      }, archiveId);
+      // Файл пользователя остаётся в его папке: убирать при неудаче нечего.
+      job.archiveId = await attachRecord(deps, { userId, ...p, linkUrl }, record, async () => {}, signal);
+      job.state = 'done';
+    } catch (e) {
+      job.state = 'failed';
+      job.error = signal.aborted ? 'ARCHIVE_CANCELLED' : attachErrorCode(e);
+      const detail = (e as { detail?: string }).detail;
+      console.warn(`wacz: подключение из папки воркера не удалось: ${(e as Error).message}${detail ? ` — ${detail}` : ''}`);
+    } finally {
+      job.finishedAt = Date.now();
     }
   })();
   return view(job);

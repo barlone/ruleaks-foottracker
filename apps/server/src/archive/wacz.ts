@@ -258,16 +258,19 @@ async function withFile<T>(path: string, fn: (src: ZipSource) => Promise<T>): Pr
 
 /** Проверить WACZ в файле path; не WACZ — WaczRefused. */
 export function inspectWacz(path: string): Promise<WaczInfo> {
-  return withFile(path, async (src0) => {
-    const { src, entries, info, pkg } = await openWacz(src0);
-    // ArchiveWeb.page не пишет mainPageURL / mainPageDate, а created у него — начало сессии записи, не снимок:
-    // тогда адрес и время — первой страницы из pages.jsonl.
-    if (info.mainUrl && isoOrNull(pkg.mainPageDate)) return info;
-    const first = (await readPages(src, new Map(entries.map((e) => [e.name, e]))))?.list[0];
-    if (!first) return info;
-    const url = info.mainUrl ?? httpUrl(first.url);
-    return { ...info, mainUrl: url, capturedAt: isoOrNull(pkg.mainPageDate) ?? (url === first.url ? first.ts : null) ?? info.capturedAt };
-  });
+  return withFile(path, inspectWaczSource);
+}
+
+/** Проверить WACZ из любого источника (файл папки воркера кусками через туннель); не WACZ — WaczRefused. */
+export async function inspectWaczSource(src0: ZipSource): Promise<WaczInfo> {
+  const { src, entries, info, pkg } = await openWacz(src0);
+  // ArchiveWeb.page не пишет mainPageURL / mainPageDate, а created у него — начало сессии записи, не снимок:
+  // тогда адрес и время — первой страницы из pages.jsonl.
+  if (info.mainUrl && isoOrNull(pkg.mainPageDate)) return info;
+  const first = (await readPages(src, new Map(entries.map((e) => [e.name, e]))))?.list[0];
+  if (!first) return info;
+  const url = info.mainUrl ?? httpUrl(first.url);
+  return { ...info, mainUrl: url, capturedAt: isoOrNull(pkg.mainPageDate) ?? (url === first.url ? first.ts : null) ?? info.capturedAt };
 }
 
 /**

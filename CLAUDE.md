@@ -742,6 +742,16 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   `context` points to it unless `[workers] gateway-url` is set (https only, checked in `validate`) — then workers call
   the public gateway directly, bypassing the relay. Migration `20261220120000_workers-wireguard`. Tests: `tests/workers-wg.test.ts`, PG part in
   `p3`.
+- **Worker file folder** (`worker-files.ts`; design: dsStalkerWorker `docs/local-storage.md`): a WireGuard worker with
+  `[storage] dir` reports capability `files` in `hello` and its dswg serves that folder read-only on
+  `<tunnel_ip>:8091` (`WORKER_FILES_PORT`), only to `10.78.0.1`. The site calls it itself (`workerFilesNet.base`,
+  tests swap it for a local server): `list`, `stat` (`hash=1` → sha256 computed by the worker), `raw` (Range), `find`
+  (moved file by size + sha256). Paths: `isWorkerPath` in `@ft/shared` = dswg's `validName`. Browsing/attaching — the
+  worker's owner only (`fileWorker`: own, has `files`, online); reading an attached file — any dossier reader while
+  that worker is online. Used by «Подключить готовый WACZ» → «Из папки файлов воркера» (`attachWorkerFile`,
+  `startWorkerAttach`, `LinkArchive.storage = 'worker'`, file `workerId` / `workerPath` / `workerName`;
+  `openRecordFile` → `locateRecordFile`). Error codes `WORKER_*` (texts in `lib/errors.ts`). Tests:
+  `tests/worker-files.test.ts`.
 
 ### Site archives
 

@@ -6,6 +6,8 @@ import { EntriesExhausted } from '../adapters/worker-pairings.ts';
 import { WORKER_ONLINE_MS } from '../tasks/remote.ts';
 import { activeProcedure, authedProcedure, isAdmin, router } from '../trpc.ts';
 import { encodeInvite, entryCandidates, peersChanged, WORKER_MTU, wgKeyPair } from '../workers-wg.ts';
+import { WorkerFilesError, fileSources, fileWorker, listFolder } from '../worker-files.ts';
+import { WORKER_PATH_MAX, type WorkerFileSource, type WorkerFolderView } from '@ft/shared';
 
 // Раздел «Воркеры» в окне пользователя: привязка службы dsStalkerWorker к аккаунту, список и отзыв привязок.
 // Сам воркер сюда не ходит — его маршруты в worker-api.ts (/worker/v1).
@@ -42,6 +44,30 @@ export const workersRouter = router({
     if (!appConfig.workers.enabled) return null;
     return { canShare: await isAdmin(ctx.deps, ctx.user.id), transport: appConfig.workers.transport };
   }),
+
+  /**
+   * Свои воркеры с папкой файлов ([storage] dir воркера, worker-files.ts) — источники «из папки воркера». Общие не
+   * входят: их папка — чужой компьютер.
+   */
+  fileSources: authedProcedure.query(async ({ ctx }): Promise<WorkerFileSource[]> => {
+    if (!appConfig.workers.enabled) return [];
+    return fileSources(ctx.deps, ctx.user.id);
+  }),
+
+  /** Содержимое папки своего воркера (только владельцу). path — от корня папки через «/», '' — корень. */
+  files: authedProcedure
+    .input(z.object({ workerId: z.string().min(1).max(64), path: z.string().max(WORKER_PATH_MAX) }))
+    .query(async ({ ctx, input }): Promise<WorkerFolderView> => {
+      if (!appConfig.workers.enabled) throw notFound();
+      try {
+        return await listFolder(await fileWorker(ctx.deps, ctx.user.id, input.workerId), input.path);
+      } catch (e) {
+        if (!(e instanceof WorkerFilesError)) throw e;
+        const code = e.code === 'WORKER_PATH_BAD' ? 'BAD_REQUEST' : e.code === 'WORKER_OFFLINE' || e.code === 'WORKER_NO_DIR' ? 'PRECONDITION_FAILED'
+          : e.code === 'WORKER_FILES_FAILED' || e.code === 'WORKER_FILES_BUSY' ? 'BAD_GATEWAY' : 'NOT_FOUND';
+        throw new TRPCError({ code, message: e.code });
+      }
+    }),
 
   /** Свои воркеры; администратору — ещё и общие. */
   list: authedProcedure.query(async ({ ctx }) => {

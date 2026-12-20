@@ -6,7 +6,8 @@ import type { LinkArchive } from '@ft/shared';
 import { DriveError, type ByteRange, type Deps } from '../ports.ts';
 import { archiveFile } from './jobs.ts';
 import { DriveLinkError } from './driveLink.ts';
-import { openRecordFile } from './recordFile.ts';
+import { missingCode, openRecordFile } from './recordFile.ts';
+import { WorkerFilesError } from '../worker-files.ts';
 
 // Плеер веб-архивов WACZ на своём поддомене ([site-archive] player-url, страница apps/waczplayer/public).
 // Сайт выдаёт ссылку на просмотр (siteArchive.playerLink): адрес плеера с токеном во фрагменте (#t=…). Плеер берёт
@@ -113,7 +114,7 @@ export function registerWaczRoute(app: FastifyInstance, deps: Deps) {
     const p = readToken(req.params.token);
     if (!p) return plain(reply, 403, 'Ссылка на просмотр устарела — откройте архив заново из досье');
     const target = await resolve(deps, p);
-    if (typeof target === 'string') return plain(reply, 404, target);
+    if (typeof target === 'string') return plain(reply, missingCode(target) === 'WORKER_OFFLINE' ? 503 : 404, target);
 
     const range = parseRange(req.headers.range, target.size);
     reply
@@ -139,6 +140,11 @@ export function registerWaczRoute(app: FastifyInstance, deps: Deps) {
         if (e.code === 'NOT_PUBLIC') return plain(reply, 410, 'Файл по ссылке Google Диска закрыт владельцем или удалён');
         if (e.code === 'CHANGED') return plain(reply, 409, 'Файл по ссылке Google Диска изменён — архив не совпадает с записанным');
         return plain(reply, 502, 'Google Диск не ответил — повторите позже');
+      }
+      if (e instanceof WorkerFilesError) {
+        req.log.warn(`wacz: папка воркера: ${e.code}${e.detail ? ` — ${e.detail}` : ''}`);
+        if (e.code === 'WORKER_FILE_CHANGED') return plain(reply, 409, 'Файл архива в папке воркера изменён — архив не совпадает с записанным');
+        return plain(reply, 503, 'Компьютер с воркером не отдал файл — повторите позже');
       }
       throw e;
     }

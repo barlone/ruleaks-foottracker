@@ -173,19 +173,21 @@ export const isArchiveActive = (s: ArchiveJobState) => ARCHIVE_JOB_ACTIVE.includ
 
 /**
  * Откуда подключён готовый веб-архив: upload — загружен с компьютера в хранилище сервера (в счёт квоты);
- * drive-link — файл Google Диска, открытый «всем, у кого есть ссылка» (сервер читает его оттуда при каждом просмотре).
- * Агент dsStalkerWorker как источник ещё не реализован — в окне показан выключенным.
+ * drive-link — файл Google Диска, открытый «всем, у кого есть ссылка» (сервер читает его оттуда при каждом просмотре);
+ * worker — файл из папки своего воркера (workerFiles.ts; сервер читает его через туннель, пока воркер на связи).
  */
-export const WACZ_SOURCES = ['upload', 'drive-link'] as const;
+export const WACZ_SOURCES = ['upload', 'drive-link', 'worker'] as const;
 export type WaczSource = (typeof WACZ_SOURCES)[number];
 
 /** Самый большой подключаемый WACZ — и загрузка, и ссылка (видео в архиве бывает большим). */
 export const WACZ_ATTACH_MAX_BYTES = 1024 ** 3;
+/** Из папки воркера файл не копируется (сайт читает его кусками), поэтому предел больше. */
+export const WORKER_WACZ_MAX_BYTES = 16 * 1024 ** 3;
 
 /** Загрузка WACZ с компьютера: POST /user-files/wacz/<досье>/<ссылка>, тело — сам файл (nginx: location /user-files/). */
 export const WACZ_UPLOAD_PATH = '/user-files/wacz';
 
-/** Подключение по ссылке Google Диска идёт на сервере (скачивание и проверка файла): его состояние. */
+/** Подключение по ссылке Google Диска или из папки воркера идёт на сервере (чтение и проверка файла): его состояние. */
 export interface WaczAttachView {
   id: string;
   state: 'running' | 'done' | 'failed';

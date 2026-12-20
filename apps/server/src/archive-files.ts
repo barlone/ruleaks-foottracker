@@ -8,9 +8,11 @@ import { DriveLinkError, openPublicDrive } from './archive/driveLink.ts';
 import { archiveFile } from './archive/jobs.ts';
 import { ARCHIVE_MIME, archiveFileName, contentDisposition } from './archive/names.ts';
 import { ARCHIVE_FILES_PATH, DRIVE_CALLBACK_PATH, DRIVE_CONNECT_PATH, SAVED_FILES_PATH } from './archive/paths.ts';
+import { missingCode, openRecordFile } from './archive/recordFile.ts';
 import { openStored } from './archive/store.ts';
 import { DriveError, type Deps } from './ports.ts';
 import { sessionOf } from './trpc.ts';
+import { WorkerFilesError } from './worker-files.ts';
 
 // Файлы архивов страниц и подключение Google Диска — всё под /site-archive/ (Vite и nginx его проксируют):
 //  • GET /site-archive/<задание>/<pdf|wacz>[?inline=1] — файлы готового задания, пока они в службе (keep-min); только
@@ -121,6 +123,17 @@ export function registerArchiveFiles(app: FastifyInstance, deps: Deps) {
           req.log.warn(`wacz: отдача архива ${archiveId} по ссылке Диска: ${(e as Error).message}`);
           return plain(reply, 502, 'Google Диск не ответил — повторите позже');
         }
+      } else if (file.workerId) {
+        // Папка воркера того, кто подключил: файл ищется и сверяется (worker-files.ts), читается через туннель.
+        const rf = await openRecordFile(deps, record, { dossierId, itemId }, format);
+        if (typeof rf === 'string') return plain(reply, missingCode(rf) === 'WORKER_OFFLINE' ? 503 : 404, rf);
+        try {
+          got = { size: rf.size, body: await rf.open() };
+        } catch (e) {
+          if (e instanceof WorkerFilesError && e.code === 'WORKER_FILE_CHANGED') return plain(reply, 409, 'Файл архива в папке воркера изменён');
+          req.log.warn(`worker-files: отдача архива ${archiveId}: ${(e as Error).message}`);
+          return plain(reply, 502, 'Воркер не отдал файл — повторите позже');
+        }
       } else if (!file.driveFileId || !deps.drive) {
         return reply.code(404).send();
       } else try {
@@ -151,7 +164,7 @@ export function registerArchiveFiles(app: FastifyInstance, deps: Deps) {
         flush(cb) {
           const sha = hash.digest('hex');
           if (sha === file.sha256) return cb(null, held ?? undefined);
-          req.log.warn(`drive: архив ${archiveId} (${format}) — sha256 не совпал, передача оборвана`);
+          req.log.warn(`${file.workerId ? 'worker-files' : 'drive'}: архив ${archiveId} (${format}) — sha256 не совпал, передача оборвана`);
           cb(new Error('sha256 mismatch'));
         },
       });

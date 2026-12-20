@@ -1,0 +1,54 @@
+#!/bin/bash
+# /usr/local/sbin/dsstalker-wgw-sync (root:root 755): применяет пиры wgw из файла, который пишет сайт
+# ([workers] wg-peers-file), через wg syncconf — без обрыва сессий уже подключённых воркеров. README.md рядом.
+#
+# Файл пишет процесс сайта, а применяет root, поэтому каждая строка проверяется: только комментарии, [Peer],
+# PublicKey и AllowedIPs = один адрес /32 в подсети воркеров (не адрес сайта). Что-то иное — файл не применяется.
+set -euo pipefail
+
+IFACE=wgw
+PEERS=${1:-/var/lib/dsstalker-wg/wgw-peers.conf}
+KEY=/etc/wireguard/wgw.key
+PORT=51821
+# первые два октета [workers] wg-subnet
+PREFIX=10.78
+
+if ! ip link show "$IFACE" >/dev/null 2>&1; then
+    echo "интерфейса $IFACE нет — пропуск (пиры применятся при его запуске)"
+    exit 0
+fi
+
+# Нет файла — сайт ещё не запускался в режиме wireguard: пиры не трогаются (не стираются).
+if [ ! -f "$PEERS" ]; then
+    echo "файла $PEERS нет — пропуск"
+    exit 0
+fi
+
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+chmod 600 "$out"
+printf '[Interface]\nPrivateKey = %s\nListenPort = %s\n' "$(cat "$KEY")" "$PORT" > "$out"
+
+peers=0
+n=0
+key_re='^PublicKey = [A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'
+ip_re="^AllowedIPs = ${PREFIX//./\\.}\\.([0-9]{1,3})\\.([0-9]{1,3})/32\$"
+while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    if [[ -z "$line" || "$line" == \#* ]]; then
+        continue
+    elif [[ "$line" == "[Peer]" ]]; then
+        printf '\n[Peer]\n' >> "$out"
+        peers=$((peers + 1))
+    elif [[ "$line" =~ $key_re ]]; then
+        echo "$line" >> "$out"
+    elif [[ "$line" =~ $ip_re ]] && (( BASH_REMATCH[1] >= 1 && BASH_REMATCH[1] <= 255 && BASH_REMATCH[2] <= 255 )); then
+        echo "$line" >> "$out"
+    else
+        echo "$PEERS: строка $n отклонена — файл не применён" >&2
+        exit 1
+    fi
+done < "$PEERS"
+
+wg syncconf "$IFACE" "$out"
+echo "$IFACE: применено пиров: $peers"

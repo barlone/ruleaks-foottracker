@@ -89,7 +89,8 @@ server {
 
     # Внешние воркеры ([config] workers): служба dsStalkerWorker ходит сюда за заданиями. claim — длинный опрос
     # (ответ до 25 с), результат шага — ответы шлюза по строке списка. Перед nginx (Cloudflare) этот путь не должен
-    # попадать под проверку ботов: воркер — не браузер.
+    # попадать под проверку ботов: воркер — не браузер. При [workers] transport = wireguard не нужен: воркеры ходят
+    # через туннель (deploy/workers-wireguard), на публичном адресе маршрутов /worker/ нет.
     location /worker/ {
         proxy_pass http://127.0.0.1:3001;
         proxy_buffering off;

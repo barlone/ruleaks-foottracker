@@ -2,8 +2,10 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { appConfig } from '../config.ts';
 import type { WorkerRecord } from '../ports.ts';
+import { EntriesExhausted } from '../adapters/worker-pairings.ts';
 import { WORKER_ONLINE_MS } from '../tasks/remote.ts';
 import { activeProcedure, authedProcedure, isAdmin, router } from '../trpc.ts';
+import { encodeInvite, entryCandidates, peersChanged, WORKER_MTU, wgKeyPair } from '../workers-wg.ts';
 
 // Раздел «Воркеры» в окне пользователя: привязка службы dsStalkerWorker к аккаунту, список и отзыв привязок.
 // Сам воркер сюда не ходит — его маршруты в worker-api.ts (/worker/v1).
@@ -12,6 +14,12 @@ import { activeProcedure, authedProcedure, isAdmin, router } from '../trpc.ts';
 //     (users.admin; в соло-режимах — единственный пользователь): через общий воркер проходят токены шлюза всех.
 
 const notFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
+
+/** Имя сайта в приглашении — его показывает воркер, прежде чем привязаться. */
+const siteName = () => {
+  const url = appConfig.telegram.siteUrl;
+  return url && URL.canParse(url) ? new URL(url).host : 'd.s. Stalker';
+};
 
 function view(w: WorkerRecord) {
   return {
@@ -32,7 +40,7 @@ export const workersRouter = router({
   /** null — воркеры выключены ([config] workers): раздела в окне пользователя нет. */
   config: authedProcedure.query(async ({ ctx }) => {
     if (!appConfig.workers.enabled) return null;
-    return { canShare: await isAdmin(ctx.deps, ctx.user.id) };
+    return { canShare: await isAdmin(ctx.deps, ctx.user.id), transport: appConfig.workers.transport };
   }),
 
   /** Свои воркеры; администратору — ещё и общие. */
@@ -43,13 +51,32 @@ export const workersRouter = router({
   }),
 
   /**
-   * Одноразовый код привязки (10 минут): его вводят в службе — `dsstalker_worker pair`. Нужен действующий доступ:
-   * воркер ходит к шлюзу с токеном владельца задания.
+   * Одноразовая привязка (10 минут). Нужен действующий доступ: воркер ходит к шлюзу с токеном владельца задания.
+   *   transport = https     — код: его вводят в службе — `dsstalker_worker pair --code`;
+   *   transport = wireguard — приглашение `dsw1.…` (workers-wg.ts): адреса ретрансляторов, ключ wgw и закрытый ключ
+   *                           входа. Его вставляют в службу или открывают ссылкой dsstalker-worker://pair?invite=…
    */
   pair: activeProcedure.input(z.object({ shared: z.boolean() })).mutation(async ({ ctx, input }) => {
     if (!appConfig.workers.enabled) throw notFound();
     if (input.shared && !(await isAdmin(ctx.deps, ctx.user.id))) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
-    return ctx.deps.pairings.create({ ownerId: input.shared ? null : ctx.user.id, createdBy: ctx.user.id });
+    const p = { ownerId: input.shared ? null : ctx.user.id, createdBy: ctx.user.id };
+    const wg = appConfig.workers.wg;
+    if (!wg) return { kind: 'code' as const, ...await ctx.deps.pairings.create(p) };
+    const entry = wgKeyPair();
+    let made: { ip: string; expiresAt: string };
+    try {
+      made = await ctx.deps.pairings.createEntry(p, { key: entry.publicKey, candidates: entryCandidates(wg) });
+    } catch (e) {
+      if (e instanceof EntriesExhausted) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'TOO_MANY_INVITES' });
+      throw e;
+    }
+    // Пир ключа входа должен быть в wgw раньше, чем воркер постучится.
+    await peersChanged();
+    const invite = encodeInvite({
+      v: 1, n: siteName(), r: wg.relays, k: wg.publicKey, a: `${wg.siteAddress}:${wg.apiPort}`,
+      e: entry.privateKey, i: made.ip, x: Math.floor(Date.parse(made.expiresAt) / 1000), s: input.shared, m: WORKER_MTU,
+    });
+    return { kind: 'invite' as const, invite, expiresAt: made.expiresAt };
   }),
 
   /** Отзыв привязки: воркеру с этого момента отвечают 401, его задания подхватит сайт или другой воркер. */

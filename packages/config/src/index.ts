@@ -185,6 +185,21 @@ const SECTIONS = {
      * задаётся, когда сайт ходит к шлюзу по внутреннему адресу.
      */
     'gateway-url': str(),
+    /**
+     * Как воркеры попадают на сайт: https — на /worker/v1 публичного адреса (как раньше); wireguard — только через
+     * туннель: WireGuard через UDP-ретранслятор к интерфейсу wgw сервера (dsStalkerWorker, docs/wireguard.md).
+     */
+    transport: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(['https', 'wireguard']).default('https')),
+    /** Подсеть интерфейса wgw (/16): x.y.0.1 — сайт, x.y.1.0–x.y.254.255 — воркеры, x.y.255.1–254 — ключи входа приглашений. */
+    'wg-subnet': str('10.78.0.0/16'),
+    /** Порт API воркеров на адресе сайта в туннеле. */
+    'wg-api-port': int(8090, 1, 65535),
+    /** Открытый ключ wgw (/etc/wireguard/wgw.pub) — уходит в приглашение. */
+    'wg-public-key': str(),
+    /** Ретрансляторы для воркеров, host:port через запятую (UDP). */
+    relays: str(),
+    /** Файл пиров wgw: пишет сайт, применяет root-юнит dsstalker-wgw-sync. Пусто — файла нет (разработка). */
+    'wg-peers-file': str(),
   }),
   'vk-api': z.object({
     /** Адрес API VK. Меняется, только если сервер ходит к VK через свой прокси-адрес (с сервера VK может быть закрыт). */
@@ -354,6 +369,18 @@ export interface DbConfig {
   connectTimeoutSec: number;
 }
 
+/** Туннель воркеров (transport = wireguard). Адреса — IPv4 строкой. */
+export interface WorkersWg {
+  /** Первые два октета подсети /16, например «10.78». */
+  prefix: string;
+  /** Адрес сайта в туннеле (<prefix>.0.1) — на нём слушает API воркеров. */
+  siteAddress: string;
+  apiPort: number;
+  publicKey: string;
+  relays: string[];
+  peersFile: string;
+}
+
 export interface AppConfig {
   /** Откуда прочитан конфиг (null — файла нет, всё по умолчанию). */
   file: string | null;
@@ -405,7 +432,14 @@ export interface AppConfig {
   /** photostore-api-gate: фотографии людей (ключ photos в записях утечек). */
   photostore: { enabled: boolean; url: string; token: string; timeoutMs: number };
   /** Внешние воркеры длительных заданий. gatewayUrl — адрес шлюза для них. */
-  workers: { enabled: boolean; gatewayUrl: string };
+  workers: {
+    enabled: boolean;
+    /** Адрес шлюза, который уходит воркерам в context; при wireguard — прокси шлюза на слушателе в туннеле. */
+    gatewayUrl: string;
+    transport: 'https' | 'wireguard';
+    /** Туннель воркеров; null — transport = https. */
+    wg: WorkersWg | null;
+  };
   /** API VK: проверка нативных токенов в разделе администратора. */
   vk: { apiUrl: string; timeoutMs: number; minIntervalMs: number; /** Раздел «Поиск по VK» включён. */ search: boolean };
   /** API FunStat (база комментариев Telegram). Лимит частоты — свой у каждого токена, в таблице администратора. */
@@ -482,6 +516,34 @@ export function findConfig(): string | null {
 }
 
 export const localDb = (host: string) => ['localhost', '127.0.0.1', '::1'].includes(host.toLowerCase()) || host.startsWith('/');
+
+/** [workers]: при wireguard адрес шлюза для воркеров — прокси на слушателе в туннеле, а сам шлюз — [api] base-url. */
+function workersConfig(c: Raw): AppConfig['workers'] {
+  const w = c.workers;
+  const direct = (w['gateway-url'].trim() || c.api['base-url']).replace(/\/+$/, '');
+  if (w.transport !== 'wireguard') return { enabled: c.config.workers, gatewayUrl: direct, transport: 'https', wg: null };
+  // Проверка формы — в validate(); здесь только разбор, неверная подсеть даёт пустой префикс.
+  const m = /^(\d{1,3})\.(\d{1,3})\.0\.0\/16$/.exec(w['wg-subnet']);
+  const prefix = m && Number(m[1]) <= 255 && Number(m[2]) <= 255 ? `${Number(m[1])}.${Number(m[2])}` : '';
+  const siteAddress = `${prefix}.0.1`;
+  const port = w['wg-api-port'];
+  return {
+    enabled: c.config.workers,
+    gatewayUrl: `http://${siteAddress}:${port}/worker/v1/gw`,
+    transport: 'wireguard',
+    wg: {
+      prefix, siteAddress, apiPort: port,
+      publicKey: w['wg-public-key'],
+      relays: w.relays.split(',').map((r) => r.trim()).filter(Boolean),
+      peersFile: w['wg-peers-file'],
+    },
+  };
+}
+
+/** Открытый ключ WireGuard: 32 байта в base64. */
+export const isWgKey = (s: string) => /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(s);
+/** Ретранслятор: имя или IPv4 и порт UDP. */
+const isRelay = (s: string) => /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?:\d{1,5}$/i.test(s) && Number(s.split(':')[1]) <= 65535;
 
 function db(d: RawDb): DbConfig {
   return {
@@ -618,10 +680,7 @@ export function loadConfig(): AppConfig {
       token: c['photostore-api'].token,
       timeoutMs: c['photostore-api']['timeout-sec'] * 1000,
     },
-    workers: {
-      enabled: c.config.workers,
-      gatewayUrl: (c.workers['gateway-url'].trim() || c.api['base-url']).replace(/\/+$/, ''),
-    },
+    workers: workersConfig(c),
     vk: { apiUrl: c['vk-api']['api-url'].replace(/\/+$/, ''), timeoutMs: c['vk-api']['timeout-sec'] * 1000, minIntervalMs: c['vk-api']['min-interval-ms'], search: c.config['vk-search'] },
     funstat: { apiUrl: c['funstat-api']['api-url'].replace(/\/+$/, ''), timeoutMs: c['funstat-api']['timeout-sec'] * 1000 },
     pages: {
@@ -815,6 +874,14 @@ function validate(cfg: AppConfig) {
     if (devSecret) cfg.warnings.push('[server] cookie-secret не задан: cookie подписаны строкой из исходников — только для разработки; за nginx задайте свой (не короче 32 символов)');
     if (devLogin) cfg.warnings.push('[server] dev-login = true: вход без бота по Telegram ID открыт всем, кто достучится до порта, — только для разработки; за nginx выключите');
   }
+  const wg = cfg.workers.wg;
+  if (cfg.workers.enabled && wg) {
+    if (!wg.prefix || wg.prefix.startsWith('127.')) missing.push('[workers] wg-subnet (подсеть /16 вида 10.78.0.0/16)');
+    if (!isWgKey(wg.publicKey)) missing.push('[workers] wg-public-key (содержимое /etc/wireguard/wgw.pub)');
+    if (!wg.relays.length || !wg.relays.every(isRelay)) missing.push('[workers] relays (адрес:порт ретранслятора, через запятую)');
+    if (wg.peersFile && !isAbsolute(wg.peersFile)) missing.push('[workers] wg-peers-file (абсолютный путь)');
+    if (!wg.peersFile) cfg.warnings.push('[workers] wg-peers-file не задан: пиры wgw никуда не пишутся — воркеры не подключатся (только для разработки)');
+  }
   if (missing.length) throw new ConfigError(`Не заданы или недопустимы: ${missing.join(', ')}`);
 }
 
@@ -848,6 +915,7 @@ export function describeConfig(cfg: AppConfig): string[] {
     `Google:    ${!cfg.google.enabled ? 'выключен' : `${cfg.google.masterToken ? 'поиск по Google' : 'Gaia ID, Drive — имитация (нет мастер-токена); Wi-Fi и Asset Links — настоящие'} (таймаут ${cfg.google.timeoutMs / 1000} с, пауза ${cfg.google.minIntervalMs / 1000} с, адрес Wi-Fi: ${cfg.google.reverseGeocodeUrl || 'не определяется'})`}`,
     `Email:     ${cfg.email.enabled ? describeEmail(cfg) : 'выключен'}`,
     `архивы:    ${!cfg.siteArchive.enabled ? 'выключены' : cfg.siteArchive.apiKey ? `${cfg.siteArchive.apiUrl} (ожидание до ${cfg.siteArchive.jobTimeoutMs / 1000} с, файлы ${cfg.siteArchive.keepMs / 60_000} мин)` : 'имитация (нет api-key)'}${cfg.siteArchive.enabled ? `; Google Диск: ${cfg.drive.clientId ? `OAuth, папка «${cfg.drive.folderName}»` : 'имитация в памяти'}; плеер WACZ: ${cfg.siteArchive.playerUrl ? `${cfg.siteArchive.playerUrl}${cfg.siteArchive.playerPort ? ` (свой, порт ${cfg.siteArchive.playerPort})` : ''}` : 'нет'}` : ''}`,
+    `воркеры:   ${!cfg.workers.enabled ? 'выключены' : cfg.workers.wg ? `через WireGuard: API ${cfg.workers.wg.siteAddress}:${cfg.workers.wg.apiPort}, ретрансляторы ${cfg.workers.wg.relays.join(', ')}, пиры ${cfg.workers.wg.peersFile || '— (не пишутся)'}` : `по HTTPS (/worker/v1), шлюз ${cfg.workers.gatewayUrl}`}`,
     `хранилище: ${cfg.userStorage.storeDir || 'нет ([userstorage] store-dir не задан)'}`,
     `алертинг:  ${cfg.alerting.enabled ? `${cfg.alerting.apiUrl} → ${[cfg.alerting.userAlias && `пользователь ${cfg.alerting.userAlias}`, cfg.alerting.groupAlias && `группа ${cfg.alerting.groupAlias}`].filter(Boolean).join(', ')}` : 'выключен (нет секции [alerting])'}`,
   ];

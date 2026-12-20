@@ -1,0 +1,52 @@
+#!/usr/sbin/nft -f
+# Ретранслятор воркеров (VDS): /etc/nftables.conf целиком (заменяет дистрибутивный). README.md рядом.
+#
+# UDP воркеров на :51821 пересылается внутрь туннеля к LXC сайта (DNAT на 10.79.0.1:51821) с подменой отправителя
+# на 10.79.0.2 (MASQUERADE): сайт не видит адресов воркеров, воркеры — адреса сайта. Ключей воркеров здесь нет —
+# пересылается шифрованный WireGuard. Журнала нет: ни log, ни учёта; conntrack живёт только в памяти.
+
+# публичный адрес гипервизора (с него LXC открывает туннель wg0)
+define HYPERVISOR_IP = 217.12.199.187
+# внешний интерфейс VDS (ip -br addr)
+define WAN = "ens3"
+# порт sshd (ss -ltnp | grep sshd). SSH открыт со всех адресов (IPv4 и IPv6) — вход только по ключу. С постоянным
+# адресом администратора лучше сузить: правило ниже заменить на  ip saddr <адрес> tcp dport $SSH_PORT accept
+define SSH_PORT = 22
+
+flush ruleset
+
+table inet relay {
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iif lo accept
+        ct state established,related accept
+        ct state invalid drop
+        meta l4proto { icmp, ipv6-icmp } accept
+        tcp dport $SSH_PORT accept
+        ip saddr $HYPERVISOR_IP udp dport 51820 accept
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+        ct state established,related accept
+        # воркеры → туннель к сайту; флуд сверх предела отбрасывается здесь, а не в туннеле
+        iifname $WAN oifname "wg0" ip daddr 10.79.0.1 udp dport 51821 limit rate over 4000/second burst 8000 packets drop
+        iifname $WAN oifname "wg0" ip daddr 10.79.0.1 udp dport 51821 accept
+    }
+
+    chain output {
+        type filter hook output priority filter; policy accept;
+    }
+}
+
+table ip relay_nat {
+    chain prerouting {
+        type nat hook prerouting priority dstnat; policy accept;
+        iifname $WAN udp dport 51821 dnat to 10.79.0.1:51821
+    }
+
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+        oifname "wg0" masquerade
+    }
+}

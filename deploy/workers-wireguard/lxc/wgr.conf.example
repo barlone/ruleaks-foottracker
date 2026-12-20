@@ -1,0 +1,18 @@
+# /etc/wireguard/wgr.conf в LXC сайта (root:root 600): туннель к ретранслятору воркеров. README.md рядом.
+# Ключ: (umask 077; wg genkey > /etc/wireguard/wgr.key); wg pubkey < /etc/wireguard/wgr.key > /etc/wireguard/wgr.pub
+# Запуск: systemctl enable --now wg-quick@wgr
+#
+# Маршрута в интернет через туннель нет: AllowedIPs — только адрес ретранслятора. По этому туннелю ретранслятор
+# пересылает UDP воркеров к интерфейсу wgw (порт 51821). Туннели каналов выхода (wg0, 10.77.0.0/24) не трогаются.
+
+[Interface]
+Address = 10.79.0.1/30
+PostUp = wg set %i private-key /etc/wireguard/wgr.key
+
+# ретранслятор воркеров
+[Peer]
+PublicKey = <содержимое /etc/wireguard/relay.pub с ретранслятора>
+Endpoint = <публичный IP ретранслятора>:51820
+AllowedIPs = 10.79.0.2/32
+# LXC за NAT гипервизора: туннель держит LXC
+PersistentKeepalive = 25

@@ -1,0 +1,11 @@
+# /etc/systemd/system/dsstalker-wgw-sync.service: применить пиры wgw из файла сайта. README.md рядом.
+[Unit]
+Description=d.s. Stalker: apply wgw worker peers
+After=wg-quick@wgw.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dsstalker-wgw-sync /var/lib/dsstalker-wg/wgw-peers.conf
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes

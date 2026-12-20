@@ -8,8 +8,9 @@ import { localInstance, projectInstance } from '../src/instance.ts';
 import { TempFiles } from '../src/archive/temp.ts';
 import { initArchiveStore, stopArchiveStore } from '../src/archive/store.ts';
 import { TtlCache } from '../src/ttl-cache.ts';
-import type { Deps } from '../src/ports.ts';
+import { Conflict, type Deps } from '../src/ports.ts';
 import { PgWorkerPairings } from '../src/adapters/worker-pairings.ts';
+import { PgWorkers } from '../src/adapters/postgres/workers.ts';
 import { PgArchiveStore } from '../src/adapters/postgres/archiveStore.ts';
 import { PgUsers } from '../src/adapters/postgres/users.ts';
 import { PgDossiers } from '../src/adapters/postgres/dossiers.ts';
@@ -141,6 +142,39 @@ test('3.8 PostgreSQL shared state', {
     const expired = await a.create(p);
     await pool.query('UPDATE worker_pairings SET expires_at=now()');
     assert.equal(await b.consume(expired.code), null);
+  });
+
+  await t.test('wireguard: entry keys take a free address, one consumer; tunnel addresses and keys are unique', async () => {
+    const a = new PgWorkerPairings(pool);
+    const p = { createdBy: owner, ownerId: owner };
+    const key = (n: number) => Buffer.alloc(32, n).toString('base64');
+    const first = await a.createEntry(p, { key: key(1), candidates: ['10.78.255.7', '10.78.255.8'] });
+    assert.equal(first.ip, '10.78.255.7');
+    // Другой пользователь получает следующий свободный адрес; своё приглашение заменяется.
+    const second = await a.createEntry({ createdBy: other, ownerId: other }, { key: key(2), candidates: ['10.78.255.7', '10.78.255.8'] });
+    assert.equal(second.ip, '10.78.255.8');
+    const again = await a.createEntry(p, { key: key(3), candidates: ['10.78.255.7'] });
+    assert.equal(again.ip, '10.78.255.7');
+    assert.deepEqual((await a.entries()).map((e) => e.publicKey).sort(), [key(2), key(3)].sort());
+    assert.equal(await a.consume('ANY-CODE-HERE'), null);
+    const r = await Promise.all([a.consumeEntry('10.78.255.7'), new PgWorkerPairings(pool).consumeEntry('10.78.255.7')]);
+    assert.deepEqual(r.filter(Boolean), [p]);
+    assert.equal(await a.consumeEntry('not an ip'), null);
+
+    const w = new PgWorkers(pool);
+    const made = await w.create({ id: newId(), ownerId: owner, name: 'wg', secretHash: '0'.repeat(64), createdBy: owner, wgPublicKey: key(4), tunnelIp: '10.78.3.4' });
+    assert.equal(made.tunnelIp, '10.78.3.4');
+    assert.equal((await w.byTunnelIp('10.78.3.4'))?.id, made.id);
+    assert.equal(await w.byTunnelIp('nonsense'), null);
+    await assert.rejects(w.create({ id: newId(), ownerId: owner, name: 'x', secretHash: '0'.repeat(64), createdBy: owner, wgPublicKey: key(5), tunnelIp: '10.78.3.4' }), new Conflict('TUNNEL_IP'));
+    await assert.rejects(w.create({ id: newId(), ownerId: owner, name: 'x', secretHash: '0'.repeat(64), createdBy: owner, wgPublicKey: key(4), tunnelIp: '10.78.3.5' }), new Conflict('WG_KEY'));
+    await w.revoke(made.id);
+    assert.equal(await w.byTunnelIp('10.78.3.4'), null);
+    assert.deepEqual(await w.wgPeers(60_000), [{ publicKey: key(4), ip: '10.78.3.4' }]);
+    // Тот же ключ после отзыва можно привязать снова — пир один, действующий.
+    await w.create({ id: newId(), ownerId: owner, name: 'wg2', secretHash: '0'.repeat(64), createdBy: owner, wgPublicKey: key(4), tunnelIp: '10.78.3.6' });
+    assert.deepEqual(await w.wgPeers(60_000), [{ publicKey: key(4), ip: '10.78.3.6' }]);
+    assert.deepEqual(await w.wgPeers(0), [{ publicKey: key(4), ip: '10.78.3.6' }]);
   });
 
   await t.test('startup skips active reservations and rechecks a stale row before deleting', async t => {

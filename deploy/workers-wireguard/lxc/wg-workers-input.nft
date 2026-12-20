@@ -1,0 +1,28 @@
+#!/usr/sbin/nft -f
+# Туннели воркеров в LXC сайта (wgr — к ретранслятору, wgw — воркеры). README.md рядом.
+#   install -m 644 deploy/workers-wireguard/lxc/wg-workers-input.nft /etc/nftables.d/
+#
+# Из wgr принимается только UDP воркеров от ретранслятора к wgw; из wgw — только API воркеров на адресе сайта.
+# Воркеру недоступны ни sshd, ни PostgreSQL, ни ArchiveBox, ни другие воркеры. Своя таблица: правила каналов
+# выхода (wg-channels-input.nft форка ArchiveBox) не меняются.
+
+table inet wg_workers_input
+delete table inet wg_workers_input
+
+table inet wg_workers_input {
+    chain input {
+        type filter hook input priority filter; policy accept;
+        iifname "wgr" ct state established,related accept
+        iifname "wgr" ip saddr 10.79.0.2 ip daddr 10.79.0.1 udp dport 51821 accept
+        iifname "wgr" counter drop
+        iifname "wgw" ct state established,related accept
+        iifname "wgw" ip saddr 10.78.0.0/16 ip daddr 10.78.0.1 tcp dport 8090 accept
+        iifname "wgw" counter drop
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy accept;
+        iifname { "wgr", "wgw" } counter drop
+        oifname { "wgr", "wgw" } counter drop
+    }
+}

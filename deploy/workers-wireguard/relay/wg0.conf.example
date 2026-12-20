@@ -1,0 +1,17 @@
+# /etc/wireguard/wg0.conf на ретрансляторе воркеров (root:root 600). README.md рядом.
+# Ключ: (umask 077; wg genkey > /etc/wireguard/relay.key); wg pubkey < /etc/wireguard/relay.key > /etc/wireguard/relay.pub
+# Запуск: systemctl enable --now wg-quick@wg0
+#
+# Туннель к LXC сайта. LXC за NAT гипервизора — туннель открывает и держит он (PersistentKeepalive у него), поэтому
+# Endpoint здесь не нужен. Внутрь этого туннеля nftables пересылает UDP воркеров (relay.nft).
+
+[Interface]
+Address = 10.79.0.2/30
+ListenPort = 51820
+# закрытый ключ читается из файла — в конфиг не копируется
+PostUp = wg set %i private-key /etc/wireguard/relay.key
+
+# LXC сайта
+[Peer]
+PublicKey = <содержимое /etc/wireguard/wgr.pub из LXC>
+AllowedIPs = 10.79.0.1/32

@@ -76,6 +76,7 @@ const en: Record<string, string> = {
   'Эта ссылка входа уже использована — запросите в боте новую': 'This login link has already been used — request a new one in the bot',
   'Сайт перезапускался после выдачи этой ссылки — запросите в боте новую': 'The site was restarted after this link was issued — request a new one in the bot',
   'Вход по ссылке из бота выключен в настройках сервера': 'Login by a link from the bot is disabled in the server settings',
+  'Слишком много открытых приглашений — попробуйте через несколько минут': 'Too many open invitations — try again in a few minutes',
   'Слишком много неудачных попыток — подождите минуту': 'Too many failed attempts — wait a minute',
   'Файл повреждён или это не файл экспорта d.s. Stalker': 'The file is damaged or is not a d.s. Stalker export file',
   'Файл сделан более новой версией d.s. Stalker — обновите сайт': 'The file was made by a newer version of d.s. Stalker — update the site',

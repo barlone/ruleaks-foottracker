@@ -751,6 +751,16 @@ export interface WorkerRecord {
   platform: string | null;
   createdAt: string;
   lastSeenAt: string | null;
+  /** Открытый ключ WireGuard; null — привязан по https, без туннеля. */
+  wgPublicKey: string | null;
+  /** Адрес в туннеле wgw: запросы принимаются только с него. */
+  tunnelIp: string | null;
+}
+
+/** Пир интерфейса wgw: воркер или ключ входа приглашения. */
+export interface WgPeer {
+  publicKey: string;
+  ip: string;
 }
 
 /** Что воркер сообщает о себе при подключении. */
@@ -802,8 +812,13 @@ export interface FunstatTokenRepo {
 }
 
 export interface WorkerRepo {
-  create(w: { id: string; ownerId: string | null; name: string; secretHash: string; createdBy: string }): Promise<WorkerRecord>;
+  /** Адрес tunnelIp уже занят — Conflict('TUNNEL_IP'); ключ у другого действующего воркера — Conflict('WG_KEY'). */
+  create(w: { id: string; ownerId: string | null; name: string; secretHash: string; createdBy: string; wgPublicKey?: string; tunnelIp?: string }): Promise<WorkerRecord>;
   get(id: string): Promise<WorkerRecord | null>;
+  /** Действующий воркер с этим адресом в туннеле (прокси шлюза: токен владельца задания есть, секрета воркера нет). */
+  byTunnelIp(ip: string): Promise<WorkerRecord | null>;
+  /** Пиры wgw: действующие воркеры с ключом и отозванные не раньше revokedWithinMs назад (им ещё отвечают 401). */
+  wgPeers(revokedWithinMs: number): Promise<WgPeer[]>;
   /** Для проверки секрета запроса воркера. */
   auth(id: string): Promise<(WorkerRecord & { secretHash: string }) | null>;
   /** Воркер обратился: last_seen_at = сейчас; с info — ещё и то, что он о себе сообщил. */

@@ -1,0 +1,11 @@
+# /etc/systemd/system/dsstalker-wgw-sync.path: сайт переписал файл пиров — применить. README.md рядом.
+#   systemctl enable --now dsstalker-wgw-sync.path
+[Unit]
+Description=d.s. Stalker: watch wgw worker peers file
+
+[Path]
+PathChanged=/var/lib/dsstalker-wg/wgw-peers.conf
+Unit=dsstalker-wgw-sync.service
+
+[Install]
+WantedBy=multi-user.target

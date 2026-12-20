@@ -1,0 +1,16 @@
+# /etc/wireguard/wgw.conf в LXC сайта (root:root 600): интерфейс воркеров. README.md рядом.
+# Ключ: (umask 077; wg genkey > /etc/wireguard/wgw.key); wg pubkey < /etc/wireguard/wgw.key > /etc/wireguard/wgw.pub
+#   содержимое wgw.pub → config.ini сайта, [workers] wg-public-key
+# Запуск: systemctl enable --now wg-quick@wgw
+#
+# Пиров здесь нет: их ведёт сайт (файл [workers] wg-peers-file), а применяет dsstalker-wgw-sync — при запуске
+# интерфейса (PostUp) и при каждом изменении файла (dsstalker-wgw-sync.path). Пакеты воркеров приходят сюда по wgr
+# от ретранслятора, endpoint всех пиров — 10.79.0.2.
+# MTU 1280: wgw идёт внутри wgr (WireGuard в WireGuard).
+
+[Interface]
+Address = 10.78.0.1/16
+ListenPort = 51821
+MTU = 1280
+PostUp = wg set %i private-key /etc/wireguard/wgw.key
+PostUp = /usr/local/sbin/dsstalker-wgw-sync

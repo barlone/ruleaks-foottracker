@@ -28,6 +28,7 @@ import { startTrackingWatch, stopTrackingWatch } from './trackings/watch.ts';
 import { startActivity, stopActivity } from './activity.ts';
 import { makeCreateContext } from './trpc.ts';
 import { registerWorkerApi } from './worker-api.ts';
+import { startWorkerListener, type WorkerListener } from './worker-listener.ts';
 import { appVersion, versionLine } from './version.ts';
 import { alert, errorLine, finalAlert, startAlerter } from './alerting.ts';
 
@@ -109,8 +110,11 @@ const steps = [listSearchSteps(deps)];
 startTasks(deps, steps.map(stepTaskHandler), (m) => app.log.info(m));
 // Новое в «Отслеживаниях» — раз в полчаса, с уведомлением через бота-компаньона.
 startTrackingWatch(deps, config.siteUrl, (m) => app.log.info(m));
-// Те же задания для внешних воркеров ([config] workers).
-registerWorkerApi(app, deps, steps);
+// Те же задания для внешних воркеров ([config] workers): на публичном адресе (transport = https) или только на
+// слушателе в туннеле WireGuard (transport = wireguard).
+let workerListener: WorkerListener | undefined;
+if (appConfig.workers.enabled && appConfig.workers.wg) workerListener = startWorkerListener(deps, steps, appConfig.workers.wg, app.log);
+else registerWorkerApi(app, deps, steps);
 
 // Штатная остановка (systemd, Ctrl+C): задания возвращаются в очередь и после запуска идут дальше сразу, а не по
 // истечении аренды. Без обработчика процесс по сигналу завершился бы так же, только молча.
@@ -122,7 +126,7 @@ for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     exiting = true;
     app.log.info(`остановка по ${sig}`);
     void shutdown({
-      http: () => Promise.all([closeHttp(app), player && closeHttp(player)]),
+      http: () => Promise.all([closeHttp(app), player && closeHttp(player), workerListener?.close()]),
       tasks: () => Promise.all([stopTasks(), stopTrackingWatch()]),
       archives: drainArchives,
       activity: stopActivity,

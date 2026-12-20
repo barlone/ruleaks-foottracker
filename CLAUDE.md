@@ -725,6 +725,22 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   UI: `components/Workers.tsx` (opened from the user dialog), the running worker's name on the list-search card
   (`ListSearchJobView.worker`). nginx needs `location /worker/` (and no bot challenge in front of it); Vite proxies
   `/worker`. ARCHITECTURE.md §5.7.
+- **Workers over WireGuard** (`[workers] transport = wireguard`, default `https`; `deploy/workers-wireguard/README.md`,
+  design in dsStalkerWorker `docs/wireguard.md`): worker ↔ UDP relay VDS (DNAT + MASQUERADE into the `wgr` tunnel the
+  LXC keeps open) ↔ interface `wgw` (`10.78.0.0/16`: `.0.1` site, `.1.0`–`.254.255` workers, `.255.*` invite entry
+  keys). The routes then live only on a second Fastify at `10.78.0.1:<wg-api-port>` (`worker-listener.ts`, retries
+  `listen` every 15 s until `wgw` exists); `workerOf` requires `request.socket.remoteAddress === workers.tunnel_ip`
+  (and refuses tunnel workers over https). `workers.pair` returns `{ kind: 'invite', invite }` instead of
+  `{ kind: 'code', code }`: `dsw1.` + base64url JSON with relays, the wgw key, the API address and a one-time entry
+  private key (`workers-wg.ts` `Invite`; Node makes X25519 keys itself). `pair` over the tunnel is recognised by the
+  entry address (`pairings.consumeEntry`), takes `wgPublicKey`, assigns a random `tunnel_ip` (Conflict
+  `TUNNEL_IP` → retry, `WG_KEY` → 409) and answers `tunnel` + `relays`; `hello` adds `relays`. Peers: `WgPeersWriter`
+  writes `[workers] wg-peers-file` (workers + revoked ones for 24 h + live entry keys) atomically on change and every
+  minute; root `dsstalker-wgw-sync` (`.path` unit) validates every line and runs `wg syncconf`. The entry peer is
+  dropped 2 s after the `pair` answer (the answer travels through it). Gateway proxy `GET /worker/v1/gw/<method>`:
+  only `/ruleaks/v1/*` and `/tgcmnts/v1/*`, only from an active tunnel worker, token passed as is; `gatewayUrl` in
+  `context` points to it. Migration `20261220120000_workers-wireguard`. Tests: `tests/workers-wg.test.ts`, PG part in
+  `p3`.
 
 ### Site archives
 

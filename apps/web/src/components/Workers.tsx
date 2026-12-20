@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { ExternalLink, Plus } from 'lucide-react';
 import { trpc } from '../lib/trpc.ts';
 import { toast } from '../lib/toast.ts';
 import { errorText } from '../lib/errors.ts';
@@ -7,13 +7,20 @@ import { ago } from '../lib/format.ts';
 import { locale, t } from '../lib/i18n.ts';
 import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Empty, Segmented, Spinner, Tag, WarnNote } from './ui.tsx';
 
-// Окно «Воркеры» (из окна пользователя): привязанные службы dsStalkerWorker, привязка новой по одноразовому коду
-// и отзыв привязки. Раздел есть, только когда воркеры включены на сервере (workers.config не null).
+// Окно «Воркеры» (из окна пользователя): привязанные службы dsStalkerWorker, привязка новой и отзыв привязки.
+// Привязка — одноразовым кодом (воркеры ходят на сайт по https) или приглашением dsw1.… (через WireGuard и
+// ретранслятор: в нём адреса ретрансляторов и ключ входа, адреса сайта нет). Раздел есть, только когда воркеры
+// включены на сервере (workers.config не null).
 
 type Kind = 'own' | 'shared';
+type Pairing = { kind: 'code'; code: string; expiresAt: string } | { kind: 'invite'; invite: string; expiresAt: string };
 
 /** Команда привязки для машины воркера: адрес сайта — тот, с которого открыта страница. */
 const pairCommand = (code: string) => `python -m dsstalker_worker pair --site ${window.location.origin} --code ${code}`;
+const until = (iso: string) => new Date(iso).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+const inviteCommand = (invite: string) => `python -m dsstalker_worker pair --invite ${invite}`;
+/** Ссылка, которую открывает установленное окно воркера (dsStalkerWorker регистрирует схему в системе). */
+const inviteLink = (invite: string) => `dsstalker-worker://pair?invite=${encodeURIComponent(invite)}`;
 
 export function WorkersDialog({ open, onClose, canShare, canPair }: {
   open: boolean;
@@ -27,7 +34,7 @@ export function WorkersDialog({ open, onClose, canShare, canPair }: {
   // Пока окно открыто, список обновляется сам: привязанный воркер появляется, «на связи» меняется.
   const list = trpc.workers.list.useQuery(undefined, { enabled: open, refetchInterval: open ? 5000 : false });
   const [kind, setKind] = useState<Kind>('own');
-  const [pairing, setPairing] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [pairing, setPairing] = useState<Pairing | null>(null);
   /** Воркеры, что были в списке на момент выдачи кода: новый среди них — привязавшийся. */
   const known = useRef<Set<string>>(new Set());
 
@@ -104,23 +111,38 @@ export function WorkersDialog({ open, onClose, canShare, canPair }: {
       <div className="mt-5 border-t border-line pt-4">
         {pairing ? (
           <div className="space-y-3">
-            <div>
-              <div className="mb-1 font-mono text-[11px] uppercase tracking-widest text-dim">
-                {t('Код привязки · действует до {time}', { time: new Date(pairing.expiresAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) })}
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="select-all font-mono text-xl tracking-widest text-mint">{pairing.code}</span>
-                <CopyButton value={pairing.code} />
-              </div>
+            <div className="mb-1 font-mono text-[11px] uppercase tracking-widest text-dim">
+              {pairing.kind === 'code'
+                ? t('Код привязки · действует до {time}', { time: until(pairing.expiresAt) })
+                : t('Приглашение · действует до {time}', { time: until(pairing.expiresAt) })}
             </div>
-            <div>
-              <div className="mb-1 font-mono text-[11px] uppercase tracking-widest text-dim">{t('Выполните в папке воркера')}</div>
-              <div className="flex items-start gap-3 rounded-md border border-line bg-bg-soft px-3 py-2">
-                <code className="min-w-0 flex-1 select-all break-all font-mono text-xs text-text">{pairCommand(pairing.code)}</code>
-                <CopyButton value={pairCommand(pairing.code)} />
-              </div>
-            </div>
-            <p className="text-xs text-mute">{t('Код одноразовый. Как только воркер привяжется, он появится в списке выше.')}</p>
+            {pairing.kind === 'code' ? (
+              <>
+                <div className="flex items-center gap-3">
+                  <span className="select-all font-mono text-xl tracking-widest text-mint">{pairing.code}</span>
+                  <CopyButton value={pairing.code} />
+                </div>
+                <Command title={t('Выполните в папке воркера')} text={pairCommand(pairing.code)} />
+                <p className="text-xs text-mute">{t('Код одноразовый. Как только воркер привяжется, он появится в списке выше.')}</p>
+              </>
+            ) : (
+              <>
+                <div className="flex items-start gap-3 rounded-md border border-line bg-bg-soft px-3 py-2">
+                  <code className="max-h-24 min-w-0 flex-1 select-all overflow-y-auto break-all font-mono text-xs text-mint">{pairing.invite}</code>
+                  <CopyButton value={pairing.invite} />
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <a href={inviteLink(pairing.invite)} className="inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm hover:border-mint">
+                    <ExternalLink size={14} /> {t('Открыть в dsStalkerWorker')}
+                  </a>
+                  <span className="text-xs text-mute">{t('или вставьте приглашение в окно воркера')}</span>
+                </div>
+                <Command title={t('На сервере — в папке воркера')} text={inviteCommand(pairing.invite)} />
+                <p className="text-xs text-mute">
+                  {t('Приглашение одноразовое и содержит ключ входа в туннель — не пересылайте его посторонним. Воркер подключается через ретранслятор WireGuard: сайт не узнаёт его адреса. Как только воркер привяжется, он появится в списке выше.')}
+                </p>
+              </>
+            )}
           </div>
         ) : !canPair ? (
           <WarnNote>{t('Привязать воркер можно только при действующем доступе')}</WarnNote>
@@ -147,5 +169,17 @@ export function WorkersDialog({ open, onClose, canShare, canPair }: {
         )}
       </div>
     </Dialog>
+  );
+}
+
+function Command({ title, text }: { title: string; text: string }) {
+  return (
+    <div>
+      <div className="mb-1 font-mono text-[11px] uppercase tracking-widest text-dim">{title}</div>
+      <div className="flex items-start gap-3 rounded-md border border-line bg-bg-soft px-3 py-2">
+        <code className="max-h-24 min-w-0 flex-1 select-all overflow-y-auto break-all font-mono text-xs text-text">{text}</code>
+        <CopyButton value={text} />
+      </div>
+    </div>
   );
 }

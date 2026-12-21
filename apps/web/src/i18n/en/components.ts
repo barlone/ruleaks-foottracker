@@ -311,6 +311,17 @@ const en: Record<string, string> = {
   'Обновление через {n} с — сохраните изменения': 'Update in {n} s — save your changes',
   'Приложение обновляется, подождите немного...': 'The app is being updated, please wait a moment...',
   'Страница откроется сама, как только обновление закончится.': 'The page will open by itself as soon as the update is finished.',
+  // PageError.tsx
+  'Сайт обновился': 'The site has been updated',
+  'Не удалось показать страницу': 'The page could not be shown',
+  'Эта вкладка открыта до обновления сайта. Обновите страницу, чтобы продолжить.': 'This tab was opened before the site was updated. Reload the page to continue.',
+  'На странице произошла ошибка. Обновите страницу; если ошибка повторяется, сообщите администратору.': 'An error occurred on the page. Reload the page; if the error repeats, tell the administrator.',
+  'Обновить страницу': 'Reload the page',
+  'Попробовать снова': 'Try again',
+  'Технические сведения': 'Technical details',
+  'Страница не найдена': 'Page not found',
+  'Такого адреса на сайте нет. Проверьте ссылку или выберите раздел.': 'There is no such address on the site. Check the link or pick a section.',
+  'На главную': 'Home',
 };
 
 export default en;

@@ -54,10 +54,9 @@ export function GeoPicker({ config, point, radiusM, onPick, focus, className }: 
   useEffect(() => {
     const view = viewRef.current;
     const map = createMap(box.current!, config, theme, view?.center ?? (point ? [point.lon, point.lat] : DEFAULT_CENTER), view?.zoom ?? 10);
-    if (!map) {
-      setFailed(true);
-      return;
-    }
+    // Сбрасывается при удаче: после смены темы или настроек карта создаётся заново и может получиться.
+    setFailed(!map);
+    if (!map) return;
     const accent = cssColor('--color-mint');
     map.on('click', (e) => pickRef.current(toPoint(e.lngLat)));
     map.on('load', () => {

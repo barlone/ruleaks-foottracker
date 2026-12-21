@@ -1,6 +1,7 @@
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent, parseSearchWith, redirect, stringifySearchWith } from '@tanstack/react-router';
 import { z } from 'zod';
 import { Root } from './components/AppShell.tsx';
+import { PageError, PageNotFound } from './components/PageError.tsx';
 import { AttrSearchPage } from './features/search/AttrSearchPage.tsx';
 import { TgSearchPage } from './features/search/TgSearchPage.tsx';
 import { FuzzySearchPage } from './features/search/FuzzySearchPage.tsx';
@@ -172,6 +173,9 @@ const parseValue = (v: string): unknown => (/^-?\d{16,}$/.test(v) ? v : JSON.par
 export const router = createRouter({
   routeTree,
   defaultPreload: 'intent',
+  // Ошибка отрисовки страницы — свой экран на языке интерфейса, а не английский экран роутера.
+  defaultErrorComponent: PageError,
+  defaultNotFoundComponent: PageNotFound,
   // Другой объект на той же странице (/dossiers/A → /dossiers/B) — страница заново: иначе открытый редактор с текстом из A
   // остался бы на странице B и сохранился бы в B. Смена ?параметров страницу не пересоздаёт.
   defaultRemountDeps: ({ params }) => params,

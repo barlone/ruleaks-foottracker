@@ -33,10 +33,9 @@ export function GeoPointsMap({ config, points, className }: { config: GeoConfig;
 
   useEffect(() => {
     const map = createMap(box.current!, config, theme, [37.6173, 55.7558], 3);
-    if (!map) {
-      setFailed(true);
-      return;
-    }
+    // Сбрасывается при удаче: после смены темы или настроек карта создаётся заново и может получиться.
+    setFailed(!map);
+    if (!map) return;
     const popup = new maplibregl.Popup({ closeButton: false, maxWidth: '320px', className: 'ft-geo-popup' });
     const accent = cssColor('--color-mint');
     const ink = cssColor('--color-mint-ink');

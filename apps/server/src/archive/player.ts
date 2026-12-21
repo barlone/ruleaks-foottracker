@@ -6,7 +6,7 @@ import type { LinkArchive } from '@ft/shared';
 import { DriveError, type ByteRange, type Deps } from '../ports.ts';
 import { archiveFile } from './jobs.ts';
 import { DriveLinkError } from './driveLink.ts';
-import { missingCode, openRecordFile } from './recordFile.ts';
+import { missingStatus, openRecordFile } from './recordFile.ts';
 import { WorkerFilesError } from '../worker-files.ts';
 
 // Плеер веб-архивов WACZ на своём поддомене ([site-archive] player-url, страница apps/waczplayer/public).
@@ -114,7 +114,7 @@ export function registerWaczRoute(app: FastifyInstance, deps: Deps) {
     const p = readToken(req.params.token);
     if (!p) return plain(reply, 403, 'Ссылка на просмотр устарела — откройте архив заново из досье');
     const target = await resolve(deps, p);
-    if (typeof target === 'string') return plain(reply, missingCode(target) === 'WORKER_OFFLINE' ? 503 : 404, target);
+    if (typeof target === 'string') return plain(reply, missingStatus(target), target);
 
     const range = parseRange(req.headers.range, target.size);
     reply

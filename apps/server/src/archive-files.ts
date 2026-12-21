@@ -8,7 +8,7 @@ import { DriveLinkError, openPublicDrive } from './archive/driveLink.ts';
 import { archiveFile } from './archive/jobs.ts';
 import { ARCHIVE_MIME, archiveFileName, contentDisposition } from './archive/names.ts';
 import { ARCHIVE_FILES_PATH, DRIVE_CALLBACK_PATH, DRIVE_CONNECT_PATH, SAVED_FILES_PATH } from './archive/paths.ts';
-import { missingCode, openRecordFile } from './archive/recordFile.ts';
+import { missingStatus, openRecordFile } from './archive/recordFile.ts';
 import { openStored } from './archive/store.ts';
 import { DriveError, type Deps } from './ports.ts';
 import { sessionOf } from './trpc.ts';
@@ -126,7 +126,7 @@ export function registerArchiveFiles(app: FastifyInstance, deps: Deps) {
       } else if (file.workerId) {
         // Папка воркера того, кто подключил: файл ищется и сверяется (worker-files.ts), читается через туннель.
         const rf = await openRecordFile(deps, record, { dossierId, itemId }, format);
-        if (typeof rf === 'string') return plain(reply, missingCode(rf) === 'WORKER_OFFLINE' ? 503 : 404, rf);
+        if (typeof rf === 'string') return plain(reply, missingStatus(rf), rf);
         try {
           got = { size: rf.size, body: await rf.open() };
         } catch (e) {

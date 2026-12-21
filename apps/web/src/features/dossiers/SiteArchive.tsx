@@ -425,7 +425,7 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
             )}
             {a.storage === 'worker' && onWorker(a) && (
               <span className="inline-flex items-center gap-1 font-mono text-[10px] text-mute" title={onWorker(a)!.workerPath}>
-                <Monitor size={10} /> {t('на компьютере «{name}»', { name: onWorker(a)!.workerName ?? t('с воркером') })}
+                <Monitor size={10} /> {onWorker(a)!.workerName ? t('на компьютере «{name}»', { name: onWorker(a)!.workerName! }) : t('на компьютере того, кто подключил архив')}
               </span>
             )}
             <span className="flex-1" />
@@ -589,6 +589,9 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
   // Файл отправлен целиком: сервер досчитывает и проверяет его, отменить это уже нельзя.
   const sentAll = uploading && !!file && sent >= file.size;
   const downloading = !!jobId || start.isPending || startWorker.isPending;
+  // Служба печати принимает WACZ до гигабайта, а из папки воркера подключаются и файлы крупнее.
+  const pdfTooBig = source === 'worker' && !!wfile && wfile.size > WACZ_ATTACH_MAX_BYTES;
+  const wantPdf = makePdf && !pdfTooBig;
   const wfileProblem = wfile && wfile.size > WORKER_WACZ_MAX_BYTES ? t('Файл {size} — больше {max}', { size: fmtBytes(wfile.size), max: fmtBytes(WORKER_WACZ_MAX_BYTES) }) : null;
   const busy = uploading || downloading || printing;
 
@@ -601,7 +604,7 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
   const finish = (archiveId: string | null): boolean => {
     refresh();
     toast(t('Готовый WACZ подключён к ссылке'));
-    if (!makePdf || !archiveId) {
+    if (!wantPdf || !archiveId) {
       onDone();
       return false;
     }
@@ -676,7 +679,7 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
   const cancel = () => {
     if (ctrl.current) ctrl.current.abort();
     else if (jobId) cancelJob.mutate({ id: jobId });
-    else if (start.isPending) dropped.current = true;
+    else if (start.isPending || startWorker.isPending) dropped.current = true;
   };
 
   return (
@@ -723,11 +726,12 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
       </Field>
       {pdfAvailable && (
         <div className="space-y-3">
-          <Check checked={makePdf} onChange={setMakePdf} disabled={busy}>
+          <Check checked={wantPdf} onChange={setMakePdf} disabled={busy || pdfTooBig}>
             {t('Сразу сделать PDF главной страницы')}
             <span className="block text-xs text-mute">{t('служба архивации откроет страницу из WACZ без выхода в интернет и напечатает её; PDF — в вашу квоту на сервере или на ваш Google Диск')}</span>
           </Check>
-          {makePdf && <div className={`pl-6 ${busy ? 'pointer-events-none opacity-60' : ''}`}><LayoutField value={layout} onChange={setLayout} /></div>}
+          {pdfTooBig && <div className="pl-6 text-xs text-warn">{t('PDF из этого файла не сделать: служба печатает WACZ не больше {max}', { max: fmtBytes(WACZ_ATTACH_MAX_BYTES) })}</div>}
+          {wantPdf && <div className={`pl-6 ${busy ? 'pointer-events-none opacity-60' : ''}`}><LayoutField value={layout} onChange={setLayout} /></div>}
         </div>
       )}
       {uploading && <Bar done={sent} total={file?.size ?? null} />}

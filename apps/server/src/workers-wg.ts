@@ -55,10 +55,13 @@ export const peerIp = (remote: string | undefined) => (remote ?? '').replace(/^:
  * Приглашение: `dsw1.` + base64url(JSON). Ключи коротки: строку вставляют руками и передают ссылкой.
  *   v — версия формы; n — имя сайта для подтверждения в воркере; r — ретрансляторы host:port; k — открытый ключ wgw;
  *   a — адрес API в туннеле (x.y.0.1:порт); e — закрытый ключ входа; i — его адрес; x — срок, секунды Unix;
- *   s — общий воркер; m — MTU туннеля.
+ *   s — общий воркер; m — MTU туннеля; c — одноразовый код привязки (v ≥ 2): воркер шлёт его в pair.
+ * Код нужен сверх ключа входа: сайт узнаёт приглашение по адресу в туннеле, а ядро связывает адрес с ключом лишь
+ * после того, как root-юнит применил файл пиров. Пока прежний ключ ещё стоит на этом адресе, его владелец без кода
+ * забрал бы чужое приглашение (в том числе общего воркера).
  */
 export interface Invite {
-  v: 1;
+  v: 2;
   n: string;
   r: string[];
   k: string;
@@ -68,6 +71,7 @@ export interface Invite {
   x: number;
   s: boolean;
   m: number;
+  c: string;
 }
 
 export const encodeInvite = (i: Invite) => INVITE_PREFIX + Buffer.from(JSON.stringify(i)).toString('base64url');
@@ -97,6 +101,8 @@ export class WgPeersWriter {
   private running: Promise<void> | null = null;
   private again = false;
   private timer: NodeJS.Timeout | null = null;
+  /** Пиры погашенных приглашений, которым ещё идёт ответ на привязку: адрес → пир и крайний срок. */
+  private lingering = new Map<string, WgPeer & { until: number }>();
 
   constructor(private deps: Deps, private wg: WorkersWg, private log: (m: string) => void) {}
 
@@ -109,6 +115,19 @@ export class WgPeersWriter {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+  }
+
+  /**
+   * Приглашение погашено, но ответ на привязку ещё идёт по туннелю его ключа входа: пир остаётся в файле, пока
+   * вызвавший не отпустит его (или maxMs — если ответ так и не ушёл). Без этого любая запись файла между гашением и
+   * доставкой ответа (минутный обход, чужое приглашение) убирала пир, и воркер оставался привязанным без секрета.
+   */
+  linger(peer: WgPeer, maxMs: number): () => void {
+    const held = { ...peer, until: Date.now() + maxMs };
+    this.lingering.set(peer.ip, held);
+    return () => {
+      if (this.lingering.get(peer.ip) === held) this.lingering.delete(peer.ip);
+    };
   }
 
   /** Собрать пиры из базы и записать файл, если он изменился. Ошибку получает вызвавший. */
@@ -131,7 +150,13 @@ export class WgPeersWriter {
   }
 
   private async write() {
-    const peers = [...await this.deps.workers.wgPeers(REVOKED_PEER_MS), ...await this.deps.pairings.entries()];
+    const entries = await this.deps.pairings.entries();
+    const now = Date.now();
+    for (const [ip, p] of this.lingering) if (p.until <= now) this.lingering.delete(ip);
+    // Адрес уже отдан новому приглашению — действует оно, а не уходящий пир.
+    const taken = new Set(entries.map((e) => e.ip));
+    const leaving = [...this.lingering.values()].filter((p) => !taken.has(p.ip)).map(({ publicKey, ip }) => ({ publicKey, ip }));
+    const peers = [...await this.deps.workers.wgPeers(REVOKED_PEER_MS), ...entries, ...leaving];
     const text = renderPeers(peers);
     const file = this.wg.peersFile;
     // Тот же набор — не переписывать; но удалённый кем-то файл восстановить.

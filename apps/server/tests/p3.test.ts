@@ -148,18 +148,20 @@ test('3.8 PostgreSQL shared state', {
     const a = new PgWorkerPairings(pool);
     const p = { createdBy: owner, ownerId: owner };
     const key = (n: number) => Buffer.alloc(32, n).toString('base64');
-    const first = await a.createEntry(p, { key: key(1), candidates: ['10.78.255.7', '10.78.255.8'] });
+    const first = await a.createEntry(p, { key: key(1), code: 'c1', candidates: ['10.78.255.7', '10.78.255.8'] });
     assert.equal(first.ip, '10.78.255.7');
     // Другой пользователь получает следующий свободный адрес; своё приглашение заменяется.
-    const second = await a.createEntry({ createdBy: other, ownerId: other }, { key: key(2), candidates: ['10.78.255.7', '10.78.255.8'] });
+    const second = await a.createEntry({ createdBy: other, ownerId: other }, { key: key(2), code: 'c2', candidates: ['10.78.255.7', '10.78.255.8'] });
     assert.equal(second.ip, '10.78.255.8');
-    const again = await a.createEntry(p, { key: key(3), candidates: ['10.78.255.7'] });
+    const again = await a.createEntry(p, { key: key(3), code: 'c3', candidates: ['10.78.255.7'] });
     assert.equal(again.ip, '10.78.255.7');
     assert.deepEqual((await a.entries()).map((e) => e.publicKey).sort(), [key(2), key(3)].sort());
     assert.equal(await a.consume('ANY-CODE-HERE'), null);
-    const r = await Promise.all([a.consumeEntry('10.78.255.7'), new PgWorkerPairings(pool).consumeEntry('10.78.255.7')]);
-    assert.deepEqual(r.filter(Boolean), [p]);
-    assert.equal(await a.consumeEntry('not an ip'), null);
+    // Код прежнего приглашения с того же адреса не подходит и новое не гасит.
+    assert.equal(await a.consumeEntry('10.78.255.7', 'c1'), null);
+    const r = await Promise.all([a.consumeEntry('10.78.255.7', 'c3'), new PgWorkerPairings(pool).consumeEntry('10.78.255.7', 'c3')]);
+    assert.deepEqual(r.filter(Boolean), [{ ...p, entryKey: key(3) }]);
+    assert.equal(await a.consumeEntry('not an ip', 'c3'), null);
 
     const w = new PgWorkers(pool);
     const made = await w.create({ id: newId(), ownerId: owner, name: 'wg', secretHash: '0'.repeat(64), createdBy: owner, wgPublicKey: key(4), tunnelIp: '10.78.3.4' });

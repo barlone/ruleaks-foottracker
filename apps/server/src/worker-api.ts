@@ -57,6 +57,8 @@ const HelloBody = Info.extend({
 const PairWgBody = Info.extend({
   name: z.string().trim().min(1).max(64),
   wgPublicKey: z.string().refine(isWgPublicKey),
+  /** Код привязки из приглашения (Invite.c). */
+  inviteCode: z.string().min(16).max(128),
 });
 const ClaimBody = z.object({ boot: Boot, free: z.number().int().min(0).max(64) });
 const ResultBody = z.object({ boot: Boot, seq: z.number().int().min(0), result: z.unknown() });
@@ -67,13 +69,15 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest();
 /** Туннель воркеров: маршруты на слушателе в wgw. */
 export interface WorkerTunnel {
   wg: WorkersWg;
-  peers: Pick<WgPeersWriter, 'sync'>;
+  peers: Pick<WgPeersWriter, 'sync' | 'linger'>;
 }
 
 /** Сколько раз искать свободный адрес воркера в туннеле (их 64 тысячи — повтор почти не нужен). */
 const TUNNEL_IP_TRIES = 8;
 /** Пир ключа входа убирается не сразу после ответа на pair: ответ идёт по туннелю этого ключа. */
 const ENTRY_LINGER_MS = 2_000;
+/** Крайний срок пира ключа входа после гашения приглашения, если ответ так и не ушёл. */
+const ENTRY_HOLD_MS = 30_000;
 
 export function registerWorkerApi(app: FastifyInstance, deps: Deps, steps: readonly StepHandler[], tunnel: WorkerTunnel | null = null) {
   if (!appConfig.workers.enabled) return;
@@ -151,11 +155,13 @@ export function registerWorkerApi(app: FastifyInstance, deps: Deps, steps: reado
     if (!isEntryIp(t.wg, ip)) return refuse(reply, 403, 'NOT_AN_INVITE');
     const b = body(PairWgBody, req, reply);
     if (!b) return;
-    const pairing = await deps.pairings.consumeEntry(ip);
+    const pairing = await deps.pairings.consumeEntry(ip, b.inviteCode);
     if (!pairing) {
-      req.log.warn(`воркер: привязка с ключа входа ${ip} отклонена — приглашение не найдено или истекло`);
+      req.log.warn(`воркер: привязка с ключа входа ${ip} отклонена — приглашение не найдено, истекло или код привязки не тот`);
       return refuse(reply, 403, 'BAD_INVITE');
     }
+    // Ответ пойдёт по туннелю ключа входа: его пир остаётся в файле, пока ответ не ушёл (см. linger).
+    const release = t.peers.linger({ publicKey: pairing.entryKey, ip }, ENTRY_HOLD_MS);
     const secret = randomBytes(32).toString('base64url');
     let worker: WorkerRecord | null = null;
     for (let i = 0; !worker && i < TUNNEL_IP_TRIES; i++) {
@@ -173,7 +179,10 @@ export function registerWorkerApi(app: FastifyInstance, deps: Deps, steps: reado
     await deps.workers.seen(worker.id, { capabilities: [], slots: 1, version: b.version, platform: b.platform });
     log(`воркер «${worker.name}» (${worker.id}) привязан через туннель, адрес ${worker.tunnelIp}: ${worker.ownerId ? `личный, владелец ${worker.ownerId}` : 'общий'}, ${b.platform}, версия ${b.version}`);
     // Пир воркера добавляется, пир ключа входа убирается — после ответа: он идёт по туннелю ключа входа.
-    reply.raw.once('finish', () => setTimeout(() => void t.peers.sync().catch((e: Error) => app.log.error(`wgw: файл пиров не записан: ${e.message}`)), ENTRY_LINGER_MS));
+    reply.raw.once('finish', () => setTimeout(() => {
+      release();
+      void t.peers.sync().catch((e: Error) => app.log.error(`wgw: файл пиров не записан: ${e.message}`));
+    }, ENTRY_LINGER_MS));
     return reply.header('Cache-Control', 'no-store').send({
       workerId: worker.id, secret, name: worker.name, shared: worker.ownerId === null,
       tunnel: { address: worker.tunnelIp, mtu: WORKER_MTU }, relays: t.wg.relays,

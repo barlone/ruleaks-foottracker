@@ -14,7 +14,7 @@ import {
 import { cancelDriveLinkAttach, driveLinkAttachJob, startDriveLinkAttach, startWorkerAttach } from '../archive/attach.ts';
 import { WorkerFilesError } from '../worker-files.ts';
 import { playerToken, playerUrl } from '../archive/player.ts';
-import { missingCode, openRecordFile, type RecordFile } from '../archive/recordFile.ts';
+import { missingCode, openRecordFile, workerGone, type RecordFile } from '../archive/recordFile.ts';
 import { VerifyBusy, cancelWaczVerify, startWaczVerify, waczVerifyJob } from '../archive/verify.ts';
 import { WaczPdfBusy, WaczPdfRunning, cancelWaczPdf, startWaczPdf, waczPdfJob } from '../archive/waczPdf.ts';
 import { WaczRefused, rangeSource, readWaczMeta } from '../archive/wacz.ts';
@@ -290,6 +290,8 @@ export const siteArchiveRouter = router({
           throw new TRPCError({ code: e.code === 'FAILED' ? 'BAD_GATEWAY' : 'NOT_FOUND', message: e.message, cause: e });
         }
         if (e instanceof DriveError) throw new TRPCError({ code: 'NOT_FOUND', message: 'ARCHIVE_FILE_GONE', cause: e });
+        // Воркер ушёл со связи или файл в его папке сменили, пока шло чтение, — обычное дело, а не ошибка сервера.
+        if (e instanceof WorkerFilesError) throw new TRPCError({ code: workerGone(e.code) ? 'NOT_FOUND' : 'BAD_GATEWAY', message: e.code, cause: e });
         throw e;
       }
     })),

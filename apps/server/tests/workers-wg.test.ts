@@ -46,7 +46,7 @@ function setup() {
   const deps = { ...memoryStore(null), soloUserId: null, notifier: null, siteArchive: null, gateway: {} } as unknown as Deps;
   const app = Fastify();
   const synced: number[] = [];
-  registerWorkerApi(app, deps, [], { wg, peers: { sync: async () => void synced.push(Date.now()) } });
+  registerWorkerApi(app, deps, [], { wg, peers: { sync: async () => void synced.push(Date.now()), linger: () => () => {} } });
   registerGatewayProxy(app, deps, wg);
   return { deps, app, synced };
 }
@@ -103,6 +103,8 @@ test('invite carries relays, the wgw key and an entry key, but not the site addr
   assert.equal(inv.a, '10.78.0.1:8090');
   assert.match(inv.i, /^10\.78\.255\.\d+$/);
   assert.ok(inv.x * 1000 > Date.now());
+  assert.equal(inv.v, 2);
+  assert.match(inv.c, /^[A-Za-z0-9_-]{32}$/);
   // Открытый ключ входа — в пирах wgw.
   const entries = await deps.pairings.entries();
   assert.equal(entries.length, 1);
@@ -117,13 +119,17 @@ test('pair: only from the entry address of a live invite, once; then requests on
   const owner = (await deps.users.upsertByTgId({ tgId: '2', displayName: 'o' })).id;
   const inv = await invite(deps, owner);
   const key = wgKeyPair().publicKey;
-  const pair = (remoteAddress: string, wgPublicKey = key) => app.inject({
+  const pair = (remoteAddress: string, wgPublicKey = key, inviteCode = inv.c) => app.inject({
     method: 'POST', url: '/worker/v1/pair', remoteAddress,
-    payload: { name: 'w', platform: 'test', version: '0', wgPublicKey },
+    payload: { name: 'w', platform: 'test', version: '0', wgPublicKey, inviteCode },
   });
 
   assert.equal((await pair('10.78.1.1')).statusCode, 403);
   assert.equal((await pair('203.0.113.5')).statusCode, 403);
+  // С адреса ключа входа, но без кода из приглашения (на адресе ещё мог стоять прежний ключ): отказ, приглашение цело.
+  assert.equal((await pair(inv.i, key, 'x'.repeat(32))).statusCode, 403);
+  assert.equal((await app.inject({ method: 'POST', url: '/worker/v1/pair', remoteAddress: inv.i, payload: { name: 'w', platform: 'test', version: '0', wgPublicKey: key } })).statusCode, 400);
+  assert.equal((await deps.pairings.entries()).length, 1);
   const ok = await pair(inv.i);
   assert.equal(ok.statusCode, 200);
   const body = ok.json() as { workerId: string; secret: string; tunnel: { address: string; mtu: number }; relays: string[] };
@@ -148,7 +154,7 @@ test('pair: only from the entry address of a live invite, once; then requests on
 
   // Ключ действующего воркера второй раз не привязать.
   const again = await invite(deps, owner);
-  assert.equal((await pair(again.i)).statusCode, 409);
+  assert.equal((await pair(again.i, key, again.c)).statusCode, 409);
 });
 
 test('peers file: workers and live invites; a revoked worker stays a day; atomic rewrite only on change', async (t) => {
@@ -177,6 +183,15 @@ test('peers file: workers and live invites; a revoked worker stays a day; atomic
   assert.equal((await deps.workers.wgPeers(0)).length, 0);
   text = await readFile(file, 'utf8');
   for (const line of text.split('\n')) assert.match(line, /^(#.*|\[Peer\]|PublicKey = [A-Za-z0-9+/]{43}=|AllowedIPs = 10\.78\.\d+\.\d+\/32|)$/);
+  // Погашенное приглашение: его пир остаётся в файле, пока ответ на привязку не ушёл, и исчезает после отпускания.
+  const spent = await deps.pairings.consumeEntry(inv.i, inv.c);
+  assert.ok(spent);
+  const release = writer.linger({ publicKey: spent.entryKey, ip: inv.i }, 30_000);
+  await writer.sync();
+  assert.match(await readFile(file, 'utf8'), new RegExp(`AllowedIPs = ${inv.i.replace(/\./g, '\\.')}/32`));
+  release();
+  await writer.sync();
+  assert.doesNotMatch(await readFile(file, 'utf8'), new RegExp(`AllowedIPs = ${inv.i.replace(/\./g, '\\.')}/32`));
 });
 
 test('gateway proxy: active tunnel workers only, gateway methods only, token passed through', async () => {

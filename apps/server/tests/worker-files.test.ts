@@ -198,3 +198,12 @@ test('worker-files: отказы — чужой воркер, без files, пу
   await assert.rejects(wf.openWorkerFile(w, 'b.wacz', size, { start: 0, end: 9 }), { message: 'WORKER_FILE_CHANGED' });
   await assert.rejects(wf.openWorkerFile(w, 'b.wacz', size + 1), { message: 'WORKER_FILE_CHANGED' });
 });
+
+test('worker path and computer name go only to whoever attached the file', async () => {
+  const { hideWorkerPaths } = await import('../src/routers/dossiers.ts');
+  const file = { format: 'wacz', name: 'a.wacz', size: 1, sha256: 'a'.repeat(64), workerId: 'w', workerPath: 'Клиенты/Иванов/a.wacz', workerName: 'Дом' };
+  const items = [{ id: 'i', type: 'link', archives: [{ id: 'r', by: 'author', files: [file] }] }] as never;
+  assert.deepEqual(hideWorkerPaths(items, 'author'), items);
+  const seen = hideWorkerPaths(items, 'reader') as unknown as { archives: { files: Record<string, unknown>[] }[] }[];
+  assert.deepEqual(seen[0]!.archives[0]!.files[0], { format: 'wacz', name: 'a.wacz', size: 1, sha256: 'a'.repeat(64), workerId: 'w' });
+});

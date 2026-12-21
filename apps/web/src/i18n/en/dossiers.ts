@@ -469,7 +469,7 @@ const en: Record<string, string> = {
   'Файл отправлен — сервер проверяет его…': 'The file is sent — the server is checking it…',
   'wacz::Подпись': 'Signature',
   'на компьютере «{name}»': 'on the computer “{name}”',
-  'с воркером': 'with the worker',
+  'на компьютере того, кто подключил архив': "on the computer of whoever attached the archive",
   'Убрать архив из досье (файл останется в папке воркера)': 'Remove the archive from the dossier (the file stays in the worker folder)',
   'Из папки файлов воркера': 'From the worker file folder',
   'файл остаётся на компьютере с dsStalkerWorker; архив открывается, пока воркер на связи': 'the file stays on the computer running dsStalkerWorker; the archive opens while the worker is online',
@@ -492,6 +492,7 @@ const en: Record<string, string> = {
   'Воркер не отдал файл — подробности в журнале сервера': 'The worker did not return the file — see the server log for details',
   'Такой файл нельзя подключить из папки воркера: нужен файл .wacz с обычным именем': 'This file cannot be attached from the worker folder: a .wacz file with an ordinary name is needed',
   'Файл слишком большой: из папки воркера подключается WACZ до 16 ГБ': 'The file is too large: a WACZ up to 16 GB can be attached from the worker folder',
+  'PDF из этого файла не сделать: служба печатает WACZ не больше {max}': 'No PDF can be made from this file: the service prints WACZ files of at most {max}',
 };
 
 export default en;

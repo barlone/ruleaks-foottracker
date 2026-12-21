@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import type { WgPeer } from '../ports.ts';
 import type { Q } from './postgres/db.ts';
@@ -21,6 +21,8 @@ export interface Pairing {
 /** Ключ входа: открытый ключ и адрес-кандидаты в случайном порядке (берётся первый свободный). */
 export interface EntryRequest {
   key: string;
+  /** Одноразовый код привязки из приглашения; хранится его sha256. */
+  code: string;
   candidates: string[];
 }
 
@@ -28,6 +30,9 @@ export interface EntryRequest {
 export class EntriesExhausted extends Error {}
 
 const hash = (code: string) => createHash('sha256').update(code.toUpperCase().replace(/[^A-Z0-9]/g, '')).digest('hex');
+/** Хеш кода привязки приглашения: код — случайные байты, сравнивается как есть (hash выше — для кода, набираемого руками). */
+const inviteHash = (code: string) => createHash('sha256').update(code).digest('hex');
+const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export class WorkerPairings {
   private map = new Map<string, Pairing & { expires: number }>();
@@ -38,7 +43,7 @@ export class WorkerPairings {
     for (const [k, p] of this.entriesMap) if (p.expires <= now) this.entriesMap.delete(k);
   }
 
-  private entriesMap = new Map<string, Pairing & { expires: number; key: string }>();
+  private entriesMap = new Map<string, Pairing & { expires: number; key: string; codeHash: string }>();
 
   private drop(p: Pairing) {
     for (const [k, old] of this.map) if (old.createdBy === p.createdBy && old.ownerId === p.ownerId) this.map.delete(k);
@@ -62,17 +67,17 @@ export class WorkerPairings {
     const ip = e.candidates.find((c) => !this.entriesMap.has(c));
     if (!ip) throw new EntriesExhausted();
     const expires = Date.now() + PAIRING_TTL_MS;
-    this.entriesMap.set(ip, { ...p, expires, key: e.key });
+    this.entriesMap.set(ip, { ...p, expires, key: e.key, codeHash: inviteHash(e.code) });
     return { ip, expiresAt: new Date(expires).toISOString() };
   }
 
   /** Гасит приглашение по адресу ключа входа; null — нет или истекло. */
-  async consumeEntry(ip: string): Promise<Pairing | null> {
+  async consumeEntry(ip: string, code: string): Promise<(Pairing & { entryKey: string }) | null> {
     this.sweep();
     const p = this.entriesMap.get(ip);
-    if (!p) return null;
+    if (!p || !sameHash(p.codeHash, inviteHash(code))) return null;
     this.entriesMap.delete(ip);
-    return { ownerId: p.ownerId, createdBy: p.createdBy };
+    return { ownerId: p.ownerId, createdBy: p.createdBy, entryKey: p.key };
   }
 
   /** Пиры wgw для действующих приглашений. */
@@ -106,7 +111,7 @@ export class PgWorkerPairings {
       `INSERT INTO worker_pairings (created_by, shared, code_hash, expires_at)
        VALUES ($1, $2, $3, clock_timestamp() + $4 * interval '1 millisecond')
        ON CONFLICT (created_by, shared) DO UPDATE
-         SET code_hash = excluded.code_hash, expires_at = excluded.expires_at
+         SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, entry_key = NULL, entry_ip = NULL
        RETURNING expires_at`, [p.createdBy, p.ownerId === null, hash(code), PAIRING_TTL_MS]);
     return { code, expiresAt: rows[0]!.expires_at.toISOString() };
   }
@@ -136,7 +141,7 @@ export class PgWorkerPairings {
            ON CONFLICT (created_by, shared) DO UPDATE
              SET code_hash = excluded.code_hash, expires_at = excluded.expires_at,
                  entry_key = excluded.entry_key, entry_ip = excluded.entry_ip
-           RETURNING expires_at`, [p.createdBy, p.ownerId === null, createHash('sha256').update(e.key).digest('hex'), PAIRING_TTL_MS, e.key, ip]);
+           RETURNING expires_at`, [p.createdBy, p.ownerId === null, inviteHash(e.code), PAIRING_TTL_MS, e.key, ip]);
         return { ip, expiresAt: rows[0]!.expires_at.toISOString() };
       } catch (err) {
         if ((err as { code?: string }).code !== '23505' || attempt === 2) throw err;
@@ -145,12 +150,12 @@ export class PgWorkerPairings {
     throw new EntriesExhausted();
   }
 
-  async consumeEntry(ip: string): Promise<Pairing | null> {
-    const { rows } = await this.db.query<{ created_by: string; shared: boolean }>(
-      `DELETE FROM worker_pairings WHERE entry_ip = $1::inet AND expires_at > clock_timestamp()
-       RETURNING created_by, shared`, [ip]).catch(() => ({ rows: [] }));
+  async consumeEntry(ip: string, code: string): Promise<(Pairing & { entryKey: string }) | null> {
+    const { rows } = await this.db.query<{ created_by: string; shared: boolean; entry_key: string }>(
+      `DELETE FROM worker_pairings WHERE entry_ip = $1::inet AND code_hash = $2 AND expires_at > clock_timestamp()
+       RETURNING created_by, shared, entry_key`, [ip, inviteHash(code)]).catch(() => ({ rows: [] }));
     const p = rows[0];
-    return p ? { createdBy: p.created_by, ownerId: p.shared ? null : p.created_by } : null;
+    return p ? { createdBy: p.created_by, ownerId: p.shared ? null : p.created_by, entryKey: p.entry_key } : null;
   }
 
   async entries(): Promise<WgPeer[]> {

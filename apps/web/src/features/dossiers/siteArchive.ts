@@ -182,6 +182,9 @@ export function useWaczAttachJob(id: string | null): WaczAttachView | null {
   const data = trpc.siteArchive.attachJob.useQuery({ id: id ?? '' }, {
     enabled: !!id,
     refetchInterval: (q) => (q.state.data?.state === 'running' || q.state.data === undefined ? 1000 : false),
+    // И в фоновой вкладке: сервер помнит законченное задание 10 минут, а без опроса вкладка, вернувшись позже,
+    // получила бы «задания нет» и сочла бы законченное потерянным.
+    refetchIntervalInBackground: true,
   }).data;
   if (!id || data === undefined) return null;
   return data ?? { id, state: 'failed', bytes: 0, total: null, error: JOB_LOST, archiveId: null };
@@ -202,6 +205,9 @@ export function useWaczVerify(target: { dossierId: string; itemId: string; archi
   const job = trpc.siteArchive.waczVerifyJob.useQuery({ id: id ?? '' }, {
     enabled: !!id && first?.state === 'running',
     refetchInterval: (q) => (q.state.data?.state === 'running' || q.state.data === undefined ? 1000 : false),
+    // И в фоновой вкладке: сервер помнит законченное задание 10 минут, а без опроса вкладка, вернувшись позже,
+    // получила бы «задания нет» и сочла бы законченное потерянным.
+    refetchIntervalInBackground: true,
   }).data;
   const known = useLastView(id, job, first);
   const view: WaczVerifyView | null = !id ? null
@@ -255,6 +261,9 @@ export function useWaczPdf(target: { dossierId: string; itemId: string; archiveI
   const job = trpc.siteArchive.waczPdfJob.useQuery({ id: id ?? '' }, {
     enabled: !!id,
     refetchInterval: (q) => (waczPdfActive(q.state.data) || q.state.data === undefined ? 1000 : false),
+    // И в фоновой вкладке: сервер помнит законченное задание 10 минут, а без опроса вкладка, вернувшись позже,
+    // получила бы «задания нет» и сочла бы законченное потерянным.
+    refetchIntervalInBackground: true,
   }).data;
   const known = useLastView(id, job, first);
   const view: WaczPdfView | null = !id ? null

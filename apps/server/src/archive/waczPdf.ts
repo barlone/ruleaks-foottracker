@@ -6,7 +6,8 @@ import { can } from '../authz.ts';
 import { DriveError, SiteArchiveError, StoreRefused, WaczPdfRefused, type Deps } from '../ports.ts';
 import { DriveLinkError } from './driveLink.ts';
 import { ARCHIVE_MIME, archiveFileName } from './names.ts';
-import { openRecordFile, type RecordFile } from './recordFile.ts';
+import { missingCode, openRecordFile, type RecordFile } from './recordFile.ts';
+import { WorkerFilesError } from '../worker-files.ts';
 import { SaveFailed, addRecordFile, saveErrorCode } from './save.ts';
 import { StoreOff, dropStored, storeEnabled, storeFiles } from './store.ts';
 
@@ -77,6 +78,7 @@ function errorCode(e: unknown, signal: AbortSignal): string {
   }
   if (e instanceof SiteArchiveError) return e.code === 'PARSE' || e.code === 'HTTP' ? 'ARCHIVE_FAILED' : 'ARCHIVE_UNAVAILABLE';
   if (e instanceof DriveLinkError) return e.message;
+  if (e instanceof WorkerFilesError) return e.code;
   if (e instanceof DriveError && (e.code === 'NOT_FOUND' || e.code === 'CHANGED')) return 'ARCHIVE_FILE_GONE';
   // Файл хранилища сервера удалили, пока он читался.
   if ((e as NodeJS.ErrnoException | null)?.code === 'ENOENT') return 'ARCHIVE_FILE_GONE';
@@ -120,7 +122,8 @@ async function source(deps: Deps, o: WaczPdfOrder): Promise<{ record: LinkArchiv
   if (!record) throw new SaveFailed('ARCHIVE_RECORD_GONE');
   if (record.files.some((f) => f.format === 'pdf')) throw new SaveFailed('WACZ_PDF_EXISTS');
   const wacz = await openRecordFile(deps, record, { dossierId: d.id, itemId: o.itemId }, 'wacz');
-  if (typeof wacz === 'string') throw new SaveFailed('ARCHIVE_FILE_GONE');
+  // Воркер не на связи — не «файла нет»: код по причине.
+  if (typeof wacz === 'string') throw new SaveFailed(missingCode(wacz));
   return { record, wacz };
 }
 
@@ -134,11 +137,18 @@ async function print(deps: Deps, o: WaczPdfOrder, job: PdfJob) {
     signal.throwIfAborted();
     job.state = 'running';
     const { record, wacz } = await source(deps, o);
+    // Отменили, пока читались права и запись: файл не открывать.
+    signal.throwIfAborted();
     const url = record.pageUrl ?? record.url;
     if (!url) throw new SaveFailed('WACZ_PDF_NO_PAGE');
     const { pdf, pages } = await archiver.waczPdf(
       { size: wacz.size, open: () => wacz.open() }, { url, ts: cdxTimestamp(record.at), layout: o.layout }, signal,
-    );
+    ).catch((e: unknown) => {
+      // Чтение WACZ с Диска автора записи: любой отказ Диска здесь — «файла нет», а не беда с Диском заказавшего
+      // (DRIVE_NOT_CONNECTED / DRIVE_REVOKED говорят про «ваш Диск» и относятся только к сохранению PDF ниже).
+      if (e instanceof DriveError && !signal.aborted) throw new SaveFailed('ARCHIVE_FILE_GONE');
+      throw e;
+    });
     signal.throwIfAborted();
     job.state = 'saving';
     job.pages = pages || null;

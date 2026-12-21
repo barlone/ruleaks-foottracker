@@ -65,6 +65,8 @@ function call(w: WorkerRecord, method: 'GET' | 'HEAD', path: string, query: Reco
   const url = new URL(`${workerFilesNet.base(w)}/files/v1${path}`);
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
   return new Promise((resolve, reject) => {
+    // Уже отменено: событие abort больше не придёт, запрос не отправлять.
+    if (o.signal?.aborted) return reject(new WorkerFilesError('WORKER_FILES_FAILED', 'отменено'));
     const req = request(url, {
       method, agent, headers: o.range ? { Range: `bytes=${o.range.start}-${o.range.end}` } : {},
     });
@@ -76,7 +78,8 @@ function call(w: WorkerRecord, method: 'GET' | 'HEAD', path: string, query: Reco
       reject(e instanceof WorkerFilesError ? e : new WorkerFilesError('WORKER_OFFLINE', (e as NodeJS.ErrnoException).code ?? 'сеть'));
     });
     req.on('response', (res) => {
-      o.signal?.removeEventListener('abort', abort);
+      // Отмена действует и на чтение тела: слушатель снимается, когда ответ закрыт.
+      res.once('close', () => o.signal?.removeEventListener('abort', abort));
       // Дальше — тело: обрыв по паузе между кусками.
       req.setTimeout(BODY_IDLE_MS, () => req.destroy(new WorkerFilesError('WORKER_OFFLINE', 'тело оборвалось')));
       resolve(res);
@@ -209,13 +212,26 @@ export async function locateRecordFile(deps: Deps, owner: string, f: { workerId:
   const key = `${f.workerId}\0${f.workerPath}\0${f.sha256}`;
   const hit = verified.get(key);
   if (hit && Date.now() - hit.at < VERIFIED_MS) return { worker, path: hit.path };
+  // Плеер шлёт десятки запросов Range разом: проверка одного файла — одна на всех, иначе воркер считал бы хеш
+  // многогигабайтного файла столько раз, сколько пришло запросов.
+  let checking = locating.get(key);
+  if (!checking) {
+    checking = locate(worker, key, hit?.path, f).finally(() => locating.delete(key));
+    locating.set(key, checking);
+  }
+  return { worker, path: await checking };
+}
+
+const locating = new Map<string, Promise<string>>();
+
+async function locate(worker: WorkerRecord, key: string, known: string | undefined, f: { workerPath: string; size: number; sha256: string }): Promise<string> {
   let changed = false;
-  for (const path of new Set([hit?.path, f.workerPath].filter((p): p is string => !!p))) {
+  for (const path of new Set([known, f.workerPath].filter((p): p is string => !!p))) {
     try {
       const st = await statFile(worker, path, true);
       if (st.size === f.size && st.sha256 === f.sha256) {
         remember(key, path);
-        return { worker, path };
+        return path;
       }
       changed = true;
     } catch (e) {
@@ -225,7 +241,7 @@ export async function locateRecordFile(deps: Deps, owner: string, f: { workerId:
   const moved = await findFile(worker, f.size, f.sha256);
   if (!moved) throw new WorkerFilesError(changed ? 'WORKER_FILE_CHANGED' : 'WORKER_FILE_NOT_FOUND');
   remember(key, moved);
-  return { worker, path: moved };
+  return moved;
 }
 
 function remember(key: string, path: string) {

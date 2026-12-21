@@ -2,6 +2,9 @@
 [Unit]
 Description=d.s. Stalker: apply wgw worker peers
 After=wg-quick@wgw.service
+# Без предела частоты запусков: каждое приглашение меняет файл, а шесть запусков за 10 секунд (предел systemd по
+# умолчанию) перевели бы и этот юнит, и следящий .path в failed — пиры перестали бы применяться без единого сигнала.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

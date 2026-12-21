@@ -732,12 +732,18 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   `listen` every 15 s until `wgw` exists); `workerOf` requires `request.socket.remoteAddress === workers.tunnel_ip`
   (and refuses tunnel workers over https). `workers.pair` returns `{ kind: 'invite', invite }` instead of
   `{ kind: 'code', code }`: `dsw1.` + base64url JSON with relays, the wgw key, the API address and a one-time entry
-  private key (`workers-wg.ts` `Invite`; Node makes X25519 keys itself). `pair` over the tunnel is recognised by the
+  private key (`workers-wg.ts` `Invite`; Node makes X25519 keys itself) plus, since invite `v` 2, a one-time pairing
+  code `c` that the worker must send to `pair` as `inviteCode` (sha256 in `worker_pairings.code_hash`): the site knows
+  an invite by its entry address, and the kernel may still map that address to the key of an earlier invite until the
+  root unit applies the peers file. A worker older than 0.4.1 refuses a `v` 2 invite («обновите dsStalkerWorker»). `pair` over the tunnel is recognised by the
   entry address (`pairings.consumeEntry`), takes `wgPublicKey`, assigns a random `tunnel_ip` (Conflict
   `TUNNEL_IP` → retry, `WG_KEY` → 409) and answers `tunnel` + `relays`; `hello` adds `relays`. Peers: `WgPeersWriter`
   writes `[workers] wg-peers-file` (workers + revoked ones for 24 h + live entry keys) atomically on change and every
   minute; root `dsstalker-wgw-sync` (`.path` unit) validates every line and runs `wg syncconf`. The entry peer is
-  dropped 2 s after the `pair` answer (the answer travels through it). Gateway proxy `GET /worker/v1/gw/<method>`:
+  held in the file from `consumeEntry` until 2 s after the `pair` answer (`WgPeersWriter.linger` — the answer travels
+  through it, and any other rewrite of the file in between must not drop it). The sync unit has no start limit
+  (`StartLimitIntervalSec=0`) and repeats until the file stops changing — systemd ignores a change that lands while
+  the unit runs. Gateway proxy `GET /worker/v1/gw/<method>`:
   only `/ruleaks/v1/*` and `/tgcmnts/v1/*`, only from an active tunnel worker, token passed as is; `gatewayUrl` in
   `context` points to it unless `[workers] gateway-url` is set (https only, checked in `validate`) — then workers call
   the public gateway directly, bypassing the relay. Migration `20261220120000_workers-wireguard`. Tests: `tests/workers-wg.test.ts`, PG part in
@@ -750,7 +756,8 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   worker's owner only (`fileWorker`: own, has `files`, online); reading an attached file — any dossier reader while
   that worker is online. Used by «Подключить готовый WACZ» → «Из папки файлов воркера» (`attachWorkerFile`,
   `startWorkerAttach`, `LinkArchive.storage = 'worker'`, file `workerId` / `workerPath` / `workerName`;
-  `openRecordFile` → `locateRecordFile`). Error codes `WORKER_*` (texts in `lib/errors.ts`). Tests:
+  `openRecordFile` → `locateRecordFile`). `workerPath` / `workerName` go only to whoever attached the file
+  (`hideWorkerPaths` in `withRole` — folder names on someone's PC are not for every reader). Error codes `WORKER_*` (texts in `lib/errors.ts`). Tests:
   `tests/worker-files.test.ts`.
 
 ### Site archives
@@ -814,9 +821,11 @@ dialog, `WaczAttachForm`; server `archive/attach.ts`, editors with active access
 file shared «by link» (`parsePublicDriveLink`; `siteArchive.attachDriveLink` / `attachJob` / `attachCancel` — an
 in-memory job downloads it once to check it and take size + sha256; `storage = 'drive-link'`, `publicDriveId`, the
 file stays there and is read keyless by `archive/driveLink.ts`, hosts limited to Google's; its 60 s timeout is for
-the response headers and for each next chunk of the body, never for the whole file); the dsStalkerWorker
-source is a disabled «не реализовано» row. Both are checked by `archive/wacz.ts` (`inspectWacz`: ZIP central
-directory, `datapackage.json`, WARC entries; `WACZ_NOT_WACZ`), capped by `WACZ_ATTACH_MAX_BYTES` (1 GiB), and
+the response headers and for each next chunk of the body, never for the whole file); or a file in the folder of the
+user's own WireGuard worker («Из папки файлов воркера» — see «Worker file folder» under «Long tasks»: not copied, read
+over the tunnel, up to `WORKER_WACZ_MAX_BYTES` = 16 GiB; no PDF from one over 1 GiB — the print service's limit).
+All are checked by `archive/wacz.ts` (`inspectWacz`: ZIP central
+directory, `datapackage.json`, WARC entries; `WACZ_NOT_WACZ`), the first two capped by `WACZ_ATTACH_MAX_BYTES` (1 GiB), and
 recorded with `attachRecord` (`archive/save.ts`); `LinkArchive.origin` marks them, `pageUrl` (the WACZ's
 `mainPageURL`) is where the player starts. nginx `/user-files/` needs `client_max_body_size` ≥ 1 GiB for it; Cloudflare in front still refuses bodies over 100 MB (plan
 limit) — the page then shows `WACZ_PROXY_SIZE` (attach such a file by a Drive link).

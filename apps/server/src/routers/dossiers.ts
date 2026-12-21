@@ -38,8 +38,23 @@ async function load(ctx: Ctx, id: string, action: Action): Promise<Dossier> {
 /** Кому ещё открыто досье, видит только владелец — как в расследованиях и списках. */
 const withRole = (ctx: Ctx, d: Dossier) => {
   const role = roleOf(ctx.user!.id, d)!;
-  return { ...d, shares: role === 'owner' ? d.shares : [], role };
+  return { ...d, items: hideWorkerPaths(d.items, ctx.user!.id), shares: role === 'owner' ? d.shares : [], role };
 };
+
+/**
+ * Архив, подключённый из папки воркера: путь к файлу на чужом компьютере и имя этого компьютера видит только тот,
+ * кто подключил (имена папок — «Клиенты/Иванов…» — не для всех читателей досье). Сам путь нужен лишь серверу
+ * (archive/recordFile.ts читает его из базы); запись архивов клиент не пишет, так что срезанное не пропадёт.
+ */
+export function hideWorkerPaths(items: Dossier['items'], userId: string): Dossier['items'] {
+  return items.map((i) => {
+    if (i.type !== 'link' || !i.archives?.some((a) => a.by !== userId && a.files.some((f) => f.workerPath || f.workerName))) return i;
+    return {
+      ...i,
+      archives: i.archives.map((a) => (a.by === userId ? a : { ...a, files: a.files.map(({ workerPath: _path, workerName: _name, ...f }) => f) })),
+    };
+  });
+}
 
 /**
  * Новые элементы досье: id, позиция за последней, время. Дубликаты (itemIdentity) имеющихся в досье или элементов

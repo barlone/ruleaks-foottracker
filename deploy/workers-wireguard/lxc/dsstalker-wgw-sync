@@ -27,6 +27,10 @@ fi
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 chmod 600 "$out"
+
+# Один проход: проверить файл и применить. Пока шёл проход, сайт мог заменить файл ещё раз, а systemd за работающим
+# юнитом новое изменение не замечает — поэтому проходы повторяются, пока файл не останется тем же (ниже).
+apply() {
 printf '[Interface]\nPrivateKey = %s\nListenPort = %s\n' "$(cat "$KEY")" "$PORT" > "$out"
 
 peers=0
@@ -52,3 +56,10 @@ done < "$PEERS"
 
 wg syncconf "$IFACE" "$out"
 echo "$IFACE: применено пиров: $peers"
+}
+
+for _ in 1 2 3 4 5; do
+    before=$(sha256sum < "$PEERS")
+    apply
+    [ "$(sha256sum < "$PEERS" 2>/dev/null)" = "$before" ] && break
+done

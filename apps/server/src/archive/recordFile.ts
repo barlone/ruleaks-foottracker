@@ -22,11 +22,23 @@ const WORKER_TEXT: Partial<Record<WorkerFilesCode, string>> = {
   WORKER_NO_DIR: 'Архив — в папке воркера, а папки сейчас нет (диск не подключён или папку сменили)',
   WORKER_FILE_NOT_FOUND: 'Файла архива нет в папке воркера: его удалили или убрали из папки',
   WORKER_FILE_CHANGED: 'Файл архива в папке воркера изменён — он не совпадает с подключённым',
+  WORKER_FILES_BUSY: 'Воркер занят другими файлами — откройте архив чуть позже',
+  WORKER_FILES_FAILED: 'Воркер не отдал файл архива — повторите позже',
 };
+
+/** Файла на воркере нет (а не «воркер сейчас не отвечает») — для кода ответа: 404 против 502. */
+export const workerGone = (code: WorkerFilesCode) =>
+  code === 'WORKER_NOT_FOUND' || code === 'WORKER_FILE_NOT_FOUND' || code === 'WORKER_FILE_CHANGED' || code === 'WORKER_NO_DIR';
 
 /** Код ошибки (для tRPC) по тексту «файла нет» из openRecordFile. */
 export function missingCode(text: string): string {
   return Object.entries(WORKER_TEXT).find(([, t]) => t === text)?.[0] ?? 'ARCHIVE_FILE_GONE';
+}
+
+/** Код HTTP по тексту «файла нет»: воркер сейчас не отвечает — 503 (повторить позже), иначе 404. */
+export function missingStatus(text: string): 404 | 503 {
+  const code = missingCode(text);
+  return code.startsWith('WORKER_') && !workerGone(code as WorkerFilesCode) ? 503 : 404;
 }
 
 /** Файл записи в формате format; строка — почему его нет (текст для читателя). */

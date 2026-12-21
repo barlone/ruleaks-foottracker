@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { appConfig } from '../config.ts';
@@ -89,9 +90,10 @@ export const workersRouter = router({
     const wg = appConfig.workers.wg;
     if (!wg) return { kind: 'code' as const, ...await ctx.deps.pairings.create(p) };
     const entry = wgKeyPair();
+    const code = randomBytes(24).toString('base64url');
     let made: { ip: string; expiresAt: string };
     try {
-      made = await ctx.deps.pairings.createEntry(p, { key: entry.publicKey, candidates: entryCandidates(wg) });
+      made = await ctx.deps.pairings.createEntry(p, { key: entry.publicKey, code, candidates: entryCandidates(wg) });
     } catch (e) {
       if (e instanceof EntriesExhausted) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'TOO_MANY_INVITES' });
       throw e;
@@ -99,8 +101,8 @@ export const workersRouter = router({
     // Пир ключа входа должен быть в wgw раньше, чем воркер постучится.
     await peersChanged();
     const invite = encodeInvite({
-      v: 1, n: siteName(), r: wg.relays, k: wg.publicKey, a: `${wg.siteAddress}:${wg.apiPort}`,
-      e: entry.privateKey, i: made.ip, x: Math.floor(Date.parse(made.expiresAt) / 1000), s: input.shared, m: WORKER_MTU,
+      v: 2, n: siteName(), r: wg.relays, k: wg.publicKey, a: `${wg.siteAddress}:${wg.apiPort}`,
+      e: entry.privateKey, i: made.ip, x: Math.floor(Date.parse(made.expiresAt) / 1000), s: input.shared, m: WORKER_MTU, c: code,
     });
     return { kind: 'invite' as const, invite, expiresAt: made.expiresAt };
   }),

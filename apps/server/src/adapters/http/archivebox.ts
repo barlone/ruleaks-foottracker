@@ -133,6 +133,7 @@ export class HttpSiteArchiver implements SiteArchiver {
     // Сорвалось чтение самого файла (удалён из хранилища, отказ Диска) — это не недоступность службы.
     let broken: Error | null = null;
     source.once('error', (e: Error) => { broken = e; });
+    const destroySource = () => (source as Partial<Readable>).destroy?.();
     const body = Readable.toWeb(Readable.from(source)) as ReadableStream<Uint8Array>;
     const failed = (e: unknown, what: string) => {
       const err = e as Error;
@@ -151,8 +152,13 @@ export class HttpSiteArchiver implements SiteArchiver {
         redirect: 'manual',
       } as RequestInit & { duplex: 'half' });
     } catch (e) {
+      // fetch мог не начать читать тело (служба не отвечает, уже отменено) — тогда поток файла никто не закроет:
+      // остался бы открытый файл хранилища или соединение с Диском.
+      destroySource();
       throw failed(e, 'POST ruleaks/wacz-pdf');
     }
+    // Служба ответила, не дочитав тело (отказ по размеру, старая версия): остаток файла уже не нужен.
+    if (!res.ok) destroySource();
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel();
       throw new SiteArchiveError('AUTH', `ruleaks/wacz-pdf: ${res.status} — служба не приняла [site-archive] api-key`);
@@ -180,7 +186,19 @@ export class HttpSiteArchiver implements SiteArchiver {
       await res.body?.cancel();
       throw new WaczPdfRefused('FAILED', `ruleaks/wacz-pdf: PDF ${declared} байт — больше ${WACZ_PDF_MAX_BYTES}`);
     }
-    const pdf = Buffer.from(await res.arrayBuffer().catch((e: unknown) => { throw failed(e, 'ruleaks/wacz-pdf: ответ'); }));
+    // Без Content-Length (chunked) размер заранее не известен — предел считается по ходу чтения.
+    const chunks: Buffer[] = [];
+    let got = 0;
+    try {
+      for await (const chunk of res.body ?? []) {
+        got += chunk.byteLength;
+        if (got > WACZ_PDF_MAX_BYTES) throw new WaczPdfRefused('FAILED', `ruleaks/wacz-pdf: PDF больше ${WACZ_PDF_MAX_BYTES} байт`);
+        chunks.push(Buffer.from(chunk));
+      }
+    } catch (e) {
+      throw e instanceof WaczPdfRefused ? e : failed(e, 'ruleaks/wacz-pdf: ответ');
+    }
+    const pdf = Buffer.concat(chunks);
     if (pdf.length > WACZ_PDF_MAX_BYTES || pdf.subarray(0, 5).toString('latin1') !== '%PDF-') {
       throw new WaczPdfRefused('FAILED', `ruleaks/wacz-pdf: ответ не PDF (${pdf.length} байт)`);
     }

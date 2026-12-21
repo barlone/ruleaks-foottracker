@@ -1,5 +1,6 @@
 import { newId, type WaczVerifyView } from '@ft/shared';
 import { DriveError } from '../ports.ts';
+import { WorkerFilesError } from '../worker-files.ts';
 import { DriveLinkError } from './driveLink.ts';
 import type { RecordFile } from './recordFile.ts';
 import { WaczRefused, rangeSource, verifyWaczResources } from './wacz.ts';
@@ -42,6 +43,7 @@ function errorCode(e: unknown, signal: AbortSignal): string {
   if (signal.aborted) return 'ARCHIVE_CANCELLED';
   if (e instanceof WaczRefused || e instanceof DriveLinkError) return e.message;
   if (e instanceof DriveError) return 'ARCHIVE_FILE_GONE';
+  if (e instanceof WorkerFilesError) return e.code;
   return 'WACZ_VERIFY_FAILED';
 }
 

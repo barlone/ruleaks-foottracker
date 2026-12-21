@@ -1,6 +1,6 @@
 import Fastify, { LogController, type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import type { WorkersWg } from '@ft/config';
-import { alert } from './alerting.ts';
+import { alert, errorLine } from './alerting.ts';
 import { appConfig } from './config.ts';
 import type { Deps, WorkerRecord } from './ports.ts';
 import { closeHttp } from './shutdown.ts';
@@ -89,6 +89,12 @@ export function startWorkerListener(deps: Deps, steps: readonly StepHandler[], w
   void peers.start().catch((e: Error) => {
     logger.error(`wgw: файл пиров не записан: ${e.message}`);
     alert('workers:peers', `Файл пиров wgw не записан: ${e.message}`);
+  });
+  // Как у основного приложения: 5xx маршрутов воркеров — наши ошибки, о них оповещение (ключ — шаблон маршрута).
+  app.addHook('onError', async (req, _reply, error) => {
+    if ((error.statusCode ?? 500) < 500) return;
+    const route = req.routeOptions?.url ?? '?';
+    alert(`http:${route}`, `Ошибка маршрута ${route}: ${errorLine(error)}`);
   });
   registerWorkerApi(app, deps, steps, { wg, peers });
   registerGatewayProxy(app, deps, wg);

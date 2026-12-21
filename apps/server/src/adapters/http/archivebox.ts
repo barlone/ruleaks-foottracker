@@ -179,7 +179,8 @@ export class HttpSiteArchiver implements SiteArchiver {
       } catch {
         // не JSON — прокси или сбой самой службы
       }
-      throw new WaczPdfRefused(WACZ_PDF_CODES[code] ?? 'FAILED', `ruleaks/wacz-pdf: ${res.status} ${code} ${detail}`.trim());
+      // Служба может повторить в detail адрес страницы (ссылка из досье) — в журнал он не идёт.
+      throw new WaczPdfRefused(WACZ_PDF_CODES[code] ?? 'FAILED', `ruleaks/wacz-pdf: ${res.status} ${code} ${detail.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<адрес>')}`.trim());
     }
     const declared = Number(res.headers.get('content-length') ?? 0);
     if (declared > WACZ_PDF_MAX_BYTES) {

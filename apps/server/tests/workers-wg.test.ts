@@ -82,6 +82,17 @@ test('config: [workers] gateway-url sends wireguard workers to the gateway direc
   }
 });
 
+test('config: the tunnel subnet must be private and a relay port real', async () => {
+  const { loadConfig, ConfigError } = await import('@ft/config');
+  const load = (name: string, value: string) => {
+    process.env[name] = value;
+    try { return loadConfig(); } finally { delete process.env[name]; }
+  };
+  for (const ok of ['10.78.0.0/16', '172.20.0.0/16', '192.168.0.0/16', '100.64.0.0/16']) assert.ok(load('FT_WORKERS_WG_SUBNET', ok), ok);
+  for (const bad of ['0.0.0.0/16', '8.8.0.0/16', '127.0.0.0/16', '172.32.0.0/16', '224.0.0.0/16']) assert.throws(() => load('FT_WORKERS_WG_SUBNET', bad), ConfigError, bad);
+  assert.throws(() => load('FT_WORKERS_RELAYS', 'relay.example.net:0'), ConfigError);
+});
+
 test('generated keys are a real X25519 pair in wg format', () => {
   const a = wgKeyPair();
   const b = wgKeyPair();

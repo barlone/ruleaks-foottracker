@@ -547,7 +547,16 @@ function workersConfig(c: Raw): AppConfig['workers'] {
 /** Открытый ключ WireGuard: 32 байта в base64. */
 export const isWgKey = (s: string) => /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(s);
 /** Ретранслятор: имя или IPv4 и порт UDP. */
-const isRelay = (s: string) => /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?:\d{1,5}$/i.test(s) && Number(s.split(':')[1]) <= 65535;
+const isRelay = (s: string) => /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?:\d{1,5}$/i.test(s) && Number(s.split(':')[1]) >= 1 && Number(s.split(':')[1]) <= 65535;
+
+/**
+ * Подсеть туннеля воркеров (первые два октета) — только из частных диапазонов: 10/8, 172.16/12, 192.168/16 и
+ * 100.64/10. С чужой подсетью сайт увёл бы в туннель маршруты к настоящим адресам, а 0.x и 224+ не адреса узлов.
+ */
+const isPrivatePrefix = (prefix: string) => {
+  const [a, b] = prefix.split('.').map(Number) as [number, number];
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+};
 
 function db(d: RawDb): DbConfig {
   return {
@@ -880,7 +889,7 @@ function validate(cfg: AppConfig) {
   }
   const wg = cfg.workers.wg;
   if (cfg.workers.enabled && wg) {
-    if (!wg.prefix || wg.prefix.startsWith('127.')) missing.push('[workers] wg-subnet (подсеть /16 вида 10.78.0.0/16)');
+    if (!wg.prefix || !isPrivatePrefix(wg.prefix)) missing.push('[workers] wg-subnet (частная подсеть /16 вида 10.78.0.0/16)');
     if (!isWgKey(wg.publicKey)) missing.push('[workers] wg-public-key (содержимое /etc/wireguard/wgw.pub)');
     if (!wg.relays.length || !wg.relays.every(isRelay)) missing.push('[workers] relays (адрес:порт ретранслятора, через запятую)');
     if (wg.peersFile && !isAbsolute(wg.peersFile)) missing.push('[workers] wg-peers-file (абсолютный путь)');

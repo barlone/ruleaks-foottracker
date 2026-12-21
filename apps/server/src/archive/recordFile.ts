@@ -12,6 +12,8 @@ import { WorkerFilesError, locateRecordFile, openWorkerFile, type WorkerFilesCod
 export interface RecordFile {
   size: number;
   sha256: string;
+  /** Файл лежит у чужих и может смениться на другой того же размера (ссылка Диска): sha256 записи — не этого чтения. */
+  mutable?: boolean;
   open(range?: ByteRange): Promise<NodeJS.ReadableStream>;
 }
 
@@ -54,7 +56,7 @@ export async function openRecordFile(
   if (file.publicDriveId) {
     // Подключённый по общедоступной ссылке чужой Диск: размер сверяет openPublicDrive.
     const ref = { id: file.publicDriveId, resourceKey: file.publicDriveKey ?? null };
-    return { size: file.size, sha256: file.sha256, open: (r) => openPublicDrive(ref, file.size, r) };
+    return { size: file.size, sha256: file.sha256, mutable: true, open: (r) => openPublicDrive(ref, file.size, r) };
   }
   if (file.workerId && file.workerPath) {
     let found;

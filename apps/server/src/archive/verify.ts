@@ -52,7 +52,8 @@ export function startWaczVerify(userId: string, archiveId: string, file: RecordF
   sweep();
   const key = `${archiveId}:${file.sha256}`;
   const base = { id: newId(), bytes: 0, total: 0, error: null, files: [], userId, ctrl: new AbortController(), finishedAt: null };
-  const known = done.get(key);
+  // Файл по ссылке чужого Диска могли заменить после прошлой проверки — её ответ не переиспользуется.
+  const known = file.mutable ? undefined : done.get(key);
   if (known) {
     const job: VerifyJob = { ...base, state: 'done', files: known, finishedAt: Date.now() };
     jobs.set(job.id, job);

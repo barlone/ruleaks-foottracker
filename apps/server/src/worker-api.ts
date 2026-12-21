@@ -2,11 +2,12 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { WorkersWg } from '@ft/config';
-import { isUuid, newId } from '@ft/shared';
+import { WORKER_FILES_CAPABILITY, isUuid, newId } from '@ft/shared';
 import { appConfig } from './config.ts';
 import { Conflict, type Deps, type WorkerRecord } from './ports.ts';
 import { RemoteTasks } from './tasks/remote.ts';
 import type { StepHandler } from './tasks/steps.ts';
+import { noteFilesWorker } from './worker-files.ts';
 import { isEntryIp, isWgPublicKey, peerIp, randomWorkerIp, WORKER_MTU, type WgPeersWriter } from './workers-wg.ts';
 
 // Протокол внешних воркеров длительных заданий — службы dsStalkerWorker (D:\PyProjs\dsStalkerWorker). Воркер ничего
@@ -195,6 +196,8 @@ export function registerWorkerApi(app: FastifyInstance, deps: Deps, steps: reado
     if (!worker || !b) return;
     await deps.workers.seen(worker.id, { capabilities: b.capabilities, slots: b.slots, version: b.version, platform: b.platform });
     seenAt.set(worker.id, Date.now());
+    // Папка файлов: сверка архивов, сохранённых сайтом у воркера, с досье (worker-files.ts).
+    if (tunnel && b.capabilities.includes(WORKER_FILES_CAPABILITY)) noteFilesWorker(deps, worker.id);
     log(`воркер «${worker.name}» на связи: ${b.platform}, версия ${b.version}, слотов ${b.slots}, умеет: ${b.capabilities.join(', ') || '—'}`);
     return { name: worker.name, shared: worker.ownerId === null, beatMs: BEAT_MS, ...(tunnel ? { relays: tunnel.wg.relays } : {}) };
   });

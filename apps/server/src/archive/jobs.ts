@@ -57,6 +57,8 @@ interface Job {
   target: ArchiveTarget | null;
   /** Куда архив сохранён или сохраняется (ArchiveJobView.target). */
   savedTo: SaveTarget | null;
+  /** target = worker: в папку какого своего воркера. */
+  workerId: string | null;
   drive: ArchiveDriveView;
 }
 
@@ -232,6 +234,7 @@ async function run(j: Job) {
 async function autoTarget(j: Job): Promise<SaveTarget | null> {
   if (j.target === 'download') return null;
   if (j.target === 'server') return 'server';
+  if (j.target === 'worker') return 'worker';
   return deps.drive && (await deps.drive.status(j.userId)) ? 'drive' : null;
 }
 
@@ -258,6 +261,7 @@ async function save(j: Job, to: SaveTarget) {
   try {
     const archiveId = await saveArchive(deps, to, {
       userId: j.userId, dossierId: j.dossierId, itemId: j.itemId, url: j.url, at: j.finishedAt ?? new Date().toISOString(), channel: j.channel, files,
+      workerId: j.workerId,
     }, j.ctrl.signal);
     j.drive = { status: 'saved', error: null, archiveId };
     await dropCapture(j);
@@ -272,12 +276,16 @@ async function save(j: Job, to: SaveTarget) {
     console.warn(`site-archive: задание ${j.id}: сохранение (${to}) — ${code}: ${errorLine(e)}`);
     if (code === 'DRIVE_FAILED') alert('drive:upload', `Google Диск: не удалось сохранить архив: ${errorLine(e)}`);
     if (code === 'STORE_FAILED') alert('archive-store:save', `Хранилище архивов: не удалось сохранить архив: ${errorLine(e)}`);
+    if (code === 'WORKER_FILES_FAILED') alert('worker-files:save', `Папка воркера: не удалось сохранить архив: ${errorLine(e)}`);
     j.drive = { status: 'failed', error: code, archiveId: null };
   }
 }
 
-/** Сохранить готовое задание из окна итога: на Диск или в хранилище сервера (сразу не сохранялось или не удалось). */
-export function saveArchiveJob(userId: string, id: string, to: SaveTarget): ArchiveJobView {
+/**
+ * Сохранить готовое задание из окна итога: на Диск, в хранилище сервера или в папку воркера workerId (сразу не
+ * сохранялось или не удалось).
+ */
+export function saveArchiveJob(userId: string, id: string, to: SaveTarget, workerId: string | null = null): ArchiveJobView {
   const j = jobs.get(id);
   if (!j || j.userId !== userId) throw new ArchiveRefused('NOT_FOUND');
   // Просмотр мог заказать и читатель досье, а запись архива в досье — право редактора: сохраняется обычный захват.
@@ -285,6 +293,7 @@ export function saveArchiveJob(userId: string, id: string, to: SaveTarget): Arch
   if (j.state !== 'done' || j.drive.status === 'saved' || j.drive.status === 'uploading') return view(j);
   if (!j.ref || ![...j.parts.values()].some((p) => p.status === 'ok' && p.file)) throw new ArchiveRefused('ARCHIVE_EXPIRED');
   j.drive = { status: 'uploading', error: null, archiveId: null };
+  if (to === 'worker') j.workerId = workerId;
   void upload(j, to);
   return view(j);
 }
@@ -297,7 +306,7 @@ const mine = (userId: string) => [...jobs.values()].filter((j) => j.userId === u
  */
 export function startArchive(userId: string, t: {
   dossierId: string; itemId: string; url: string; formats: ArchiveFormat[]; preview?: boolean; channel?: ArchiveChannelRef | null;
-  target?: ArchiveTarget;
+  target?: ArchiveTarget; workerId?: string | null;
 }): ArchiveJobView {
   if (!archiver) throw new ArchiveRefused('ARCHIVE_DISABLED');
   const preview = t.preview === true;
@@ -329,6 +338,7 @@ export function startArchive(userId: string, t: {
     ctrl: new AbortController(),
     target: t.target ?? null,
     savedTo: null,
+    workerId: t.workerId ?? null,
     drive: { status: 'none', error: null, archiveId: null },
   };
   jobs.set(job.id, job);

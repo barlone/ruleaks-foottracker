@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Archive, CloudUpload, Download, ExternalLink, Eye, FileText, HardDrive, Info, Link2, Monitor } from 'lucide-react';
 import {
   ARCHIVE_FORMATS, ARCHIVE_FORMAT_LABELS, WACZ_ATTACH_MAX_BYTES, WORKER_WACZ_MAX_BYTES, isArchiveActive, parsePublicDriveLink, publicDriveViewUrl, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchivePartStatus,
-  type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type LinkArchive, type WaczPdfLayout,
+  type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type LinkArchive, type WaczPdfLayout, type WorkerFileSource,
 } from '@ft/shared';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
 import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Field, FilePicker, Input, Segmented, Select, Spinner, Tag, WarnNote } from '../../components/ui.tsx';
@@ -14,7 +14,7 @@ import { trpc } from '../../lib/trpc.ts';
 import { WaczMetaDialog } from './WaczMeta.tsx';
 import { WorkerFilePicker, type WorkerFilePick } from './WorkerFiles.tsx';
 import { LayoutField, WaczPdfDialog, WaczPdfProgress } from './WaczPdf.tsx';
-import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl, targetAllowed, uploadWacz, useWaczAttachJob, useWaczPdf } from './siteArchive.ts';
+import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl, targetAllowed, uploadWacz, useWaczAttachJob, useWaczPdf, type TargetChoice } from './siteArchive.ts';
 
 // Архив страницы ссылки досье: выбор форматов (в окне добавления ссылки и из строки ссылки), окно ожидания
 // (задание идёт на сервере — окно можно свернуть), итог, сохранение на Google Диск и сохранённые архивы у ссылки.
@@ -80,12 +80,7 @@ export function DriveLine({ drive, onDisconnect }: { drive: DriveStatusView | nu
   );
 }
 
-/** Куда сохранить архив: выбор (useTargetChoice) и состояние хранилища сервера (useArchiveStorage). */
-export interface TargetChoice {
-  value: ArchiveTarget;
-  onChange: (t: ArchiveTarget) => void;
-  store: ArchiveStoreView | null;
-}
+export type { TargetChoice } from './siteArchive.ts';
 
 function TargetOption({ checked, disabled, onPick, title, children }: { checked: boolean; disabled?: boolean; onPick: () => void; title: string; children?: ReactNode }) {
   return (
@@ -99,9 +94,35 @@ function TargetOption({ checked, disabled, onPick, title, children }: { checked:
   );
 }
 
+/** Подпись варианта «На компьютере с воркером»: какой воркер (выбор, если их несколько на связи) и место в его папке. */
+function WorkerTarget({ choice }: { choice: TargetChoice }) {
+  const online = choice.workers.filter((w) => w.online);
+  const store = trpc.workers.store.useQuery({ workerId: choice.workerId ?? '' }, { enabled: choice.value === 'worker' && !!choice.workerId, staleTime: 15_000, retry: false });
+  if (!choice.workers.length) return <>{t('нет воркера с папкой файлов — подключите его в разделе «Воркеры»')}</>;
+  if (!online.length) return <>{t('воркер не на связи')}</>;
+  const s = store.data;
+  return (
+    <span className="flex flex-wrap items-center gap-x-2">
+      {online.length > 1 ? (
+        <select value={choice.workerId ?? ''} onChange={(e) => choice.onWorker(e.target.value)} className="rounded border border-line bg-transparent px-1 text-xs">
+          {online.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+        </select>
+      ) : <span>{t('«{name}», подпапка dsStalker', { name: online[0]!.name })}</span>}
+      {s && (
+        <span>
+          {s.limit > 0
+            ? t('занято {used} из {quota}', { used: fmtBytes(s.used), quota: fmtBytes(s.limit) })
+            : s.free !== null ? t('свободно на диске {free}', { free: fmtBytes(s.free) }) : null}
+        </span>
+      )}
+      {store.error && <span className="text-danger">{errorText(store.error)}</span>}
+    </span>
+  );
+}
+
 /**
  * Куда сохранить снятый архив: только скачать, хранилище сервера (в счёт квоты — её выдаёт администратор), Google
- * Диск пользователя. Агент dsStalkerWorker как место хранения пока не реализован — показан выключенным.
+ * Диск пользователя, папка файлов своего воркера dsStalkerWorker (подпапка dsStalker; открывается, пока он на связи).
  */
 export function TargetField({ choice, drive, keepMin, onDisconnect }: { choice: TargetChoice; drive: DriveStatusView | null; keepMin: number; onDisconnect?: () => void }) {
   const { store } = choice;
@@ -131,11 +152,13 @@ export function TargetField({ choice, drive, keepMin, onDisconnect }: { choice: 
             </span>
           )}
         </TargetOption>
-        <TargetOption checked={false} disabled onPick={() => {}} title={t('Агент dsStalkerWorker')}>
-          <span className="flex flex-wrap items-center gap-x-2">
-            <span>{t('на вашем компьютере или сервере')}</span>
-            <Tag tone="dim">{t('не реализовано')}</Tag>
-          </span>
+        <TargetOption
+          checked={choice.value === 'worker'}
+          disabled={!targetAllowed('worker', drive, store, choice.workers)}
+          onPick={() => choice.onChange('worker')}
+          title={t('На компьютере с воркером')}
+        >
+          <WorkerTarget choice={choice} />
         </TargetOption>
       </div>
     </Field>
@@ -279,9 +302,11 @@ function Sha({ value }: { value: string }) {
 }
 
 /** Итог: по каждому формату — файл или почему не получился; сохранение на сервере или на Google Диск. */
-export function ArchiveResultDialog({ job, cfg, drive, store, onClose, onDismiss, onSave, saving, onView }: {
+export function ArchiveResultDialog({ job, cfg, drive, store, onClose, onDismiss, onSave, saving, onView, workers = [] }: {
   job: ArchiveJobView | null; cfg: ArchiveCfg; drive: DriveStatusView | null; store: ArchiveStoreView | null; onClose: () => void; onDismiss: (id: string) => void;
-  onSave: (id: string, target: 'server' | 'drive') => void; saving: boolean; onView?: (target: ArchiveViewTarget) => void;
+  onSave: (id: string, target: 'server' | 'drive' | 'worker', workerId?: string) => void; saving: boolean; onView?: (target: ArchiveViewTarget) => void;
+  /** Свои воркеры с папкой файлов: «Сохранить на компьютере …» — у тех, что на связи. */
+  workers?: WorkerFileSource[];
 }) {
   const saved = job?.drive.status === 'saved' ? job.drive.archiveId : null;
   const url = (p: ArchiveFormat, inline = false) => (saved ? savedFileUrl(job!.dossierId, job!.itemId, saved, p, inline) : archiveFileUrl(job!.id, p, inline));
@@ -332,6 +357,8 @@ export function ArchiveResultDialog({ job, cfg, drive, store, onClose, onDismiss
               {job.drive.status === 'saved' && (
                 job.target === 'server'
                   ? <div className="flex items-center gap-2 text-mint"><HardDrive size={13} /> {t('Сохранено на сервере и записано в досье')}</div>
+                  : job.target === 'worker'
+                  ? <div className="flex items-center gap-2 text-mint"><Monitor size={13} /> {t('Сохранено на компьютере с воркером и записано в досье')}</div>
                   : <div className="flex items-center gap-2 text-mint"><CloudUpload size={13} /> {t('Сохранено на Google Диск и записано в досье')}</div>
               )}
               {job.drive.status === 'uploading' && <div className="flex items-center gap-2 text-dim"><Spinner className="size-3" /> {t('Сохранение архива…')}</div>}
@@ -349,6 +376,11 @@ export function ArchiveResultDialog({ job, cfg, drive, store, onClose, onDismiss
                         <CloudUpload size={13} /> {t('Сохранить на Google Диск')}
                       </Button>
                     )}
+                    {workers.filter((w) => w.online).map((w) => (
+                      <Button key={w.id} size="sm" variant="ghost" onClick={() => onSave(job.id, 'worker', w.id)} disabled={saving}>
+                        <Monitor size={13} /> {t('Сохранить на компьютере «{name}»', { name: w.name })}
+                      </Button>
+                    ))}
                   </div>
                   {!drive?.connected && <DriveLine drive={drive} />}
                   <div className="text-mute">{t('Пока архив не сохранён, файлы удаляются со службы через {min} мин.', { min: cfg.keepMin })}</div>
@@ -425,7 +457,7 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
             )}
             {a.storage === 'worker' && onWorker(a) && (
               <span className="inline-flex items-center gap-1 font-mono text-[10px] text-mute" title={onWorker(a)!.workerPath}>
-                <Monitor size={10} /> {onWorker(a)!.workerName ? t('на компьютере «{name}»', { name: onWorker(a)!.workerName! }) : t('на компьютере того, кто подключил архив')}
+                <Monitor size={10} /> {onWorker(a)!.workerName ? t('на компьютере «{name}»', { name: onWorker(a)!.workerName! }) : a.origin ? t('на компьютере того, кто подключил архив') : t('на компьютере того, кто снял архив')}
               </span>
             )}
             <span className="flex-1" />
@@ -458,6 +490,7 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
                   title={a.storage === 'server'
                     ? t('Удалить архив (файлы удаляются с сервера)')
                     : a.storage === 'drive-link' ? t('Убрать архив из досье (файл останется на Google Диске по ссылке)')
+                    : a.storage === 'worker' && a.files.some((f) => f.workerSaved) ? t('Удалить архив (файлы удаляются из папки воркера)')
                     : a.storage === 'worker' ? t('Убрать архив из досье (файл останется в папке воркера)')
                     : a.by === meId ? t('Удалить архив (файлы — в корзину вашего Google Диска)') : t('Убрать архив из досье (файлы останутся на Диске владельца)')}
                 />

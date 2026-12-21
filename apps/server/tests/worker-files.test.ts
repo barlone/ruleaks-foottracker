@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
+import { Readable } from 'node:stream';
 import { test, type TestContext } from 'node:test';
 import { newId } from '@ft/shared';
 import { demoWacz } from '../src/adapters/memory/archiver.ts';
@@ -14,6 +15,7 @@ import type { Deps } from '../src/ports.ts';
 process.env.FT_CONFIG = resolve('apps/server/tests/test.ini');
 const { memoryStore } = await import('../src/deps.ts');
 const { driveLinkAttachJob, startWorkerAttach } = await import('../src/archive/attach.ts');
+const { saveArchive } = await import('../src/archive/save.ts');
 const { missingCode, openRecordFile } = await import('../src/archive/recordFile.ts');
 const wf = await import('../src/worker-files.ts');
 
@@ -28,15 +30,43 @@ function memory(t: TestContext) {
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
-/** Поддельная папка воркера: files — путь → содержимое; lie — на Range отвечать файлом целиком. */
-async function fakeWorker(t: TestContext, files: Map<string, Buffer>, opts: { lie?: boolean } = {}) {
-  const server = http.createServer((req, res) => {
+const readAll = async (s: NodeJS.ReadableStream) => {
+  const chunks: Buffer[] = [];
+  for await (const c of s as AsyncIterable<Buffer>) chunks.push(c);
+  return Buffer.concat(chunks);
+};
+
+/**
+ * Поддельная папка воркера: files — путь → содержимое; lie — на Range отвечать файлом целиком; limit — предел
+ * подпапки dsStalker (store.go).
+ */
+async function fakeWorker(t: TestContext, files: Map<string, Buffer>, opts: { lie?: boolean; limit?: number } = {}) {
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://x');
     const json = (status: number, v: unknown) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(v));
     };
     const p = url.searchParams.get('path') ?? '';
+    if (url.pathname === '/files/v1/store') {
+      const own = [...files].filter(([k]) => k.startsWith('dsStalker/'));
+      const used = own.reduce((n, [, v]) => n + v.length, 0);
+      if (req.method === 'GET') return json(200, { files: own.map(([path, v]) => ({ path, size: v.length, mtime: 1_700_000_000_000 })), used, limit: opts.limit ?? 0, free: 1e12, truncated: false });
+      if (!/^[\w-]+\/[\w-]+\/[\w-]+\.(pdf|wacz)$/.test(p)) return json(400, { error: 'BAD_PATH' });
+      if (req.method === 'DELETE') {
+        files.delete(`dsStalker/${p}`);
+        return json(200, { ok: true });
+      }
+      const size = Number(req.headers['content-length']);
+      if (opts.limit && used + size > opts.limit) {
+        req.resume();
+        return json(507, { error: 'FULL' });
+      }
+      const body = await readAll(req);
+      if (body.length !== size || sha(body) !== req.headers['x-sha256']) return json(400, { error: 'MISMATCH' });
+      files.set(`dsStalker/${p}`, body);
+      return json(200, { path: `dsStalker/${p}`, size });
+    }
     if (url.pathname === '/files/v1/list') {
       const prefix = p ? `${p}/` : '';
       const names = new Map<string, { dir: boolean; size: number }>();
@@ -103,11 +133,6 @@ async function settle(owner: string, id: string) {
   return v;
 }
 
-const readAll = async (s: NodeJS.ReadableStream) => {
-  const chunks: Buffer[] = [];
-  for await (const c of s as AsyncIterable<Buffer>) chunks.push(c);
-  return Buffer.concat(chunks);
-};
 
 test('worker-files: WACZ из папки воркера — запись, чтение кусками, перенос, подмена, не на связи', async (t) => {
   const wacz = await demoWacz('https://example.com/page');
@@ -206,4 +231,49 @@ test('worker path and computer name go only to whoever attached the file', async
   assert.deepEqual(hideWorkerPaths(items, 'author'), items);
   const seen = hideWorkerPaths(items, 'reader') as unknown as { archives: { files: Record<string, unknown>[] }[] }[];
   assert.deepEqual(seen[0]!.archives[0]!.files[0], { format: 'wacz', name: 'a.wacz', size: 1, sha256: 'a'.repeat(64), workerId: 'w' });
+});
+
+test('worker-files: архив сохраняется в папку воркера, читается, удаляется с записью; сверка и нет места', async (t) => {
+  const files = new Map<string, Buffer>();
+  await fakeWorker(t, files);
+  const d = memory(t);
+  const { owner, dossierId, itemId, workerId } = await setup(d);
+  const pdf = Buffer.from('%PDF-1.7 снятая страница');
+  const wacz = await demoWacz('https://example.com/page');
+  const part = (b: Buffer) => ({ file: { size: b.length, open: () => Readable.from(b) }, sha256: sha(b) });
+  const order = {
+    userId: owner, dossierId, itemId, url: 'https://example.com/page', at: new Date().toISOString(), channel: null,
+    files: [{ format: 'pdf' as const, ...part(pdf) }, { format: 'wacz' as const, ...part(wacz) }], workerId,
+  };
+
+  const archiveId = await saveArchive(d, 'worker', order, new AbortController().signal);
+  const rec = (await d.dossiers.get(dossierId))!.items.flatMap((i) => (i.type === 'link' ? i.archives ?? [] : [])).find((a) => a.id === archiveId)!;
+  assert.equal(rec.storage, 'worker');
+  assert.deepEqual(rec.files.map((f) => [f.format, f.workerPath, f.workerSaved]), [
+    ['pdf', `dsStalker/${dossierId}/${itemId}/${archiveId}.pdf`, true], ['wacz', `dsStalker/${dossierId}/${itemId}/${archiveId}.wacz`, true],
+  ]);
+  assert.deepEqual(files.get(`dsStalker/${dossierId}/${itemId}/${archiveId}.pdf`), pdf);
+  // Читается как любой файл записи у воркера.
+  const f = await openRecordFile(d, rec, { dossierId, itemId }, 'pdf');
+  assert.ok(typeof f !== 'string', f as string);
+  assert.deepEqual(await readAll(await f.open()), pdf);
+
+  // Сверка: файл без записи (старый) удаляется, файл записи — нет.
+  files.set(`dsStalker/${dossierId}/${itemId}/${newId()}.pdf`, Buffer.from('сирота'));
+  files.set(`dsStalker/${newId()}/${itemId}/${newId()}.wacz`, Buffer.from('досье удалено'));
+  wf.reconcileWithoutDb(true);
+  t.after(() => wf.reconcileWithoutDb(false));
+  assert.equal(await wf.reconcileWorkerStore(d, (await d.workers.get(workerId))!), 2);
+  assert.deepEqual([...files.keys()].sort(), rec.files.map((x) => x.workerPath).sort());
+
+  // Запись убрана — файлы у воркера удаляются.
+  await wf.dropWorkerSaved(d, [rec]);
+  assert.equal(files.size, 0);
+
+  // Нет места: отказ WORKER_STORE_FULL, записанное до отказа убрано, запись в досье не появилась.
+  await fakeWorker(t, files, { limit: pdf.length + 1 });
+  await assert.rejects(saveArchive(d, 'worker', order, new AbortController().signal), /WORKER_STORE_FULL/);
+  assert.equal(files.size, 0);
+  const left = (await d.dossiers.get(dossierId))!.items.flatMap((i) => (i.type === 'link' ? i.archives ?? [] : []));
+  assert.deepEqual(left.map((a) => a.id), [archiveId]);
 });

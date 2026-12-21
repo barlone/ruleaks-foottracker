@@ -7,6 +7,15 @@ export const WORKER_FILES_CAPABILITY = 'files';
 /** Порт файлов на адресе воркера в туннеле (FILES_PORT воркера). */
 export const WORKER_FILES_PORT = 8091;
 export const WORKER_PATH_MAX = 1024;
+/** Подпапка папки воркера, куда сайт сохраняет архивы (dswg/store.go): dsStalker/<досье>/<ссылка>/<архив>.<pdf|wacz>. */
+export const WORKER_STORE_DIR = 'dsStalker';
+
+/** Подпапка сайта у воркера: сколько занято, предел (0 — нет) и сколько свободно на диске (null — не узнать). */
+export interface WorkerStoreView {
+  used: number;
+  limit: number;
+  free: number | null;
+}
 
 const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])$/i;
 

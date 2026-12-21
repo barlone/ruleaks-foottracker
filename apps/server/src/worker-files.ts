@@ -1,7 +1,9 @@
 import { Agent, request, type IncomingMessage } from 'node:http';
 import {
-  WORKER_FILES_CAPABILITY, WORKER_FILES_PORT, isWorkerPath, type WorkerFileEntry, type WorkerFileSource, type WorkerFolderView,
+  WORKER_FILES_CAPABILITY, WORKER_FILES_PORT, WORKER_STORE_DIR, isWorkerPath, type ArchiveFormat, type LinkArchive, type WorkerFileEntry,
+  type WorkerFileSource, type WorkerFolderView, type WorkerStoreView,
 } from '@ft/shared';
+import { appConfig } from './config.ts';
 import type { ByteRange, Deps, WorkerRecord } from './ports.ts';
 import { WORKER_ONLINE_MS } from './tasks/remote.ts';
 
@@ -11,13 +13,17 @@ import { WORKER_ONLINE_MS } from './tasks/remote.ts';
 // (пакеты идут в интерфейс wgw, пир воркера — его tunnel_ip/32). Возможность files воркер сообщает в hello.
 //   • показывать папку и подключать из неё — только владельцу воркера (общий воркер — чужой компьютер);
 //   • читать подключённый файл — всем читателям досье, пока воркер того, кто подключил, на связи;
-//   • ответы воркера — чужие данные: форма и размеры проверяются, путь воркеру уходит только проверенный.
+//   • ответы воркера — чужие данные: форма и размеры проверяются, путь воркеру уходит только проверенный;
+//   • писать сайт может только в подпапку dsStalker воркера (dswg/store.go) — архивы, сохранённые «На компьютере с
+//     воркером», по пути из своих id: dsStalker/<досье>/<ссылка>/<архив>.<pdf|wacz>. Учёта в базе нет: источник
+//     правды — сами досье. Запись убрана — файл удаляется сразу, если воркер на связи; не удалось и файлы удалённых
+//     досье и ссылок — сверка (reconcileWorkerStore) после hello и раз в 6 часов.
 // Пути и содержимое файлов в журнал не пишутся.
 
 /** Код ошибки — message; тексты в apps/web/src/lib/errors.ts. */
 export type WorkerFilesCode =
   | 'WORKER_NOT_FOUND' | 'WORKER_OFFLINE' | 'WORKER_FILE_NOT_FOUND' | 'WORKER_NO_DIR' | 'WORKER_FILE_CHANGED'
-  | 'WORKER_FILES_BUSY' | 'WORKER_FILES_FAILED' | 'WORKER_PATH_BAD';
+  | 'WORKER_FILES_BUSY' | 'WORKER_FILES_FAILED' | 'WORKER_PATH_BAD' | 'WORKER_STORE_FULL';
 
 export class WorkerFilesError extends Error {
   constructor(readonly code: WorkerFilesCode, readonly detail = '') {
@@ -59,8 +65,10 @@ export async function fileWorker(deps: Deps, ownerId: string, workerId: string):
   return w;
 }
 
-function call(w: WorkerRecord, method: 'GET' | 'HEAD', path: string, query: Record<string, string>, o: {
+function call(w: WorkerRecord, method: 'GET' | 'HEAD' | 'PUT' | 'DELETE', path: string, query: Record<string, string>, o: {
   range?: ByteRange; signal?: AbortSignal; timeoutMs: number;
+  /** PUT: тело потоком и его длина, заголовки. */
+  body?: NodeJS.ReadableStream; headers?: Record<string, string | number>;
 }): Promise<IncomingMessage> {
   const url = new URL(`${workerFilesNet.base(w)}/files/v1${path}`);
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
@@ -68,7 +76,7 @@ function call(w: WorkerRecord, method: 'GET' | 'HEAD', path: string, query: Reco
     // Уже отменено: событие abort больше не придёт, запрос не отправлять.
     if (o.signal?.aborted) return reject(new WorkerFilesError('WORKER_FILES_FAILED', 'отменено'));
     const req = request(url, {
-      method, agent, headers: o.range ? { Range: `bytes=${o.range.start}-${o.range.end}` } : {},
+      method, agent, headers: { ...(o.range ? { Range: `bytes=${o.range.start}-${o.range.end}` } : {}), ...o.headers },
     });
     const abort = () => req.destroy(new WorkerFilesError('WORKER_FILES_FAILED', 'отменено'));
     o.signal?.addEventListener('abort', abort, { once: true });
@@ -84,7 +92,9 @@ function call(w: WorkerRecord, method: 'GET' | 'HEAD', path: string, query: Reco
       req.setTimeout(BODY_IDLE_MS, () => req.destroy(new WorkerFilesError('WORKER_OFFLINE', 'тело оборвалось')));
       resolve(res);
     });
-    req.end();
+    if (!o.body) return void req.end();
+    o.body.once('error', () => req.destroy(new WorkerFilesError('WORKER_FILES_FAILED', 'источник файла оборвался')));
+    o.body.pipe(req);
   });
 }
 
@@ -114,6 +124,7 @@ async function failure(res: IncomingMessage): Promise<WorkerFilesError> {
   if (code === 'BAD_PATH') return new WorkerFilesError('WORKER_PATH_BAD');
   if (code === 'NO_DIR') return new WorkerFilesError('WORKER_NO_DIR');
   if (code === 'BUSY') return new WorkerFilesError('WORKER_FILES_BUSY');
+  if (code === 'FULL') return new WorkerFilesError('WORKER_STORE_FULL');
   return new WorkerFilesError('WORKER_FILES_FAILED', `HTTP ${res.statusCode}${code ? ` ${code}` : ''}`);
 }
 
@@ -253,4 +264,139 @@ function remember(key: string, path: string) {
 /** Тесты: забыть проверенные пути. */
 export function forgetVerifiedWorkerFiles() {
   verified.clear();
+}
+
+// ---------- Архивы, сохранённые сайтом в папку воркера (dsStalker/) ----------
+
+const STORE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** Файл подпапки сайта: dsStalker/<досье>/<ссылка>/<архив>.<pdf|wacz>. */
+const STORE_PATH = new RegExp(`^${WORKER_STORE_DIR}/([A-Za-z0-9_-]{1,64})/([A-Za-z0-9_-]{1,64})/([A-Za-z0-9_-]{1,64})\\.(pdf|wacz)$`);
+/** Пауза записи: тело идёт, пока сервер отдаёт файл; ответ — сразу после него (sha256 воркер считает по ходу). */
+const PUT_IDLE_MS = 60_000;
+
+/** Путь файла архива в подпапке сайта у воркера (для raw и записи). */
+export function workerStorePath(p: { dossierId: string; itemId: string; archiveId: string }, format: ArchiveFormat): string {
+  if (![p.dossierId, p.itemId, p.archiveId].every((id) => STORE_ID.test(id))) throw new WorkerFilesError('WORKER_PATH_BAD');
+  return `${WORKER_STORE_DIR}/${p.dossierId}/${p.itemId}/${p.archiveId}.${format}`;
+}
+
+/** Записать файл в подпапку сайта у воркера: воркер сверяет размер и sha256. Нет места — WORKER_STORE_FULL. */
+export async function putWorkerFile(w: WorkerRecord, path: string, f: { size: number; sha256: string; open: () => NodeJS.ReadableStream }, signal?: AbortSignal): Promise<void> {
+  if (!STORE_PATH.test(path)) throw new WorkerFilesError('WORKER_PATH_BAD');
+  const res = await call(w, 'PUT', '/store', { path: path.slice(WORKER_STORE_DIR.length + 1) }, {
+    signal, timeoutMs: PUT_IDLE_MS, body: f.open(), headers: { 'Content-Length': f.size, 'X-Sha256': f.sha256 },
+  });
+  if (res.statusCode !== 200) throw await failure(res);
+  res.resume();
+}
+
+/** Удалить файл подпапки сайта (нет его — тоже успех). */
+export async function deleteWorkerFile(w: WorkerRecord, path: string): Promise<void> {
+  if (!STORE_PATH.test(path)) throw new WorkerFilesError('WORKER_PATH_BAD');
+  const res = await call(w, 'DELETE', '/store', { path: path.slice(WORKER_STORE_DIR.length + 1) }, { timeoutMs: JSON_TIMEOUT_MS });
+  if (res.statusCode !== 200) throw await failure(res);
+  res.resume();
+}
+
+/** Подпапка сайта у воркера: файлы (путь, размер, время), занято, предел, свободно на диске. */
+export async function listWorkerStore(w: WorkerRecord): Promise<WorkerStoreView & { files: Array<{ path: string; size: number; mtime: number }>; truncated: boolean }> {
+  const v = await getJson(w, '/store', {}, JSON_TIMEOUT_MS);
+  if (!Array.isArray(v.files) || !isCount(v.used) || !isCount(v.limit)) throw new WorkerFilesError('WORKER_FILES_FAILED', 'список подпапки не той формы');
+  const files = (v.files as Record<string, unknown>[]).flatMap((f) => (
+    f && typeof f.path === 'string' && STORE_PATH.test(f.path) && isCount(f.size) && isCount(f.mtime) ? [{ path: f.path, size: f.size, mtime: f.mtime }] : []));
+  return { files, used: v.used, limit: v.limit, free: isCount(v.free) ? v.free : null, truncated: v.truncated === true };
+}
+
+/** Файлы записи, сохранённые сайтом у воркера: [воркер, путь]. */
+const savedOf = (a: LinkArchive) => a.files.flatMap((f) => (f.workerSaved && f.workerId && f.workerPath ? [{ workerId: f.workerId, path: f.workerPath }] : []));
+
+/**
+ * Записи убраны из досье (удалены, вытеснены): их файлы у воркера удаляются сразу, если воркер того, кто снял, на
+ * связи. Не вышло — останутся до сверки (reconcileWorkerStore). Не бросает.
+ */
+export async function dropWorkerSaved(deps: Deps, records: LinkArchive[]): Promise<void> {
+  for (const a of records) {
+    for (const f of savedOf(a)) {
+      try {
+        await deleteWorkerFile(await fileWorker(deps, a.by, f.workerId), f.path);
+      } catch (e) {
+        console.warn(`worker-files: файл архива ${a.id} у воркера не удалён (${(e as Error).message}) — уберёт сверка`);
+      }
+    }
+  }
+}
+
+/** Файл без записи в досье моложе этого не трогается: архив мог быть ещё на пути в досье. */
+const ORPHAN_AGE_MS = 60 * 60_000;
+const RECONCILE_EVERY_MS = 6 * 3600_000;
+/** Воркеры с папкой, приходившие с hello в этом процессе, и когда сверены. */
+const reconciled = new Map<string, number>();
+
+/**
+ * Сверка подпапки сайта у воркера с досье: файл, на который не ссылается ни одна запись (досье или ссылку удалили,
+ * удаление сразу не удалось), старше часа — удаляется. Только с базой проекта: в памяти досье пропадают с
+ * перезапуском, и сверка удалила бы живые архивы. Ответ — сколько удалено.
+ */
+export async function reconcileWorkerStore(deps: Deps, w: WorkerRecord): Promise<number> {
+  if (!appConfig.projectDb.enabled && !reconcileInMemory) return 0;
+  const store = await listWorkerStore(w);
+  const now = Date.now();
+  const byDossier = new Map<string, Array<{ path: string }>>();
+  for (const f of store.files) {
+    if (now - f.mtime < ORPHAN_AGE_MS) continue;
+    const dossierId = STORE_PATH.exec(f.path)![1]!;
+    byDossier.set(dossierId, [...(byDossier.get(dossierId) ?? []), f]);
+  }
+  let dropped = 0;
+  for (const [dossierId, files] of byDossier) {
+    // Ошибка чтения досье — не «досье нет»: файлы остаются до следующей сверки.
+    const d = await deps.dossiers.get(dossierId);
+    const used = new Set<string>();
+    for (const i of d?.items ?? []) {
+      if (i.type !== 'link') continue;
+      for (const a of i.archives ?? []) for (const f of a.files) if (f.workerId === w.id && f.workerPath) used.add(f.workerPath);
+    }
+    for (const f of files) {
+      if (used.has(f.path)) continue;
+      await deleteWorkerFile(w, f.path);
+      dropped++;
+    }
+  }
+  return dropped;
+}
+
+/** Тесты: сверять и без базы проекта. */
+let reconcileInMemory = false;
+export function reconcileWithoutDb(on: boolean) {
+  reconcileInMemory = on;
+}
+
+/** hello воркера с папкой: сверка через 30 с (туннель уже поднят), не чаще раза в RECONCILE_EVERY_MS. */
+export function noteFilesWorker(deps: Deps, workerId: string) {
+  const last = reconciled.get(workerId);
+  if (last !== undefined && Date.now() - last < RECONCILE_EVERY_MS) return;
+  reconciled.set(workerId, Date.now());
+  setTimeout(() => void reconcileOne(deps, workerId), 30_000).unref();
+  ensureTimer(deps);
+}
+
+async function reconcileOne(deps: Deps, workerId: string) {
+  try {
+    const w = await deps.workers.get(workerId);
+    if (!w || !hasFiles(w) || !isOnline(w)) return;
+    reconciled.set(workerId, Date.now());
+    const n = await reconcileWorkerStore(deps, w);
+    if (n) console.info(`worker-files: у воркера «${w.name}» удалено архивов без записи в досье: ${n}`);
+  } catch (e) {
+    console.warn(`worker-files: сверка архивов у воркера ${workerId} не прошла: ${(e as Error).message}`);
+  }
+}
+
+let timer: NodeJS.Timeout | null = null;
+function ensureTimer(deps: Deps) {
+  if (timer) return;
+  timer = setInterval(() => {
+    for (const [id, at] of reconciled) if (Date.now() - at >= RECONCILE_EVERY_MS) void reconcileOne(deps, id);
+  }, 3600_000);
+  timer.unref();
 }

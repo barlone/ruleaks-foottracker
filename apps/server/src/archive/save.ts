@@ -4,9 +4,10 @@ import { can } from '../authz.ts';
 import { VersionConflict, DriveError, StoreRefused, type ArchiveFile, type Deps } from '../ports.ts';
 import { ARCHIVE_MIME, archiveFileName } from './names.ts';
 import { StoreOff, dropStored, storeFiles } from './store.ts';
+import { WorkerFilesError, deleteWorkerFile, dropWorkerSaved, fileWorker, putWorkerFile, workerStorePath } from '../worker-files.ts';
 
-// Сохранение готового архива — на Google Диск того, кто его снял, или в хранилище сервера (в счёт его квоты) — и
-// запись LinkArchive в ссылку досье.
+// Сохранение готового архива — на Google Диск того, кто его снял, в хранилище сервера (в счёт его квоты) или в папку
+// файлов его воркера (подпапка dsStalker, worker-files.ts) — и запись LinkArchive в ссылку досье.
 // Права проверяются заново: за время захвата пользователя могли лишить доступа, а ссылку — удалить.
 // Файлы, оставшиеся без записи в досье (ссылка удалена во время сохранения), убираются: с Диска — в корзину,
 // из хранилища сервера — совсем.
@@ -14,7 +15,7 @@ import { StoreOff, dropStored, storeFiles } from './store.ts';
 export class SaveFailed extends Error {}
 
 /** Где хранится сохранённый архив. */
-export type SaveTarget = 'drive' | 'server';
+export type SaveTarget = 'drive' | 'server' | 'worker';
 
 export interface SaveInput {
   userId: string;
@@ -25,16 +26,18 @@ export interface SaveInput {
   /** Канал выхода службы, через который снята страница. */
   channel: ArchiveChannelRef | null;
   files: Array<{ format: ArchiveFormat; file: ArchiveFile; sha256: string }>;
+  /** target = worker: воркер того, кто снял (свой, с папкой файлов, на связи). */
+  workerId?: string | null;
 }
 
 /** Код ошибки сохранения для задания (тексты — apps/web/src/lib/errors.ts). */
 export function saveErrorCode(e: unknown, target: SaveTarget): string {
   if (e instanceof SaveFailed) return e.message;
-  if (e instanceof StoreRefused || e instanceof StoreOff) return e.message;
+  if (e instanceof StoreRefused || e instanceof StoreOff || e instanceof WorkerFilesError) return e.message;
   if (e instanceof DriveError) {
     return { NOT_CONNECTED: 'DRIVE_NOT_CONNECTED', REVOKED: 'DRIVE_REVOKED', SCOPE: 'DRIVE_SCOPE' }[e.code as string] ?? 'DRIVE_FAILED';
   }
-  return target === 'server' ? 'STORE_FAILED' : 'DRIVE_FAILED';
+  return target === 'server' ? 'STORE_FAILED' : target === 'worker' ? 'WORKER_FILES_FAILED' : 'DRIVE_FAILED';
 }
 
 /** Сколько записей об архивах хранит одна ссылка. */
@@ -58,6 +61,31 @@ export async function saveArchive(deps: Deps, target: SaveTarget, s: SaveInput, 
     format: f.format, name: archiveFileName(s.url, s.at, f.format), mime: ARCHIVE_MIME[f.format], size: f.file.size, sha256: f.sha256, open: () => f.file.open(),
   }));
   let ids: string[];
+  if (target === 'worker') {
+    if (!s.workerId) throw new SaveFailed('WORKER_NOT_FOUND');
+    const worker = await fileWorker(deps, s.userId, s.workerId);
+    ids = [];
+    try {
+      for (const u of uploads) {
+        const path = workerStorePath({ dossierId: d.id, itemId: s.itemId, archiveId }, u.format);
+        await putWorkerFile(worker, path, { size: u.size, sha256: u.sha256, open: () => u.open() }, signal);
+        ids.push(path);
+      }
+    } catch (e) {
+      await Promise.allSettled(ids.map((p) => deleteWorkerFile(worker, p)));
+      throw e;
+    }
+    const record: LinkArchive = {
+      id: archiveId, at: s.at, url: s.url, by: s.userId, byName: user?.displayName, storage: 'worker',
+      files: uploads.map((u, i) => ({
+        format: u.format, workerId: worker.id, workerPath: ids[i]!, workerName: worker.name.slice(0, 64), workerSaved: true as const,
+        name: u.name, size: u.size, sha256: u.sha256,
+      })),
+      ...(s.channel ? { channel: { name: s.channel.name, label: s.channel.label } } : {}),
+    };
+    const undo = () => Promise.allSettled(ids.map((p) => deleteWorkerFile(worker, p)));
+    return attachRecord(deps, { userId: s.userId, dossierId: d.id, itemId: s.itemId, linkUrl: s.url }, record, undo, signal);
+  }
   if (target === 'server') {
     ids = await storeFiles(deps, s.userId, { dossierId: d.id, itemId: s.itemId, archiveId }, uploads, signal);
   } else {
@@ -130,6 +158,8 @@ export async function attachRecord(
   await dropStored(deps, gone.flatMap(storeIdsOf)).catch((e: unknown) => console.warn(`хранилище архивов: вытесненные архивы не убраны: ${(e as Error).message}`));
   const mine = gone.filter((a) => a.by === s.userId).flatMap(driveIdsOf);
   if (mine.length && deps.drive) await deps.drive.trash(s.userId, mine).catch((e: unknown) => console.warn(`drive: вытесненные архивы не убраны: ${(e as Error).message}`));
+  // У воркера — файлы, сохранённые сайтом (чей бы воркер ни был: без записи они не нужны никому). Не вышло — сверка.
+  await dropWorkerSaved(deps, gone);
   return record.id;
 }
 

@@ -269,6 +269,11 @@ export const LinkArchiveFile = z.object({
   workerPath: z.string().max(WORKER_PATH_MAX).refine((p) => isWorkerPath(p)).optional(),
   /** Имя воркера на момент подключения — для подписи «на компьютере …». */
   workerName: z.string().max(64).optional(),
+  /**
+   * Файл сохранил сам сайт (снятый архив, «На компьютере с воркером») в подпапку dsStalker воркера: сайт удаляет его
+   * вместе с записью. Нет — файл пользователя (подключённый готовый WACZ): его сайт только читает.
+   */
+  workerSaved: z.literal(true).optional(),
   /** Ключ ресурса файла по ссылке (resourcekey у старых файлов Диска). */
   publicDriveKey: z.string().regex(/^[\w-]{1,128}$/).optional(),
   name: z.string().max(256),

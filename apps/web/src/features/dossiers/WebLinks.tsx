@@ -48,8 +48,7 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
   const [channelValue, chooseChannel] = useChannelChoice(channels);
   const channel: ChannelChoice = { channels, value: channelValue, onChange: chooseChannel };
   const store = useArchiveStorage(!!archive);
-  const [targetValue, chooseTarget] = useTargetChoice(drive, store);
-  const target: TargetChoice = { value: targetValue, onChange: chooseTarget, store };
+  const target: TargetChoice = useTargetChoice(drive, store, !!archive);
   const meId = trpc.auth.me.useQuery().data?.id ?? null;
   const refresh = () => utils.siteArchive.list.invalidate({ dossierId });
   const start = trpc.siteArchive.start.useMutation({ onSuccess: refresh });
@@ -249,7 +248,9 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
             onClose={() => setArchiveFor(null)}
             onStart={async (formats, channelName, to) => {
               try {
-                const job = await start.mutateAsync({ dossierId, itemId: archiveFor!.id, formats, channel: channelName, target: to });
+                const job = await start.mutateAsync({
+                  dossierId, itemId: archiveFor!.id, formats, channel: channelName, target: to, workerId: to === 'worker' ? target.workerId ?? undefined : undefined,
+                });
                 setArchiveFor(null);
                 onWatch(job.id);
               } catch (e) {
@@ -284,7 +285,8 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
             cfg={archive}
             drive={drive}
             store={store}
-            onSave={(id, to) => save.mutate({ id, target: to })}
+            onSave={(id, to, workerId) => save.mutate({ id, target: to, workerId })}
+            workers={target.workers}
             onView={onView && ((target) => onView(target, jobs.find((j) => j.id === resultId)?.url ?? ''))}
             saving={save.isPending}
             onClose={() => setResultId(null)}

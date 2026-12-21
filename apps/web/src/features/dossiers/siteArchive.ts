@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type WaczAttachView, type WaczPdfLayout, type WaczPdfView, type WaczVerifyView } from '@ft/shared';
+import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type WaczAttachView, type WorkerFileSource, type WaczPdfLayout, type WaczPdfView, type WaczVerifyView } from '@ft/shared';
 import { trpc } from '../../lib/trpc.ts';
 
 // Архивы страниц ссылок досье (служба RuLeaks.ArchiveBox, routers/siteArchive.ts): настройки, задания, Google Диск.
@@ -33,36 +33,65 @@ export function useArchiveStorage(enabled: boolean): ArchiveStoreView | null {
 
 const TARGET_KEY = 'ft.archiveTarget';
 
+const WORKER_KEY = 'ft.archiveWorker';
+
+/** Куда сохранить архив (useTargetChoice): место, состояние хранилища сервера, свои воркеры с папкой файлов. */
+export interface TargetChoice {
+  value: ArchiveTarget;
+  onChange: (t: ArchiveTarget) => void;
+  store: ArchiveStoreView | null;
+  /** Свои воркеры с папкой файлов; [] — нет (вариант «На компьютере с воркером» выключен). */
+  workers: WorkerFileSource[];
+  /** value = worker: какой воркер (на связи); иначе — тот, что будет выбран. */
+  workerId: string | null;
+  onWorker: (id: string) => void;
+}
+
+/** Свои воркеры с папкой файлов (routers/workers.ts fileSources): «на связи» меняется — перечитываются раз в 30 с. */
+export function useFileWorkers(enabled: boolean): WorkerFileSource[] {
+  return trpc.workers.fileSources.useQuery(undefined, { enabled, refetchInterval: 30_000, refetchOnWindowFocus: true }).data ?? [];
+}
+
 /** Можно ли сейчас выбрать это место хранения. */
-export function targetAllowed(target: ArchiveTarget, drive: DriveStatusView | null, store: ArchiveStoreView | null): boolean {
+export function targetAllowed(target: ArchiveTarget, drive: DriveStatusView | null, store: ArchiveStoreView | null, workers: WorkerFileSource[] = []): boolean {
   if (target === 'server') return store?.state === 'ok' && store.used < store.quota;
   if (target === 'drive') return !!drive?.connected;
+  if (target === 'worker') return workers.some((w) => w.online);
   return true;
 }
 
-/**
- * Куда сохранить архив: последний выбор в этом браузере, если он ещё доступен, иначе Google Диск (когда подключён),
- * иначе «только скачать».
- */
-export function useTargetChoice(drive: DriveStatusView | null, store: ArchiveStoreView | null): [ArchiveTarget, (t: ArchiveTarget) => void] {
+function useStored(key: string): [string | null, (v: string) => void] {
   const [stored, setStored] = useState<string | null>(() => {
     try {
-      return localStorage.getItem(TARGET_KEY);
+      return localStorage.getItem(key);
     } catch {
       return null;
     }
   });
-  const wanted = stored === 'server' || stored === 'drive' || stored === 'download' ? stored : null;
-  const value: ArchiveTarget = wanted && targetAllowed(wanted, drive, store) ? wanted : drive?.connected ? 'drive' : 'download';
-  const choose = (target: ArchiveTarget) => {
-    setStored(target);
+  const set = (v: string) => {
+    setStored(v);
     try {
-      localStorage.setItem(TARGET_KEY, target);
+      localStorage.setItem(key, v);
     } catch {
       // без localStorage выбор живёт до перезагрузки страницы
     }
   };
-  return [value, choose];
+  return [stored, set];
+}
+
+/**
+ * Куда сохранить архив: последний выбор в этом браузере, если он ещё доступен, иначе Google Диск (когда подключён),
+ * иначе «только скачать». Воркер — последний выбранный, если он на связи, иначе первый на связи.
+ */
+export function useTargetChoice(drive: DriveStatusView | null, store: ArchiveStoreView | null, enabled: boolean): TargetChoice {
+  const [stored, setStored] = useStored(TARGET_KEY);
+  const [storedWorker, setStoredWorker] = useStored(WORKER_KEY);
+  const workers = useFileWorkers(enabled);
+  const online = workers.filter((w) => w.online);
+  const worker = online.find((w) => w.id === storedWorker) ?? online[0] ?? null;
+  const wanted = stored === 'server' || stored === 'drive' || stored === 'download' || stored === 'worker' ? stored : null;
+  const value: ArchiveTarget = wanted && targetAllowed(wanted, drive, store, workers) ? wanted : drive?.connected ? 'drive' : 'download';
+  return { value, onChange: setStored, store, workers, workerId: worker?.id ?? null, onWorker: setStoredWorker };
 }
 
 const CHANNEL_KEY = 'ft.archiveChannel';

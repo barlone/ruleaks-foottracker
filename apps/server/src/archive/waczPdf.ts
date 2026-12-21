@@ -7,8 +7,8 @@ import { DriveError, SiteArchiveError, StoreRefused, WaczPdfRefused, type Deps }
 import { DriveLinkError } from './driveLink.ts';
 import { ARCHIVE_MIME, archiveFileName } from './names.ts';
 import { missingCode, openRecordFile, type RecordFile } from './recordFile.ts';
-import { WorkerFilesError } from '../worker-files.ts';
 import { SaveFailed, addRecordFile, saveErrorCode } from './save.ts';
+import { WorkerFilesError, deleteWorkerFile, fileWorker, putWorkerFile, workerStorePath } from '../worker-files.ts';
 import { StoreOff, dropStored, storeEnabled, storeFiles } from './store.ts';
 
 // PDF из WACZ сохранённого архива ссылки досье: служба архивации воспроизводит главную страницу архива и печатает её
@@ -164,13 +164,29 @@ async function print(deps: Deps, o: WaczPdfOrder, job: PdfJob) {
   }
 }
 
-/** Сохранить PDF и добавить его в запись; ответ — куда. */
-async function save(deps: Deps, o: WaczPdfOrder, record: LinkArchive, url: string, pdf: Buffer, signal: AbortSignal): Promise<'server' | 'drive'> {
+/**
+ * Сохранить PDF и добавить его в запись; ответ — куда. Запись в папке воркера её автор дополняет туда же, пока воркер
+ * на связи; иначе — хранилище сервера, затем Диск.
+ */
+async function save(deps: Deps, o: WaczPdfOrder, record: LinkArchive, url: string, pdf: Buffer, signal: AbortSignal): Promise<'server' | 'drive' | 'worker'> {
   const sha256 = createHash('sha256').update(pdf).digest('hex');
   const name = archiveFileName(url, record.at, 'pdf');
   const upload = { format: 'pdf' as const, name, mime: ARCHIVE_MIME.pdf, size: pdf.length, sha256, open: () => Readable.from(pdf) };
   const place = { userId: o.userId, dossierId: o.dossierId, itemId: o.itemId, archiveId: record.id };
   const entry = (where: Partial<LinkArchiveFile>): LinkArchiveFile => ({ format: 'pdf', ...where, name, size: pdf.length, sha256 });
+  const onWorker = record.storage === 'worker' && record.by === o.userId ? record.files.find((f) => f.workerSaved && f.workerId)?.workerId : undefined;
+  if (onWorker) {
+    try {
+      const worker = await fileWorker(deps, o.userId, onWorker);
+      const path = workerStorePath({ dossierId: o.dossierId, itemId: o.itemId, archiveId: record.id }, 'pdf');
+      await putWorkerFile(worker, path, upload, signal);
+      await addRecordFile(deps, place, entry({ workerId: worker.id, workerPath: path, workerName: worker.name.slice(0, 64), workerSaved: true }), () => deleteWorkerFile(worker, path));
+      return 'worker';
+    } catch (e) {
+      if (!(e instanceof WorkerFilesError) || signal.aborted) throw e;
+      console.warn(`wacz-pdf: PDF не сохранён у воркера (${e.code}) — сохраняется на сервере`);
+    }
+  }
   let refused: unknown = new StoreOff();
   if (storeEnabled()) {
     try {
@@ -184,7 +200,7 @@ async function save(deps: Deps, o: WaczPdfOrder, record: LinkArchive, url: strin
   }
   // Файлы записи на Диске читаются с Диска её автора — чужой архив на свой Диск не дополнить.
   const drive = deps.drive;
-  if (!drive || record.by !== o.userId || (record.storage ?? 'drive') === 'server' || !(await deps.driveAccounts.get(o.userId))) throw refused;
+  if (!drive || record.by !== o.userId || ['server', 'worker'].includes(record.storage ?? 'drive') || !(await deps.driveAccounts.get(o.userId))) throw refused;
   const d = await deps.dossiers.get(o.dossierId);
   if (!d) throw new SaveFailed('NO_RIGHTS');
   let ids: string[];

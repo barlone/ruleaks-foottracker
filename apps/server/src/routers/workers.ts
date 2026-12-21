@@ -7,8 +7,8 @@ import { EntriesExhausted } from '../adapters/worker-pairings.ts';
 import { WORKER_ONLINE_MS } from '../tasks/remote.ts';
 import { activeProcedure, authedProcedure, isAdmin, router } from '../trpc.ts';
 import { encodeInvite, entryCandidates, peersChanged, WORKER_MTU, wgKeyPair } from '../workers-wg.ts';
-import { WorkerFilesError, fileSources, fileWorker, listFolder } from '../worker-files.ts';
-import { WORKER_PATH_MAX, type WorkerFileSource, type WorkerFolderView } from '@ft/shared';
+import { WorkerFilesError, fileSources, fileWorker, listFolder, listWorkerStore } from '../worker-files.ts';
+import { WORKER_PATH_MAX, type WorkerFileSource, type WorkerFolderView, type WorkerStoreView } from '@ft/shared';
 
 // Раздел «Воркеры» в окне пользователя: привязка службы dsStalkerWorker к аккаунту, список и отзыв привязок.
 // Сам воркер сюда не ходит — его маршруты в worker-api.ts (/worker/v1).
@@ -54,6 +54,20 @@ export const workersRouter = router({
     if (!appConfig.workers.enabled) return [];
     return fileSources(ctx.deps, ctx.user.id);
   }),
+
+  /** Подпапка сайта dsStalker у своего воркера: занято, предел, свободно на диске (для «Куда сохранить»). */
+  store: authedProcedure
+    .input(z.object({ workerId: z.string().min(1).max(64) }))
+    .query(async ({ ctx, input }): Promise<WorkerStoreView> => {
+      if (!appConfig.workers.enabled) throw notFound();
+      try {
+        const s = await listWorkerStore(await fileWorker(ctx.deps, ctx.user.id, input.workerId));
+        return { used: s.used, limit: s.limit, free: s.free };
+      } catch (e) {
+        if (!(e instanceof WorkerFilesError)) throw e;
+        throw new TRPCError({ code: e.code === 'WORKER_NOT_FOUND' ? 'NOT_FOUND' : 'CONFLICT', message: e.code });
+      }
+    }),
 
   /** Содержимое папки своего воркера (только владельцу). path — от корня папки через «/», '' — корень. */
   files: authedProcedure

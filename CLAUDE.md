@@ -758,7 +758,12 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   `startWorkerAttach`, `LinkArchive.storage = 'worker'`, file `workerId` / `workerPath` / `workerName`;
   `openRecordFile` → `locateRecordFile`). `workerPath` / `workerName` go only to whoever attached the file
   (`hideWorkerPaths` in `withRole` — folder names on someone's PC are not for every reader). Error codes `WORKER_*` (texts in `lib/errors.ts`). Tests:
-  `tests/worker-files.test.ts`.
+  `tests/worker-files.test.ts`. Writing: only into the worker's `dsStalker/` subfolder (dswg `store.go`), at
+  `dsStalker/<dossier>/<item>/<archive>.<pdf|wacz>` built from ids (`workerStorePath`; `STORE_PATH` = dswg
+  `storeRel`): `putWorkerFile` (Content-Length + X-Sha256; `FULL` → `WORKER_STORE_FULL`), `deleteWorkerFile`,
+  `listWorkerStore` (`workers.store`: used / limit / free). No DB table — dossiers are the truth: `dropWorkerSaved` on
+  record removal, eviction in `attachRecord` and dossier delete; `reconcileWorkerStore` (files with no record, older
+  than an hour) 30 s after `hello` with `files` and every 6 h, only with the project DB.
 
 ### Site archives
 
@@ -863,10 +868,12 @@ Archives are not in `.ftx` export or the PDF report.
 
 Where a capture is saved is the user's choice («Куда сохранить», `TargetField` in `SiteArchive.tsx`; `ARCHIVE_TARGETS`
 in `@ft/shared`; `start` takes `target`, absent = the old rule «Drive if connected»; remembered in localStorage
-`ft.archiveTarget`): `download` (nothing saved), `server`, `drive`, and a disabled «Агент dsStalkerWorker — не
-реализовано» row. `siteArchive.save({ id, target })` saves a finished job from the result dialog (it replaced
-`saveToDrive`). `archive/save.ts` `saveArchive(deps, target, …)` writes the record for both; `LinkArchive.storage`
-(`'drive'` when absent) says where the files are, a file has `driveFileId` or `storeId`.
+`ft.archiveTarget`): `download` (nothing saved), `server`, `drive`, `worker` (own file worker, online; `workerId` in
+`start` / `save`, remembered in `ft.archiveWorker`; `useTargetChoice` returns the whole `TargetChoice`).
+`siteArchive.save({ id, target, workerId? })` saves a finished job from the result dialog (it replaced
+`saveToDrive`). `archive/save.ts` `saveArchive(deps, target, …)` writes the record for all; `LinkArchive.storage`
+(`'drive'` when absent) says where the files are, a file has `driveFileId`, `storeId` or `workerId` + `workerPath`
+(`workerSaved: true` — the site saved it and deletes it with the record; without it — the user's own attached file).
 Server storage (`[userstorage] store-dir`; migration `20261211120000_archive-store`; port `ArchiveStoreRepo`,
 `adapters/postgres|memory/archiveStore.ts`; disk layer `archive/store.ts`): a file is
 `<store-dir>/<owner id>/<archive_store_files.id>.<pdf|wacz>` — the path is built only from ids. Space is charged to

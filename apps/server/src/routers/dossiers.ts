@@ -6,6 +6,7 @@ import {
   pairAllowed, type Dossier,
 } from '@ft/shared';
 import { dropDossierStore, finishDeletes } from '../archive/store.ts';
+import { dropWorkerSaved } from '../worker-files.ts';
 import type { Deps } from '../ports.ts';
 import { can, roleOf, type Action } from '../authz.ts';
 import { exportDossier } from '../export/build.ts';
@@ -374,10 +375,12 @@ export const dossiersRouter = router({
   }),
 
   remove: activeProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {
-    await load(ctx, input.id, 'manage');
+    const d = await load(ctx, input.id, 'manage');
     await ctx.deps.dossiers.remove(input.id);
-    // Вместе с досье уходят его архивы и медиафайлы из хранилища сервера (место возвращается тем, кто их сохранял).
+    // Вместе с досье уходят его архивы и медиафайлы из хранилища сервера (место возвращается тем, кто их сохранял)
+    // и архивы, сохранённые сайтом в папки воркеров (кто не на связи — уберёт сверка).
     await dropDossierStore(ctx.deps, input.id);
+    await dropWorkerSaved(ctx.deps, d.items.flatMap((i) => (i.type === 'link' ? i.archives ?? [] : [])));
     return true;
   }),
 });

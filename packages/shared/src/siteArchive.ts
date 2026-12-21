@@ -44,9 +44,10 @@ export interface ArchiveDriveView {
 
 /**
  * Куда сохранить снятый архив: download — никуда (файлы ждут скачивания keep-min), server — в хранилище сервера
- * (в счёт квоты пользователя), drive — на Google Диск пользователя.
+ * (в счёт квоты пользователя), drive — на Google Диск пользователя, worker — в подпапку dsStalker папки файлов своего
+ * воркера (workerFiles.ts; открывается, пока воркер на связи).
  */
-export const ARCHIVE_TARGETS = ['download', 'server', 'drive'] as const;
+export const ARCHIVE_TARGETS = ['download', 'server', 'drive', 'worker'] as const;
 export type ArchiveTarget = (typeof ARCHIVE_TARGETS)[number];
 
 /**
@@ -161,10 +162,10 @@ export interface ArchiveJobView {
   parts: ArchivePartView[];
   /** Код ошибки задания (ARCHIVE_TIMEOUT, ARCHIVE_UNAVAILABLE, …) — текст в apps/web/src/lib/errors.ts. */
   error: string | null;
-  /** Сохранение архива (на Диск или в хранилище сервера — target). */
+  /** Сохранение архива (на Диск, в хранилище сервера или в папку воркера — target). */
   drive: ArchiveDriveView;
   /** Куда архив сохранён или сохраняется; null — никуда (пока). */
-  target: 'server' | 'drive' | null;
+  target: 'server' | 'drive' | 'worker' | null;
 }
 
 export const isArchiveActive = (s: ArchiveJobState) => ARCHIVE_JOB_ACTIVE.includes(s);
@@ -321,5 +322,5 @@ export interface WaczPdfView {
   /** Страниц в готовом PDF. */
   pages: number | null;
   /** Куда сохранён: server — хранилище сервера, drive — Google Диск. */
-  saved: 'server' | 'drive' | null;
+  saved: 'server' | 'drive' | 'worker' | null;
 }

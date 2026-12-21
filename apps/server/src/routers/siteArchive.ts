@@ -12,7 +12,7 @@ import {
   ArchiveRefused, archiveChannels, archiveFile, archiveJob, cancelArchive, dismissArchive, dossierArchives, resolveChannel, saveArchiveJob, startArchive,
 } from '../archive/jobs.ts';
 import { cancelDriveLinkAttach, driveLinkAttachJob, startDriveLinkAttach, startWorkerAttach } from '../archive/attach.ts';
-import { WorkerFilesError } from '../worker-files.ts';
+import { WorkerFilesError, dropWorkerSaved, fileWorker } from '../worker-files.ts';
 import { playerToken, playerUrl } from '../archive/player.ts';
 import { missingCode, openRecordFile, workerGone, type RecordFile } from '../archive/recordFile.ts';
 import { VerifyBusy, cancelWaczVerify, startWaczVerify, waczVerifyJob } from '../archive/verify.ts';
@@ -81,6 +81,17 @@ export function checkCaptureUrl(url: string) {
   }
 }
 
+/** Свой воркер с папкой файлов и на связи — для «Куда сохранить» → «На компьютере с воркером». */
+async function workerFor(deps: Deps, userId: string, workerId: string | undefined) {
+  if (!workerId) throw new TRPCError({ code: 'BAD_REQUEST', message: 'WORKER_NOT_FOUND' });
+  try {
+    return await fileWorker(deps, userId, workerId);
+  } catch (e) {
+    if (e instanceof WorkerFilesError) throw new TRPCError({ code: e.code === 'WORKER_NOT_FOUND' ? 'NOT_FOUND' : 'CONFLICT', message: e.code });
+    throw e;
+  }
+}
+
 export const siteArchiveRouter = router({
   /** null — службы нет (кнопок архивации не видно). */
   config: authedProcedure.query(({ ctx }) =>
@@ -129,6 +140,8 @@ export const siteArchiveRouter = router({
       dossierId: Id, itemId: Id, formats: z.array(z.enum(ARCHIVE_FORMATS)).min(1).max(ARCHIVE_FORMATS.length), channel: Channel,
       /** Куда сохранить снятое; не указано — на Google Диск, если он подключён. */
       target: z.enum(ARCHIVE_TARGETS).optional(),
+      /** target = worker: свой воркер с папкой файлов. */
+      workerId: Id.optional(),
     }))
     .mutation(({ ctx, input }) => enabled(async () => {
       const d = await ctx.deps.dossiers.get(input.dossierId);
@@ -142,9 +155,14 @@ export const siteArchiveRouter = router({
         const st = await storeView(ctx.deps, ctx.user.id);
         if (st.state !== 'ok') throw new TRPCError({ code: 'FORBIDDEN', message: st.state === 'off' ? 'STORE_OFF' : 'STORE_DENIED' });
       }
+      // Воркер должен быть своим, с папкой и на связи уже сейчас; место он проверит при записи.
+      if (input.target === 'worker') await workerFor(ctx.deps, ctx.user.id, input.workerId);
       try {
         const channel = await resolveChannel(input.channel);
-        return startArchive(ctx.user.id, { dossierId: d.id, itemId: item.id, url: item.url, formats: input.formats, channel, target: input.target });
+        return startArchive(ctx.user.id, {
+          dossierId: d.id, itemId: item.id, url: item.url, formats: input.formats, channel, target: input.target,
+          workerId: input.target === 'worker' ? input.workerId : null,
+        });
       } catch (e) {
         return refused(e);
       }
@@ -199,10 +217,14 @@ export const siteArchiveRouter = router({
     return true;
   }),
 
-  /** Сохранить готовое задание из окна итога — на Диск или в хранилище сервера (сразу не сохранялось или не удалось). */
-  save: activeProcedure.input(z.object({ id: Id, target: z.enum(['drive', 'server']) })).mutation(({ ctx, input }) => enabled(() => {
+  /**
+   * Сохранить готовое задание из окна итога — на Диск, в хранилище сервера или в папку своего воркера (сразу не
+   * сохранялось или не удалось).
+   */
+  save: activeProcedure.input(z.object({ id: Id, target: z.enum(['drive', 'server', 'worker']), workerId: Id.optional() })).mutation(({ ctx, input }) => enabled(async () => {
+    if (input.target === 'worker') await workerFor(ctx.deps, ctx.user.id, input.workerId);
     try {
-      return saveArchiveJob(ctx.user.id, input.id, input.target);
+      return saveArchiveJob(ctx.user.id, input.id, input.target, input.workerId ?? null);
     } catch (e) {
       if (e instanceof ArchiveRefused) throw new TRPCError({ code: e.message === 'NOT_FOUND' ? 'NOT_FOUND' : 'CONFLICT', message: e.message, cause: e });
       throw e;
@@ -375,6 +397,8 @@ export const siteArchiveRouter = router({
       });
       const stored = storeIdsOf(record);
       await dropStored(ctx.deps, stored);
+      // Файлы, сохранённые сайтом в папку воркера, без записи не нужны никому — удаляются (воркер не на связи — сверка).
+      await dropWorkerSaved(ctx.deps, [record]);
       const onDrive = driveIdsOf(record);
       const trashed = onDrive.length > 0 && record.by === ctx.user.id && !!ctx.deps.drive;
       if (trashed) await ctx.deps.drive!.trash(record.by, onDrive);

@@ -947,6 +947,11 @@ function VariantPicker({
     else next.add(id);
     onChange(next);
   };
+  // Отмечен ли по той же колонке ФИО парный вариант: вместе они ищут иначе, чем порознь (listRowQueries).
+  const pairOn = (v: ListSearchVariant, withBday: boolean) =>
+    variants.some((x) => x.kind === 'name' && x.withBday === withBday && x.columns[0] === v.columns[0] && value.has(x.id));
+  const plainOn = (v: ListSearchVariant) => pairOn(v, false);
+  const datedOn = (v: ListSearchVariant) => pairOn(v, true);
   return (
     <div className="mt-4">
       <div className="mb-2 flex items-center gap-2 font-mono text-xs text-dim">
@@ -964,9 +969,16 @@ function VariantPicker({
             <span className="font-mono text-[11px] text-mute">
               {tn(v.columns.length, 'колонка|колонки|колонок')} {v.columns.map(title).join(' + ')}
             </span>
-            {v.withBday && <span className="w-full pl-6 text-xs text-mute">{t('Если в строке нет даты рождения, поиск идёт только по ФИО.')}</span>}
+            {v.withBday && (
+              <span className="w-full pl-6 text-xs text-mute">
+                {plainOn(v) ? t('Если в строке нет даты рождения, поиск идёт только по ФИО.') : t('Если в строке нет даты рождения, поиск по ФИО не идёт. Чтобы искать и такие строки, отметьте ещё «ФИО без даты рождения».')}
+              </span>
+            )}
             {v.kind === 'name' && !v.withBday && (
-              <span className="w-full pl-6 text-xs text-mute">{t('Без даты рождения совпадений обычно очень много; ФИО нужно полное или «фамилия + оба инициала».')}</span>
+              <span className="w-full pl-6 text-xs text-mute">
+                {datedOn(v) && <>{t('Только по строкам, в которых нет даты рождения.')} </>}
+                {t('Без даты рождения совпадений обычно очень много; ФИО нужно полное или «фамилия + оба инициала».')}
+              </span>
             )}
           </label>
         ))}

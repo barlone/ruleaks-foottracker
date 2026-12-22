@@ -365,6 +365,8 @@ const en: Record<string, string> = {
   'Настройки поиска списком не прошли проверку — обновите страницу и выберите списки заново': 'The list search settings failed validation — reload the page and choose the lists again',
   'В отобранных строках нет значений для отмеченных вариантов поиска. Отметьте другой вариант или измените отбор строк': 'The selected rows have no values for the chosen search variants. Choose another variant or change the row selection',
   'Если в строке нет даты рождения, поиск идёт только по ФИО.': 'If the row has no date of birth, the search uses the name only.',
+  'Если в строке нет даты рождения, поиск по ФИО не идёт. Чтобы искать и такие строки, отметьте ещё «ФИО без даты рождения».': 'If the row has no date of birth, it is not searched by name. To search such rows too, also tick “Full name without date of birth”.',
+  'Только по строкам, в которых нет даты рождения.': 'Only for rows that have no date of birth.',
   'Условию по возрасту нужна отмеченная колонка «Дата рождения» в списке результатов.': 'The age condition needs a selected “Date of birth” column in the results list.',
   'Условие фильтра ссылается на колонку, которая останется незаполненной.': 'A filter condition refers to a column that will stay empty.',
   'отсеяно фильтром: {n}': 'filtered out: {n}',

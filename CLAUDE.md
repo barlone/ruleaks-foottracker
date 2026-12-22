@@ -369,9 +369,9 @@ The attribute search page has two tabs: «Интерактивный поиск�
 `features/search/ListSearchTab.tsx`, settings in `ListSetup` — `listSearch.ts`) — batch search over a list from «Списки».
 The page picks and checks the source list (any readable; not empty, with at least one column of a searchable type —
 `LIST_SEARCH_KINDS` / `listSearchColumns` in `@ft/shared` `lists.ts`), its search variants — one per searchable column
-plus «ФИО + дата рождения» for every names × bdays column pair (`listSearchVariants`; a row without a date is
-searched by the name alone — `listRowQueries`; the separate «ФИО без даты» variant is off by default when a date
-column exists and never doubles a dated search of the same name column), an optional
+plus «ФИО + дата рождения» for every names × bdays column pair (`listSearchVariants`; it skips a row
+without a date — `listRowQueries`; the separate «ФИО без даты» variant is off by default when a date column exists,
+and chosen together with the dated one it searches only the rows without a date), an optional
 row selection — start row, how many rows, admission condition by a flag or a colour-mark column (`ListRowFilter`,
 `planListRows`; rows failing the condition or having no value for the chosen variants are skipped and not counted; optional
 `markColumnId` — a flag column of the source list the job raises on a row once all its searches answered and

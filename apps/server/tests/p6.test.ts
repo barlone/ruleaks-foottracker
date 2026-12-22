@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import sharp from 'sharp';
-import { aggregateLeakTuples, listRowQueries, parseNameQuery, searchParams, findKind, type LeakCard, type ListResultColumn } from '@ft/shared';
+import { aggregateLeakTuples, listRowQueries, listSearchVariants, parseNameQuery, searchParams, findKind, type LeakCard, type ListResultColumn } from '@ft/shared';
 
 process.env.FT_CONFIG = resolve('apps/server/tests/test.ini');
 const { HttpGateway } = await import('../src/adapters/http/gateway.ts');
@@ -36,10 +36,19 @@ test('names: any Cyrillic letters and an apostrophe are accepted', () => {
   for (const q of ['Smith John', "'Иван Пётр", "Иван' Пётр", 'Иванов 5']) assert.ok(parseNameQuery(q).problem, q);
 });
 
-test('list search: an impossible date means a search by the name alone', () => {
-  const q = (b: string) => listRowQueries({ id: 'r', cells: { n: 'Иванов Иван', b } }, [{ id: 'v', kind: 'name', columns: ['n', 'b'], withBday: true } as never]).map((x) => x.value);
-  assert.deepEqual(q('31.02.1990'), ['Иванов Иван']);
-  assert.deepEqual(q('28.02.1990'), ['Иванов Иван 28.02.1990']);
+test('list search: a row without a (possible) date is searched by the name alone only when that variant is chosen', () => {
+  const all = listSearchVariants([{ id: 'n', type: 'names' }, { id: 'b', type: 'bdays' }]);
+  const dated = all.filter((v) => v.withBday);
+  const plain = all.filter((v) => !v.withBday);
+  const q = (b: string, variants: typeof all) => listRowQueries({ id: 'r', cells: { n: 'Иванов Иван', b } }, variants).map((x) => x.value);
+  for (const none of ['', '31.02.1990']) {
+    assert.deepEqual(q(none, dated), []);
+    assert.deepEqual(q(none, all), ['Иванов Иван']);
+    assert.deepEqual(q(none, plain), ['Иванов Иван']);
+  }
+  assert.deepEqual(q('28.02.1990', dated), ['Иванов Иван 28.02.1990']);
+  assert.deepEqual(q('28.02.1990', all), ['Иванов Иван 28.02.1990']);
+  assert.deepEqual(q('28.02.1990', plain), ['Иванов Иван']);
 });
 
 test('folding: merges follow the rules and thousands of records take a moment', () => {

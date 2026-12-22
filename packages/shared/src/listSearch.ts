@@ -249,16 +249,16 @@ export interface ListRowQuery {
 
 /**
  * Поиски по одной строке исходного списка — по каждому отмеченному варианту, у которого в строке есть значение.
- * ФИО с датой рождения: «ФИО ДД.ММ.ГГГГ»; если даты в строке нет, такой вариант ищет по одному ФИО. По одной
- * колонке ФИО поиск без даты идёт один раз и только когда по ней нет поиска с датой: тот же ФИО без даты нашёл бы
- * те же записи и ещё чужие. Невозможная дата (31.02) — всё равно что никакой. ФИО, которое шлюз не примет (правила
- * parseNameQuery), пропускается.
+ * ФИО с датой рождения: «ФИО ДД.ММ.ГГГГ»; если даты в строке нет, такой вариант ничего не ищет. По одному ФИО ищет
+ * только вариант «ФИО без даты»; отмечены оба — он работает лишь по строкам, где нет поиска с датой: тот же ФИО без
+ * даты нашёл бы те же записи и ещё чужие. Невозможная дата (31.02) — всё равно что никакой. ФИО, которое шлюз не
+ * примет (правила parseNameQuery), пропускается.
  */
 export function listRowQueries(row: ListRow, variants: readonly ListSearchVariant[]): ListRowQuery[] {
   const out: ListRowQuery[] = [];
   /** Колонки ФИО, по которым есть поиск с датой. */
   const dated = new Set<string>();
-  /** Колонка ФИО → вариант, от имени которого пойдёт поиск без даты (первый из подходящих). */
+  /** Колонка ФИО → отмеченный вариант «ФИО без даты». */
   const plain = new Map<string, ListSearchVariant>();
   for (const v of variants) {
     const column = v.columns[0]!;
@@ -274,11 +274,15 @@ export function listRowQueries(row: ListRow, variants: readonly ListSearchVarian
       out.push({ variant: v.id, kind: v.kind, value });
       continue;
     }
-    const date = v.withBday ? listDate(row.cells[v.columns[1]!] ?? '') : null;
+    if (!v.withBday) {
+      plain.set(column, v);
+      continue;
+    }
+    const date = listDate(row.cells[v.columns[1]!] ?? '');
     if (date && !parseNameQuery(`${value} ${date}`).problem) {
       dated.add(column);
       out.push({ variant: v.id, kind: v.kind, value: `${value} ${date}` });
-    } else if (!plain.has(column)) plain.set(column, v);
+    }
   }
   for (const [column, v] of plain) {
     const value = (row.cells[column] ?? '').trim();

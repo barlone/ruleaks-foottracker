@@ -85,6 +85,7 @@ server {
         location /worker/ {
             proxy_pass              http://<IP LXC>:8080;
             proxy_read_timeout      90s;
+            client_max_body_size    65m;
         }
 
         # Всё прочее: SPA, /geo/, /scans/, /assets/.

@@ -240,17 +240,26 @@ export class HttpDriveStorage implements DriveStorage {
     const session = init.headers.get('location');
     await init.body?.cancel();
     if (!session?.startsWith('https://www.googleapis.com/upload/drive/v3/files')) throw new DriveError('HTTP', 'upload init: нет адреса сессии');
-    const put = await gfetch(session, {
-      method: 'PUT',
-      headers: { 'Content-Type': f.mime, 'Content-Length': String(f.size) },
-      body: Readable.toWeb(Readable.from(f.open())) as ReadableStream,
-      // @ts-expect-error — undici: тело-поток требует duplex
-      duplex: 'half',
-      signal,
-      timeoutMs: this.cfg.uploadTimeoutMs,
-    });
-    if (!put.ok) return fail(put, 'upload');
-    return ((await put.json()) as { id: string }).id;
+    signal.throwIfAborted();
+    const source = f.open() as Readable;
+    // Обрыв чтения приходит и через тело запроса; без слушателя ошибка уже закрытого источника уронила бы процесс.
+    source.on('error', () => {});
+    try {
+      const put = await gfetch(session, {
+        method: 'PUT',
+        headers: { 'Content-Type': f.mime, 'Content-Length': String(f.size) },
+        body: Readable.toWeb(Readable.from(source)) as ReadableStream,
+        // @ts-expect-error — undici: тело-поток требует duplex
+        duplex: 'half',
+        signal,
+        timeoutMs: this.cfg.uploadTimeoutMs,
+      });
+      if (!put.ok) return await fail(put, 'upload');
+      return ((await put.json()) as { id: string }).id;
+    } finally {
+      // Нет связи, отказ до конца тела, отмена: недочитанный файл сам не закроется и держал бы место до перезапуска.
+      source.destroy();
+    }
   }
 
   async open(owner: string, ref: DriveFileRef, range?: ByteRange) {

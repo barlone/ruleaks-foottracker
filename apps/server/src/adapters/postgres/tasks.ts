@@ -82,9 +82,9 @@ export class PgTasks implements TaskRepo {
     if (owner !== null && !isUuid(owner)) return [];
     // Отбор — отдельным шагом (MATERIALIZED): LIMIT с SKIP LOCKED внутри IN (…) планировщик вправе выполнить не раз.
     // В SET справа — прежние значения строки: attempts растёт только у задания, взятого после истёкшей аренды.
-    const r = await this.db.query<Row>(
+    const r = await this.db.query<Row & { prev_runner: string | null }>(
       `WITH pick AS MATERIALIZED (
-         SELECT id FROM tasks
+         SELECT id, runner FROM tasks
          WHERE kind = ANY($2::text[])
            AND ((state = 'queued' AND (NOT $5::boolean OR site_after <= now())) OR (state = 'running' AND lease_until < now()))
            AND ($6::uuid IS NULL OR owner_id = $6::uuid)
@@ -94,10 +94,10 @@ export class PgTasks implements TaskRepo {
          state = 'running', runner = $1, lease_until = now() + $4::int * interval '1 millisecond',
          attempts = t.attempts + (t.state = 'running')::int, started_at = COALESCE(t.started_at, now())
        FROM pick WHERE t.id = pick.id
-       RETURNING ${COLS.split(', ').map((c) => `t.${c}`).join(', ')}`,
+       RETURNING ${COLS.split(', ').map((c) => `t.${c}`).join(', ')}, pick.runner AS prev_runner`,
       [runner, [...kinds], limit, leaseMs, site, owner],
     );
-    return r.rows.map(task).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return r.rows.map((x) => ({ ...task(x), prevRunner: x.prev_runner })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
   async plan(id: string) {

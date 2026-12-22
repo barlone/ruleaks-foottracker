@@ -56,7 +56,7 @@ export class MemoryTasks implements TaskRepo {
   async claim(runner: string, kinds: readonly string[], limit: number, leaseMs: number, who: TaskClaimer) {
     const now = Date.now();
     const site = 'site' in who;
-    const got: Task[] = [];
+    const got: Array<Task & { prevRunner: string | null }> = [];
     for (const t of this.list) {
       if (got.length >= limit) break;
       if (!kinds.includes(t.kind)) continue;
@@ -65,11 +65,12 @@ export class MemoryTasks implements TaskRepo {
       if (t.state === 'queued' && site && t.siteAfter > now) continue;
       if (!site && who.ownerId !== null && t.ownerId !== who.ownerId) continue;
       if (expired) t.attempts++;
+      const prevRunner = t.runner;
       t.state = 'running';
       t.runner = runner;
       t.leaseUntil = now + leaseMs;
       t.startedAt ??= new Date().toISOString();
-      got.push(out(t));
+      got.push({ ...out(t), prevRunner });
     }
     return got;
   }

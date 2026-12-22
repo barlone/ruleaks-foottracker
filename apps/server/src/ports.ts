@@ -716,9 +716,10 @@ export interface TaskRepo {
   /**
    * Захват: до limit заданий этих видов — из очереди и идущих с истёкшей арендой (такому растёт attempts) —
    * в порядке постановки. Захваченные — running с арендой на leaseMs. who — кому: сайт не берёт из очереди задания,
-   * чья фора воркерам (site_after) не вышла, личный воркер берёт только задания своего владельца.
+   * чья фора воркерам (site_after) не вышла, личный воркер берёт только задания своего владельца. prevRunner — за кем
+   * задание с истёкшей арендой числилось до захвата; null — взято из очереди.
    */
-  claim(runner: string, kinds: readonly string[], limit: number, leaseMs: number, who: TaskClaimer): Promise<Task[]>;
+  claim(runner: string, kinds: readonly string[], limit: number, leaseMs: number, who: TaskClaimer): Promise<Array<Task & { prevRunner: string | null }>>;
   /** План задания (снимок работы, записанный при создании); null — задания нет или оно завершено. */
   plan(id: string): Promise<unknown>;
   /**

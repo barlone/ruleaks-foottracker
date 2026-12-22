@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  LIST_MAX_ROWS, aggregateLeakTuples, chosenListVariants, findKind, listChecksProblem, listConditionValid, listMarkColumns, listResultColumns, listRowPasses,
+  LIST_MAX_ROWS, LIST_TEXTLIST, aggregateLeakTuples, chosenListVariants, findKind, listChecksProblem, listConditionValid, listMarkColumns, listResultColumns, listRowPasses,
   newId,
   planListRows, rawSearchPath, searchParams,
   type LeakCard, type ListResultColumn, type ListRow, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
@@ -8,9 +8,9 @@ import {
 import { can } from '../authz.ts';
 import { appConfig, config } from '../config.ts';
 import { listSearchNotification } from '../notify/task.ts';
-import { TaskBusy, TaskLost, type Deps, type GatewayStats, type Task } from '../ports.ts';
+import { TaskBusy, TaskLost, type DataListHead, type Deps, type GatewayStats, type Task } from '../ports.ts';
 import {
-  GATEWAY_BAD_PARAMS, GatewayResult, execGatewayWork, gatewayContext,
+  GATEWAY_BAD_PARAMS, GATEWAY_TOO_BIG, GatewayResult, execGatewayWork, gatewayContext,
   type GatewayCall, type GatewayContext, type GatewayWork,
 } from '../tasks/gatewayWork.ts';
 import { diagLog, diagOn } from '../diag.ts';
@@ -145,13 +145,34 @@ function callOf(q: PlannedListRow['queries'][number]): GatewayCall | null {
 /** Сколько id строк результата прошлой попытки убирается перед повтором строки (см. applyStep). */
 const RETRY_SWEEP_ROWS = 5000;
 
-async function permitted(deps: Deps, userId: string, req: ListSearchRequest, token: string) {
+const NO_RIGHTS = 'Доступ изменился — поиск списком остановлен';
+
+/** Токен, права на списки и их колонки сейчас; строка — почему продолжать нельзя. */
+async function current(deps: Deps, userId: string, p: Params, token: string): Promise<{ target: DataListHead } | string> {
+  const { req } = p;
   const user = await deps.users.get(userId);
-  if (!user || !(await deps.bot.getAccess(user.tgId)).active || await deps.bot.getApiToken(user.tgId) !== token) return false;
+  if (!user || !(await deps.bot.getAccess(user.tgId)).active || await deps.bot.getApiToken(user.tgId) !== token) return NO_RIGHTS;
   const source = await deps.lists.head(req.sourceId);
-  if (!source || !can(userId, req.markColumnId ? 'edit' : 'read', source)) return false;
+  if (!source || !can(userId, req.markColumnId ? 'edit' : 'read', source)) return NO_RIGHTS;
   const target = await deps.lists.head(req.targetId);
-  return !!target && can(userId, 'edit', target);
+  if (!target || !can(userId, 'edit', target)) return NO_RIGHTS;
+  return columnsChanged(p, source, target) ?? { target };
+}
+
+/**
+ * Колонки, с которыми поиск запущен, ещё на месте? Удалённую или сменившую тип хранилище молча пропустило бы: строки
+ * легли бы без части найденного, а счётчики росли бы, как будто всё записано.
+ */
+function columnsChanged({ req, cols }: Params, source: DataListHead, target: DataListHead): string | null {
+  const lost = cols.some((c) => {
+    const type = target.columns.find((x) => x.id === c.id)?.type;
+    return c.multi ? type !== LIST_TEXTLIST : type !== c.field;
+  });
+  if (lost) return 'В списке результатов удалили или изменили колонку, в которую пишет поиск, — поиск списком остановлен';
+  if (req.markColumnId && !listMarkColumns(source.columns).some((c) => c.id === req.markColumnId)) {
+    return 'В исходном списке удалили или изменили колонку отметки — поиск списком остановлен';
+  }
+  return null;
 }
 
 /** Идущее задание: строки плана, ход и запись найденного. Шаг seq — строка плана с этим номером. */
@@ -171,8 +192,6 @@ class ListSearchRun implements StepRun {
   constructor(
     private deps: Deps, private task: Task, token: string, private rows: PlannedListRow[],
     private v: Progress,
-    /** Сколько строк сейчас в списке результатов (предел — LIST_MAX_ROWS). */
-    private targetRows: number,
   ) {
     this.context = gatewayContext(token);
   }
@@ -189,12 +208,11 @@ class ListSearchRun implements StepRun {
    * её номера после свёртки, и если шлюз на повторе ответил иначе, вставка по занятым id оставила бы старые (возможно,
    * неполные) строки вместо новых.
    */
-  private async sweepRetry(deps: Deps, pos: number): Promise<void> {
-    if (!this.firstStep) return;
+  private async sweepRetry(deps: Deps, target: DataListHead, pos: number): Promise<DataListHead> {
+    if (!this.firstStep) return target;
     this.firstStep = false;
-    const { req } = this.task.params as Params;
-    await deps.lists.removeRows(req.targetId, Array.from({ length: RETRY_SWEEP_ROWS }, (_, n) => resultRowId(this.task, pos, n)));
-    this.targetRows = (await deps.lists.head(req.targetId))?.rowCount ?? this.targetRows;
+    await deps.lists.removeRows(target.id, Array.from({ length: RETRY_SWEEP_ROWS }, (_, n) => resultRowId(this.task, pos, n)));
+    return (await deps.lists.head(target.id)) ?? target;
   }
 
   next(): StepUnit | null {
@@ -254,10 +272,9 @@ class ListSearchRun implements StepRun {
     this.gatewayWas = g;
   }
 
-  async authorize(deps = this.deps): Promise<StepFailed | null> {
-    const { req } = this.task.params as Params;
-    if (await permitted(deps, this.task.ownerId, req, this.context.token)) return null;
-    return { state: 'failed', error: 'Доступ изменился — поиск списком остановлен', progress: this.progress() };
+  async authorize(): Promise<StepFailed | null> {
+    const now = await current(this.deps, this.task.ownerId, this.task.params as Params, this.context.token);
+    return typeof now === 'string' ? { state: 'failed', error: now, progress: this.progress() } : null;
   }
 
   async apply(seq: number, result: unknown): Promise<StepEnd | null> {
@@ -265,7 +282,9 @@ class ListSearchRun implements StepRun {
     const end = await this.deps.atomic({ kind: 'lists', ids: [req.sourceId, req.targetId], userId: this.task.ownerId }, async (tx) => {
       // Задание могли перехватить или закончить, пока исполнитель молчал: писать в списки он уже не вправе.
       if (!this.task.runner || !(await tx.tasks.hold(this.task.id, this.task.runner))) throw new TaskLost();
-      return (await this.authorize(tx)) ?? this.applyStep(tx, seq, result);
+      const now = await current(tx, this.task.ownerId, this.task.params as Params, this.context.token);
+      if (typeof now === 'string') return { state: 'failed', error: now, progress: this.progress() } satisfies StepFailed;
+      return this.applyStep(tx, now.target, seq, result);
     });
     this.diag = await diagOn(this.deps, this.task.ownerId);
     this.report(end !== null || this.v.done >= this.rows.length);
@@ -273,7 +292,8 @@ class ListSearchRun implements StepRun {
     return end;
   }
 
-  private async applyStep(deps: Deps, seq: number, result: unknown): Promise<StepEnd | null> {
+  /** target — список результатов, прочитанный в этой же транзакции: колонки проверены, число строк — нынешнее. */
+  private async applyStep(deps: Deps, target: DataListHead, seq: number, result: unknown): Promise<StepEnd | null> {
     const { task, v } = this;
     const t = this.spent;
     let at = Date.now();
@@ -316,6 +336,8 @@ class ListSearchRun implements StepRun {
       v.errors++;
       if (res.code === GATEWAY_BAD_PARAMS) continue;
       complete = false;
+      // Шлюз ответил, но ответ не поместился в запрос воркера к сайту: это не сбой шлюза, следующая строка пройдёт.
+      if (res.code === GATEWAY_TOO_BIG) continue;
       if (++this.fails >= MAX_FAILS_IN_ROW) {
         return failed(`Поиск остановлен на строке ${row.pos}: шлюз ${MAX_FAILS_IN_ROW} раз подряд ответил ошибкой — ${res.error}`);
       }
@@ -332,16 +354,15 @@ class ListSearchRun implements StepRun {
     const found = folded.filter((cells) => listRowPasses(cells, req.checks, cols, now));
     v.rejected += folded.length - found.length;
     lap('filter');
-    await this.sweepRetry(deps, row.pos);
+    const { rowCount } = await this.sweepRetry(deps, target, row.pos);
     if (found.length) {
       // Найденное по строке не помещается целиком — не пишется ничего и строка не считается обработанной: продолжение
       // (с другим или очищенным списком) начнётся с неё, а не потеряет остаток.
-      if (this.targetRows + found.length > LIST_MAX_ROWS) {
+      if (rowCount + found.length > LIST_MAX_ROWS) {
         return failed(`В списке результатов достигнут предел в ${LIST_MAX_ROWS} строк — поиск остановлен на строке ${row.pos}`);
       }
       const added: ListRow[] = found.map((cells, n) => ({ id: resultRowId(task, row.pos, n), cells }));
       await deps.lists.addRows(req.targetId, added);
-      this.targetRows += added.length;
       v.written += added.length;
       t.written += added.length;
       t.writes++;
@@ -382,10 +403,12 @@ export function listSearchSteps(deps: Deps): StepHandler {
       const [source, target] = await Promise.all([deps.lists.head(req.sourceId), deps.lists.head(req.targetId)]);
       if (!source || !can(task.ownerId, req.markColumnId ? 'edit' : 'read', source)) return failed('Исходный список больше недоступен — поиск списком остановлен');
       if (!target || !can(task.ownerId, 'edit', target)) return failed('Список результатов больше недоступен для правки — поиск списком остановлен');
+      const changed = columnsChanged(task.params as Params, source, target);
+      if (changed) return failed(changed);
       const rows = (await deps.tasks.plan(task.id)) as PlannedListRow[] | null;
       if (!Array.isArray(rows)) return failed('План поиска списком не найден — запустите поиск заново');
       if (v.done) console.log(`list-search ${task.id}: продолжение со строки плана ${v.done + 1} из ${rows.length}`);
-      return new ListSearchRun(deps, task, token, rows, v, target.rowCount);
+      return new ListSearchRun(deps, task, token, rows, v);
     },
     async exec(run, unit, signal) {
       const r = run as ListSearchRun;
@@ -445,7 +468,8 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   // На связи воркер владельца (или общий) — сайт даёт ему фору; не взял никто — исполнит сам.
   const headStart = appConfig.workers.enabled && appConfig.api.enabled && (await deps.workers.online(user.id, CAPABILITY, WORKER_ONLINE_MS));
   const task = await deps.atomic({ kind: 'lists', ids: [source.id, target.id], userId: user.id, enqueue: true }, async (tx) => {
-    if (!(await permitted(tx, user.id, req, token))) throw bad('доступ изменился');
+    const now = await current(tx, user.id, params, token);
+    if (typeof now === 'string') throw bad(now === NO_RIGHTS ? 'доступ изменился' : 'колонки списка изменились — обновите страницу');
     const queued = await tx.tasks.create({
       id: newId(), kind: LIST_SEARCH_KIND, ownerId: user.id, params, plan: rows, progress,
       siteDelayMs: headStart ? WORKER_HEAD_START_MS : 0,

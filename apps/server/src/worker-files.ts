@@ -307,6 +307,17 @@ export function workerStorePath(p: { dossierId: string; itemId: string; archiveI
   return `${WORKER_STORE_DIR}/${p.dossierId}/${p.itemId}/${p.archiveId}.${format}`;
 }
 
+/** Сохраняемые сейчас файлы, о которых в досье ещё нет записи: сверка их не трогает, что бы ни показывали часы воркера. */
+const unrecorded = new Set<string>();
+
+/** Файлы path… сохраняются; ответ вызвать, когда записаны в досье или убраны. */
+export function holdWorkerPaths(paths: readonly string[]): () => void {
+  for (const p of paths) unrecorded.add(p);
+  return () => {
+    for (const p of paths) unrecorded.delete(p);
+  };
+}
+
 /** Записать файл в подпапку сайта у воркера: воркер сверяет размер и sha256. Нет места — WORKER_STORE_FULL. */
 export async function putWorkerFile(w: WorkerRecord, path: string, f: { size: number; sha256: string; open: () => NodeJS.ReadableStream }, signal?: AbortSignal): Promise<void> {
   if (!STORE_PATH.test(path)) throw new WorkerFilesError('WORKER_PATH_BAD');
@@ -374,7 +385,7 @@ export async function reconcileWorkerStore(deps: Deps, w: WorkerRecord): Promise
   const now = Date.now();
   const byDossier = new Map<string, Array<{ path: string }>>();
   for (const f of store.files) {
-    if (now - f.mtime < ORPHAN_AGE_MS) continue;
+    if (now - f.mtime < ORPHAN_AGE_MS || unrecorded.has(f.path)) continue;
     const dossierId = STORE_PATH.exec(f.path)![1]!;
     const list = byDossier.get(dossierId);
     if (list) list.push(f);

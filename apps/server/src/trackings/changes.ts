@@ -23,6 +23,12 @@ function turn<T>(userId: string, fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+/**
+ * Полученные от шлюза изменения имени / ника / телефона, которые не удалось записать (сбой базы): второй раз шлюз о
+ * них не сообщит, поэтому они ждут здесь следующей проверки. Пользователь → Telegram ID → время.
+ */
+const unsaved = new Map<string, Record<string, string>>();
+
 async function save(deps: TrackingsDeps, userId: string, key: 'trackedAttrs' | 'trackedKnown', value: Record<string, string>) {
   const empty = !Object.keys(value).length;
   await deps.users.updateSettings(userId, empty ? {} : { [key]: value }, empty ? [key] : []);
@@ -31,6 +37,8 @@ async function save(deps: TrackingsDeps, userId: string, key: 'trackedAttrs' | '
 /** Изменение имени / ника / телефона просмотрено или отслеживания больше нет. */
 export function forgetAttrs(deps: TrackingsDeps, userId: string, tgid: string): Promise<void> {
   return turn(userId, async () => {
+    const waiting = unsaved.get(userId);
+    if (waiting) delete waiting[tgid];
     const { [tgid]: had, ...rest } = (await deps.users.get(userId))?.settings.trackedAttrs ?? {};
     if (had !== undefined) await save(deps, userId, 'trackedAttrs', rest);
   });
@@ -65,18 +73,23 @@ export function checkTrackings(
   deps: TrackingsDeps, userId: string, token: string, onFresh?: (fresh: FreshCounts, user: Omit<User, 'access'>) => Promise<void>,
 ): Promise<TgTrackingChange[]> {
   return turn(userId, async () => {
-    const reported = await deps.gateway.trackingChanges(token);
+    // Сначала — база: недоступна — шлюз не спрашивается и изменение остаётся у него.
     const user = await deps.users.get(userId);
+    const reported = await deps.gateway.trackingChanges(token);
     if (!user) return reported;
 
     let attrs = user.settings.trackedAttrs;
-    const fresh = reported.filter((c) => c.attrs);
-    if (fresh.length) {
-      const now = Object.fromEntries(fresh.map((c) => [c.tgid, c.attrs!]));
-      attrs = { ...attrs, ...now };
+    const fresh = { ...unsaved.get(userId), ...Object.fromEntries(reported.flatMap((c) => (c.attrs ? [[c.tgid, c.attrs]] : []))) };
+    if (Object.keys(fresh).length) {
+      unsaved.set(userId, fresh);
+      attrs = { ...attrs, ...fresh };
       // Отслеживание могли удалить другим клиентом — записи о таких не копятся бесконечно.
-      if (Object.keys(attrs).length > TRACKINGS_MAX) attrs = now;
+      if (Object.keys(attrs).length > TRACKINGS_MAX) {
+        const tracked = new Set((await deps.gateway.trackings(token)).map((x) => x.tgid));
+        attrs = Object.fromEntries(Object.entries(attrs).filter(([tgid]) => tracked.has(tgid)));
+      }
       await save(deps, userId, 'trackedAttrs', attrs);
+      unsaved.delete(userId);
     }
     const seen = new Set(reported.map((c) => c.tgid));
     const changes: TgTrackingChange[] = [

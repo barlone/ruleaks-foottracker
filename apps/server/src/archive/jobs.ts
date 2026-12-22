@@ -13,7 +13,8 @@ import { saveArchive, saveErrorCode, type SaveTarget } from './save.ts';
 // браузера: окно ожидания можно скрыть и закрыть досье, захват идёт дальше.
 // Перезапуск сервера всё забывает; осиротевший crawl служба удалит сама (DELETE_AFTER, docs/ARCHITECTURE.md форка).
 // Готовые файлы живут keep-min, затем crawl удаляется из службы. Одновременно — MAX_RUNNING на процесс
-// (у службы один Chrome на 1–2 захвата) и PER_USER на пользователя.
+// захватов (у службы один Chrome на 1–2 захвата; сохранение готового архива места не занимает) и PER_USER_RUNNING
+// заданий на пользователя.
 
 type Cfg = AppConfig['siteArchive'];
 
@@ -87,6 +88,9 @@ async function sweep() {
     }
   }
 }
+
+/** Ручное сохранение готового задания: файлы службы ещё читаются, убирать задание нельзя. */
+const isSaving = (j: Job) => !isArchiveActive(j.state) && j.drive.status === 'uploading';
 
 /** Удалить захват из службы (файлы, логи, строку с адресом цели). Ошибка — только в журнал службы и алерт. */
 async function dropCapture(j: Job) {
@@ -292,6 +296,8 @@ export function saveArchiveJob(userId: string, id: string, to: SaveTarget, worke
   if (j.preview) throw new ArchiveRefused('ARCHIVE_PREVIEW');
   if (j.state !== 'done' || j.drive.status === 'saved' || j.drive.status === 'uploading') return view(j);
   if (!j.ref || ![...j.parts.values()].some((p) => p.status === 'ok' && p.file)) throw new ArchiveRefused('ARCHIVE_EXPIRED');
+  // Сервер останавливается: сохранение уже не начнётся.
+  if (closing) throw new ArchiveRefused('ARCHIVE_UNAVAILABLE');
   j.drive = { status: 'uploading', error: null, archiveId: null };
   if (to === 'worker') j.workerId = workerId;
   void upload(j, to);
@@ -313,8 +319,9 @@ export function startArchive(userId: string, t: {
   const same = mine(userId).find((j) => j.itemId === t.itemId && j.url === t.url && j.preview === preview && isArchiveActive(j.state));
   if (same) return view(same);
   if (mine(userId).filter((j) => isArchiveActive(j.state)).length >= PER_USER_RUNNING) throw new ArchiveRefused('ARCHIVE_USER_BUSY');
-  if ([...jobs.values()].filter((j) => isArchiveActive(j.state)).length >= MAX_RUNNING) throw new ArchiveRefused('ARCHIVE_BUSY');
-  for (const j of mine(userId).filter((x) => !isArchiveActive(x.state)).slice(PER_USER - 1)) {
+  // Готовый архив, который ещё сохраняется (медленный канал воркера), Chrome службы не держит.
+  if ([...jobs.values()].filter((j) => isArchiveActive(j.state) && j.state !== 'uploading').length >= MAX_RUNNING) throw new ArchiveRefused('ARCHIVE_BUSY');
+  for (const j of mine(userId).filter((x) => !isArchiveActive(x.state) && !isSaving(x)).slice(PER_USER - 1)) {
     jobs.delete(j.id);
     void dropCapture(j);
   }
@@ -365,10 +372,10 @@ export function cancelArchive(userId: string, id: string): boolean {
   return true;
 }
 
-/** Убрать задание из списка (и файлы из службы) раньше срока. */
+/** Убрать задание из списка (и файлы из службы) раньше срока; false — его нет или его архив сейчас сохраняется. */
 export function dismissArchive(userId: string, id: string): boolean {
   const j = jobs.get(id);
-  if (!j || j.userId !== userId) return false;
+  if (!j || j.userId !== userId || isSaving(j)) return false;
   if (isArchiveActive(j.state)) cancelArchive(userId, id);
   jobs.delete(id);
   void dropCapture(j);

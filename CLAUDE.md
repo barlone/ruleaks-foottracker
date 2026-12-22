@@ -395,7 +395,9 @@ with the last processed source row — the way to resume by hand after a failure
 the request + list titles + result columns as of the start, `plan` = snapshot of the picked source rows with their
 queries, `progress` = the page counters (`done` is also the next plan row). After a restart the interrupted row is
 searched again; result row ids are derived from (task, source row, n) — `resultRowId` — and inserting a taken id adds
-nothing, so there are no duplicates. Each pickup re-reads the gateway token and re-checks the rights to both lists.
+nothing, so there are no duplicates. Each pickup re-reads the gateway token and re-checks the rights to both lists;
+every step does it again in its write transaction (`current`), together with the columns (a removed or retyped result / mark column
+fails the task — the store would silently drop the values) and the target's row count.
 The companion bot reports the end (`notify/task.ts`: counters only, no list titles, no error text).
 ARCHITECTURE.md §5.0.1.
 
@@ -718,7 +720,9 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   lease + fencing, `settleTask` for the result and notification, per-task serialization, the `StepRun` kept in
   memory and reopened from the DB after a site restart, a result with an unexpected `seq` (a repeat after a lost
   answer) just gets the expected unit. `claim` is a long poll (≤ 25 s, woken by `wakeTasks` through `waitQueued`);
-  the binding is re-read after a claim, so a worker revoked while it waited gets nothing.
+  the binding is re-read after a claim, so a worker revoked while it waited gets nothing. A task claimed again by the same runner name
+  after a site restart (`prevRunner`) waits one more lease before it is issued — the worker is most likely still running it.
+  A result body may be 64 MiB (`RESULT_BODY_LIMIT`); outcome `code: 413` = did not fit, not a gateway failure.
   A personal worker (`owner_id`) claims only its owner's tasks, a shared one (`owner_id NULL`) any — so only an admin
   (`users.isAdmin`, or the solo user) pairs or revokes a shared one (`routers/workers.ts`: `config` → null when
   off, `list`, `pair` → one-time code kept 10 min in memory by `adapters/worker-pairings.ts`, `revoke`).
@@ -767,7 +771,7 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   `storeRel`): `putWorkerFile` (Content-Length + X-Sha256; `FULL` → `WORKER_STORE_FULL`), `deleteWorkerFile`,
   `listWorkerStore` (`workers.store`: used / limit / free). No DB table — dossiers are the truth: `dropWorkerSaved` on
   record removal, eviction in `attachRecord` and dossier delete; `reconcileWorkerStore` (files with no record, older
-  than an hour; matched by path alone, since re-pairing gives the same computer a new worker id) 30 s after `hello` with
+  than an hour and not being saved right now — `holdWorkerPaths`, any new caller of `putWorkerFile` must hold its paths; matched by path alone, since re-pairing gives the same computer a new worker id) 30 s after `hello` with
   `files` and every 6 h, only with the project DB. Attaching from `dsStalker/` is refused and the folder is not listed
   (`inWorkerStore`): the site deletes files there. A connection gets 8 s (`CONNECT_MS`), then `WORKER_OFFLINE`.
 
@@ -785,7 +789,8 @@ makes the PDF fail). `deps.siteArchive = null` when `[config] site-archive` is o
 `archive/jobs.ts`: in-memory jobs driven by the server itself (not by browser polls — the progress window can be
 hidden), sha256 per file when done, files kept `keep-min`, then the crawl is deleted from the service (also on cancel,
 failure, «Удалить сейчас», timeout). Only the dossier's editors start a job, only for a link of that dossier (the URL
-comes from the item); only the starter sees it and downloads. Limits: 2 running per user, 4 per process, a repeat for a
+comes from the item); only the starter sees it and downloads. Limits: 2 running per user, 4 captures per process (a job already
+`uploading` does not count), a finished job being saved by hand cannot be dismissed or evicted, a repeat for a
 link already capturing returns that job. `routers/siteArchive.ts` (`config` → null when off, `start`, `job`, `list`,
 `cancel`, `dismiss`); files: `GET /site-archive/<job>/<pdf|wacz>` (`archive-files.ts`; PDF `?inline=1`, WACZ download
 only — it holds foreign pages with scripts). Vite and nginx proxy `/site-archive`.

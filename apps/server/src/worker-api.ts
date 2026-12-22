@@ -42,6 +42,9 @@ const BEAT_MS = 20_000;
 /** Отметка «на связи» пишется в базу не чаще этого (воркер обращается каждые секунды). */
 const SEEN_EVERY_MS = 15_000;
 
+/** Предел тела с результатом шага: ответы шлюза по всем поискам строки списка бывают больше общего предела сервера. */
+const RESULT_BODY_LIMIT = 64 * 1024 * 1024;
+
 const Boot = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const Info = z.object({
   version: z.string().trim().min(1).max(40),
@@ -216,8 +219,17 @@ export function registerWorkerApi(app: FastifyInstance, deps: Deps, steps: reado
     return reply.header('Cache-Control', 'no-store').send({ jobs });
   });
 
-  app.post<{ Params: { id: string } }>(`${WORKER_API_PATH}/tasks/:id/result`, async (req, reply) => {
-    const worker = await workerOf(req, reply);
+  // Тело тут большое, поэтому привязка проверяется до его чтения.
+  const resultFrom = new WeakMap<FastifyRequest, WorkerRecord>();
+  app.post<{ Params: { id: string } }>(`${WORKER_API_PATH}/tasks/:id/result`, {
+    bodyLimit: RESULT_BODY_LIMIT,
+    onRequest: async (req, reply) => {
+      const worker = await workerOf(req, reply);
+      if (!worker) return reply;
+      resultFrom.set(req, worker);
+    },
+  }, async (req, reply) => {
+    const worker = resultFrom.get(req);
     const b = worker && body(ResultBody, req, reply);
     if (!worker || !b) return;
     // Не uuid — такого задания нет (база на таком id ответила бы ошибкой, а не «не найдено»).

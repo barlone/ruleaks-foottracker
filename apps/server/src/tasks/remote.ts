@@ -46,6 +46,11 @@ interface Entry {
 export class RemoteTasks {
   private handlers = new Map<string, StepHandler>();
   private entries = new Map<string, Entry>();
+  /**
+   * Задания, которые их нынешний исполнитель точно не ведёт (сайт сам ответил ему «потеряно» или задание не открылось)
+   * либо уже ждал лишнюю аренду (см. claim): вторично взятое им же выдаётся сразу. Задание → исполнитель и когда.
+   */
+  private idle = new Map<string, { runner: string; at: number }>();
   /** Обращения по одному заданию идут по очереди. */
   private chains = new Map<string, Promise<unknown>>();
 
@@ -57,6 +62,11 @@ export class RemoteTasks {
   private sweep() {
     const old = Date.now() - RUN_IDLE_MS;
     for (const [id, e] of this.entries) if (e.touched < old) this.entries.delete(id);
+    for (const [id, x] of this.idle) if (x.at < old) this.idle.delete(id);
+  }
+
+  private markIdle(taskId: string, runner: string) {
+    this.idle.set(taskId, { runner, at: Date.now() });
   }
 
   private runner(worker: WorkerRecord, boot: string): string {
@@ -122,6 +132,7 @@ export class RemoteTasks {
     }
     const fresh: Entry = { runner, task, handler, run, touched: Date.now() };
     this.entries.set(taskId, fresh);
+    this.idle.delete(taskId);
     return fresh;
   }
 
@@ -150,12 +161,21 @@ export class RemoteTasks {
         // захват аренду продлил, второй раз то же задание воркеру не выдаётся — он вёл бы его дважды.
         const mine = this.entries.get(task.id);
         if (mine?.runner === runner && Date.now() - mine.touched < LEASE_MS) continue;
+        // То же после долгого перезапуска сайта: в памяти о задании ничего нет, но числилось оно за этим же запуском
+        // воркера — скорее всего он его и ведёт. Ждём ещё одну аренду: ведёт — продлит, нет — получит при новом захвате.
+        if (!mine && task.prevRunner === runner && this.idle.get(task.id)?.runner !== runner) {
+          this.markIdle(task.id, runner);
+          this.log(`задание ${task.kind} ${task.id}: аренда воркера «${worker.name}» истекала — ждём, ведёт ли он его`);
+          continue;
+        }
+        this.idle.delete(task.id);
         this.log(`задание ${task.kind} ${task.id}: взял воркер «${worker.name}»${task.attempts ? ` (после сбоя исполнителя, подряд: ${task.attempts})` : ''}`);
         try {
           const job = await this.serial(task.id, () => this.begin(task, runner));
           if (job) jobs.push(job);
         } catch (e) {
           // Задание останется за воркером без шага: аренда истечёт, его подхватят заново.
+          this.markIdle(task.id, runner);
           this.log(`задание ${task.kind} ${task.id}: не открылось — ${errorLine(e)}`);
           alert(`task:${task.kind}`, `Задание ${task.kind} не открылось для воркера: ${errorLine(e)}`);
         }
@@ -198,6 +218,7 @@ export class RemoteTasks {
         // Сбой применения (чаще всего — один неудавшийся запрос к базе) — не итог, как и у исполнителя сайта:
         // задание забывается здесь и с короткой арендой ждёт нового захвата (attempts + 1), шаг повторится.
         this.entries.delete(taskId);
+        this.markIdle(taskId, runner);
         await this.deps.tasks.beat(taskId, runner, RETRY_MS).catch(() => {});
         return { state: 'lost' };
       }
@@ -236,7 +257,10 @@ export class RemoteTasks {
       const held = this.entries.get(taskId);
       if (held?.runner === runner) held.touched = Date.now();
       const beat = await this.deps.tasks.beat(taskId, runner, LEASE_MS);
-      if (beat === 'ok') return { state: 'continue' };
+      if (beat === 'ok') {
+        this.idle.delete(taskId);
+        return { state: 'continue' };
+      }
       const e = this.entries.get(taskId);
       if (beat === 'lost') {
         if (e?.runner === runner) this.entries.delete(taskId);

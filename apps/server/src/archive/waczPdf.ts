@@ -8,7 +8,7 @@ import { DriveLinkError } from './driveLink.ts';
 import { ARCHIVE_MIME, archiveFileName } from './names.ts';
 import { missingCode, openRecordFile, type RecordFile } from './recordFile.ts';
 import { SaveFailed, addRecordFile, saveErrorCode } from './save.ts';
-import { WorkerFilesError, deleteWorkerFile, fileWorker, putWorkerFile, workerStorePath } from '../worker-files.ts';
+import { WorkerFilesError, deleteWorkerFile, fileWorker, holdWorkerPaths, putWorkerFile, workerStorePath } from '../worker-files.ts';
 import { StoreOff, dropStored, storeEnabled, storeFiles } from './store.ts';
 
 // PDF из WACZ сохранённого архива ссылки досье: служба архивации воспроизводит главную страницу архива и печатает её
@@ -179,8 +179,13 @@ async function save(deps: Deps, o: WaczPdfOrder, record: LinkArchive, url: strin
     try {
       const worker = await fileWorker(deps, o.userId, onWorker);
       const path = workerStorePath({ dossierId: o.dossierId, itemId: o.itemId, archiveId: record.id }, 'pdf');
-      await putWorkerFile(worker, path, upload, signal);
-      await addRecordFile(deps, place, entry({ workerId: worker.id, workerPath: path, workerName: worker.name.slice(0, 64), workerSaved: true }), () => deleteWorkerFile(worker, path));
+      const release = holdWorkerPaths([path]);
+      try {
+        await putWorkerFile(worker, path, upload, signal);
+        await addRecordFile(deps, place, entry({ workerId: worker.id, workerPath: path, workerName: worker.name.slice(0, 64), workerSaved: true }), () => deleteWorkerFile(worker, path));
+      } finally {
+        release();
+      }
       return 'worker';
     } catch (e) {
       if (!(e instanceof WorkerFilesError) || signal.aborted) throw e;

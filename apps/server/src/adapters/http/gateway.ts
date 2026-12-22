@@ -87,7 +87,11 @@ const LANE_IDLE_MS = 10 * 60_000;
 export class HttpGateway implements SearchGateway {
   /** Очередь запросов по токену: следующий уходит не раньше, чем через minIntervalMs после предыдущего. */
   private lanes = new Map<string, Lane>();
-  /** Опрос задач: время последнего и запрос в полёте — повторный вызов не дублирует запрос. */
+  /**
+   * Опрос задач: время последнего и запрос в полёте — повторный вызов не дублирует запрос. У каждого токена свой:
+   * одинаковые поиски разных пользователей шлюз сводит в одно задание, а отказ по токену касается только его, и
+   * интервал опроса шлюз считает для каждого токена отдельно.
+   */
   private polls = new Map<string, { last: number; inflight?: Promise<GatewayAnswer> }>();
   private lastSweep = 0;
   /** Пределы шлюза (общие для всех токенов); null — ещё не получены или шлюз их не отдаёт. */
@@ -279,7 +283,7 @@ export class HttpGateway implements SearchGateway {
 
   async poll(token: string, service: 'ruleaks' | 'tgcmnts', jobId: string): Promise<GatewayAnswer> {
     this.sweep();
-    const key = `${service}:${jobId}`;
+    const key = `${service}:${jobId}:${token}`;
     const p = this.polls.get(key) ?? { last: 0 };
     this.polls.set(key, p);
     if (p.inflight) return p.inflight;

@@ -4,7 +4,7 @@ import { can } from '../authz.ts';
 import { VersionConflict, DriveError, StoreRefused, type ArchiveFile, type Deps } from '../ports.ts';
 import { ARCHIVE_MIME, archiveFileName } from './names.ts';
 import { StoreOff, dropStored, storeFiles } from './store.ts';
-import { WorkerFilesError, deleteWorkerFile, dropWorkerSaved, fileWorker, putWorkerFile, workerStorePath } from '../worker-files.ts';
+import { WorkerFilesError, deleteWorkerFile, dropWorkerSaved, fileWorker, holdWorkerPaths, putWorkerFile, workerStorePath } from '../worker-files.ts';
 
 // Сохранение готового архива — на Google Диск того, кто его снял, в хранилище сервера (в счёт его квоты) или в папку
 // файлов его воркера (подпапка dsStalker, worker-files.ts) — и запись LinkArchive в ссылку досье.
@@ -64,27 +64,32 @@ export async function saveArchive(deps: Deps, target: SaveTarget, s: SaveInput, 
   if (target === 'worker') {
     if (!s.workerId) throw new SaveFailed('WORKER_NOT_FOUND');
     const worker = await fileWorker(deps, s.userId, s.workerId);
-    ids = [];
-    try {
-      for (const u of uploads) {
-        const path = workerStorePath({ dossierId: d.id, itemId: s.itemId, archiveId }, u.format);
-        await putWorkerFile(worker, path, { size: u.size, sha256: u.sha256, open: () => u.open() }, signal);
-        ids.push(path);
-      }
-    } catch (e) {
-      await Promise.allSettled(ids.map((p) => deleteWorkerFile(worker, p)));
-      throw e;
-    }
+    const paths = uploads.map((u) => workerStorePath({ dossierId: d.id, itemId: s.itemId, archiveId }, u.format));
     const record: LinkArchive = {
       id: archiveId, at: s.at, url: s.url, by: s.userId, byName: user?.displayName, storage: 'worker',
       files: uploads.map((u, i) => ({
-        format: u.format, workerId: worker.id, workerPath: ids[i]!, workerName: worker.name.slice(0, 64), workerSaved: true as const,
+        format: u.format, workerId: worker.id, workerPath: paths[i]!, workerName: worker.name.slice(0, 64), workerSaved: true as const,
         name: u.name, size: u.size, sha256: u.sha256,
       })),
       ...(s.channel ? { channel: { name: s.channel.name, label: s.channel.label } } : {}),
     };
-    const undo = () => Promise.allSettled(ids.map((p) => deleteWorkerFile(worker, p)));
-    return attachRecord(deps, { userId: s.userId, dossierId: d.id, itemId: s.itemId, linkUrl: s.url }, record, undo, signal);
+    const release = holdWorkerPaths(paths);
+    const put: string[] = [];
+    const undo = () => Promise.allSettled(put.map((p) => deleteWorkerFile(worker, p)));
+    try {
+      try {
+        for (const [i, u] of uploads.entries()) {
+          await putWorkerFile(worker, paths[i]!, { size: u.size, sha256: u.sha256, open: () => u.open() }, signal);
+          put.push(paths[i]!);
+        }
+      } catch (e) {
+        await undo();
+        throw e;
+      }
+      return await attachRecord(deps, { userId: s.userId, dossierId: d.id, itemId: s.itemId, linkUrl: s.url }, record, undo, signal);
+    } finally {
+      release();
+    }
   }
   if (target === 'server') {
     ids = await storeFiles(deps, s.userId, { dossierId: d.id, itemId: s.itemId, archiveId }, uploads, signal);

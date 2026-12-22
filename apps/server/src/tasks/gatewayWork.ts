@@ -51,6 +51,8 @@ export type GatewayResult = z.infer<typeof GatewayResult>;
 
 /** Код шлюза «неверные параметры»: значение не годится для поиска — это не сбой шлюза, повтор ничего не изменит. */
 export const GATEWAY_BAD_PARAMS = 2;
+/** Код ответа воркера (не шлюза): ответ шлюза получен, но не поместился в запрос к сайту (HTTP 413). */
+export const GATEWAY_TOO_BIG = 413;
 /** Пауза после ошибки шлюза: перегрузка обычно проходит за секунды. */
 export const GATEWAY_FAIL_PAUSE_MS = 5_000;
 

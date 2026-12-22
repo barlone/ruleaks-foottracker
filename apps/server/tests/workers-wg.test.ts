@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { createPrivateKey, createPublicKey, diffieHellman } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, diffieHellman } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { newId } from '@ft/shared';
 import type { Deps } from '../src/ports.ts';
 
 // Воркеры через WireGuard: приглашение, привязка по адресу ключа входа, запросы только с адреса воркера в туннеле,
@@ -232,4 +233,21 @@ test('gateway proxy: active tunnel workers only, gateway methods only, token pas
   // Отзыв: прокси узнаёт воркера по адресу не дольше 15 с кэша, сам адрес воркеру больше не принадлежит.
   await deps.workers.revoke(w.id);
   assert.equal(await deps.workers.byTunnelIp('10.78.5.6'), null);
+});
+
+test('step result: a body over the common limit is accepted, a foreign one is refused before it is read', async () => {
+  const { deps, app } = setup();
+  const owner = (await deps.users.upsertByTgId({ tgId: '30', displayName: 'x' })).id;
+  const id = newId();
+  const secret = 's'.repeat(32);
+  await deps.workers.create({ id, ownerId: owner, name: 'w', secretHash: createHash('sha256').update(secret).digest('hex'), createdBy: owner, tunnelIp: '10.78.1.5' });
+  const send = (auth: string, payload: string) => app.inject({
+    method: 'POST', url: `/worker/v1/tasks/${newId()}/result`, remoteAddress: '10.78.1.5',
+    headers: { authorization: `Bearer ${id}.${auth}`, 'content-type': 'application/json' }, payload,
+  });
+  const big = JSON.stringify({ boot: 'bootboot', seq: 0, result: 'x'.repeat(20 * 1024 * 1024) });
+  const ok = await send(secret, big);
+  assert.deepEqual([ok.statusCode, ok.json()], [200, { state: 'lost' }]);
+  assert.equal((await send('z'.repeat(32), '{ не JSON')).statusCode, 401);
+  assert.equal((await send(secret, '{ не JSON')).statusCode, 400);
 });

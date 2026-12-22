@@ -349,7 +349,7 @@ test('3.7 HTTP drain waits for a pending save, then closes the DB and bounds shu
 
 test('3.7 runner waits for the pending claim, never starts it and releases its lease', async t => {
   const d = memory(t);
-  const pending = Promise.withResolvers<Task[]>();
+  const pending = Promise.withResolvers<Awaited<ReturnType<Deps['tasks']['claim']>>>();
   const seen: string[] = [];
   d.tasks.claim = () => pending.promise;
   d.tasks.release = async runner => { seen.push(runner); };
@@ -358,7 +358,7 @@ test('3.7 runner waits for the pending claim, never starts it and releases its l
   const stop = runner.stop();
   await new Promise(ok => setImmediate(ok));
   assert.deepEqual(seen, []);
-  pending.resolve([{ id: newId(), kind: 'test' } as Task]);
+  pending.resolve([{ id: newId(), kind: 'test' } as never]);
   await Promise.all([tick, stop]);
   assert.deepEqual(seen, [runner.id]);
 });

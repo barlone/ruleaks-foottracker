@@ -389,7 +389,7 @@ export function ArchiveResultDialog({ job, cfg, drive, store, onClose, onDismiss
             </div>
           )}
           <div className="flex justify-between gap-2">
-            {!saved ? <Button variant="ghost" size="sm" onClick={() => onDismiss(job.id)}>{t('Удалить сейчас')}</Button> : <span />}
+            {!saved ? <Button variant="ghost" size="sm" onClick={() => onDismiss(job.id)} disabled={saving || job.drive.status === 'uploading'}>{t('Удалить сейчас')}</Button> : <span />}
             <Button variant="primary" size="sm" onClick={onClose}>{t('Готово')}</Button>
           </div>
         </div>

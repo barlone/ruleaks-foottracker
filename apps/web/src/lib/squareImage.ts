@@ -5,15 +5,15 @@ import { t } from './i18n.ts';
 
 export const NODE_IMAGE_SIZE = 128;
 
+/**
+ * Картинка из файла. Её адрес blob: живёт, пока она нужна на экране (окно обрезки показывает её по img.src), —
+ * потом обязательно releaseImage(), иначе файл останется в памяти до закрытия вкладки.
+ */
 export function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
-    // Загруженной картинке адрес blob: больше не нужен — иначе файл держался бы в памяти до закрытия вкладки.
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(img);
-    };
+    img.onload = () => resolve(img);
     img.onerror = () => {
       URL.revokeObjectURL(url);
       reject(new Error(t('Не удалось прочитать изображение')));
@@ -21,6 +21,8 @@ export function loadImage(file: File): Promise<HTMLImageElement> {
     img.src = url;
   });
 }
+
+export const releaseImage = (img: HTMLImageElement) => URL.revokeObjectURL(img.src);
 
 /**
  * Квадрат исходника (sx, sy, side — в его пикселях) → data URL size×size. WebP: мал и держит прозрачность

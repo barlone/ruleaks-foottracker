@@ -6,6 +6,8 @@ import { VkError, type VkPool } from './pool.ts';
 // части даты рождения и родной город; те же поля анкеты. Отличия: токен из пула, до 1000 человек за запрос (там —
 // 20 по умолчанию), ничего не сохраняется, аватары идут через /geo/vk-photo (см. photos.ts).
 
+/** Длиннее — не адрес аватара; в пути /geo/vk-photo он ещё удлиняется на треть (предел параметра — 5000). */
+const PHOTO_URL_MAX = 2000;
 const FIELDS = 'nickname,bdate,photo_100,contacts,city,country';
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 200) : '');
@@ -27,7 +29,8 @@ function phone(v: unknown): string | null {
 
 /** Своё фото: заглушки VK (камера, «удалён», сообщество без картинки) — не фото. */
 function photo(v: unknown): string | null {
-  const url = str(v);
+  // Не str(): адреса CDN VK с подписью длиннее 200 знаков, обрезанный отвечает отказом.
+  const url = typeof v === 'string' && v.length <= PHOTO_URL_MAX ? v.trim() : '';
   if (!/^https:\/\//.test(url) || /\/images\/(camera|deactivated|community)_/.test(url)) return null;
   return proxied(url);
 }

@@ -155,6 +155,7 @@ const en: Record<string, string> = {
   'отменено': 'cancelled',
   'ошибка TLS-сертификата': 'TLS certificate error',
   'не получена cookie для проверки': 'the check cookie was not received',
+  'ответ сайта не распознан': 'the site’s answer was not recognised',
 
   // apps/server/src/pages/outbound.ts
   'адрес во внутренней сети': 'address on an internal network',

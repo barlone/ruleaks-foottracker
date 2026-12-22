@@ -1,4 +1,5 @@
 import { Agent, request, type IncomingMessage } from 'node:http';
+import type { Readable } from 'node:stream';
 import {
   WORKER_FILES_CAPABILITY, WORKER_FILES_PORT, WORKER_STORE_DIR, isWorkerPath, type ArchiveFormat, type LinkArchive, type WorkerFileEntry,
   type WorkerFileSource, type WorkerFolderView, type WorkerStoreView,
@@ -41,6 +42,8 @@ const JSON_TIMEOUT_MS = 20_000;
 const HASH_TIMEOUT_MS = 10 * 60_000;
 /** Тело файла: пауза между кусками дольше этого — обрыв. */
 const BODY_IDLE_MS = 60_000;
+/** Соединение с воркером: выключенный только что компьютер ещё числится на связи, а система ждала бы его минутами. */
+const CONNECT_MS = 8_000;
 const MAX_JSON = 4 * 1024 * 1024;
 
 const agent = new Agent({ keepAlive: true, maxSockets: 16, keepAliveMsecs: 15_000 });
@@ -67,19 +70,28 @@ export async function fileWorker(deps: Deps, ownerId: string, workerId: string):
 
 function call(w: WorkerRecord, method: 'GET' | 'HEAD' | 'PUT' | 'DELETE', path: string, query: Record<string, string>, o: {
   range?: ByteRange; signal?: AbortSignal; timeoutMs: number;
-  /** PUT: тело потоком и его длина, заголовки. */
-  body?: NodeJS.ReadableStream; headers?: Record<string, string | number>;
+  /** PUT: тело потоком (открывается перед самой отправкой) и его длина, заголовки. */
+  body?: () => NodeJS.ReadableStream; headers?: Record<string, string | number>;
 }): Promise<IncomingMessage> {
   const url = new URL(`${workerFilesNet.base(w)}/files/v1${path}`);
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
   return new Promise((resolve, reject) => {
     // Уже отменено: событие abort больше не придёт, запрос не отправлять.
     if (o.signal?.aborted) return reject(new WorkerFilesError('WORKER_FILES_FAILED', 'отменено'));
+    const body = o.body?.() as Readable | undefined;
     const req = request(url, {
       method, agent, headers: { ...(o.range ? { Range: `bytes=${o.range.start}-${o.range.end}` } : {}), ...o.headers },
     });
     const abort = () => req.destroy(new WorkerFilesError('WORKER_FILES_FAILED', 'отменено'));
     o.signal?.addEventListener('abort', abort, { once: true });
+    // setTimeout запроса считает только с установленного соединения — на само соединение свой срок.
+    req.once('socket', (socket) => {
+      if (!socket.connecting) return;
+      const wait = setTimeout(() => req.destroy(new WorkerFilesError('WORKER_OFFLINE', 'нет соединения')), CONNECT_MS);
+      const settled = () => clearTimeout(wait);
+      socket.once('connect', settled);
+      socket.once('close', settled);
+    });
     req.setTimeout(o.timeoutMs, () => req.destroy(new WorkerFilesError('WORKER_OFFLINE', 'нет ответа')));
     req.on('error', (e) => {
       o.signal?.removeEventListener('abort', abort);
@@ -90,11 +102,21 @@ function call(w: WorkerRecord, method: 'GET' | 'HEAD' | 'PUT' | 'DELETE', path: 
       res.once('close', () => o.signal?.removeEventListener('abort', abort));
       // Дальше — тело: обрыв по паузе между кусками.
       req.setTimeout(BODY_IDLE_MS, () => req.destroy(new WorkerFilesError('WORKER_OFFLINE', 'тело оборвалось')));
+      if (body) {
+        // Отказ до конца тела (нет места): дальше его не слать, а соединение после ответа закрыть.
+        if (!req.writableFinished) body.unpipe(req);
+        body.destroy();
+        res.once('end', () => {
+          if (!req.writableFinished) req.destroy();
+        });
+      }
       resolve(res);
     });
-    if (!o.body) return void req.end();
-    o.body.once('error', () => req.destroy(new WorkerFilesError('WORKER_FILES_FAILED', 'источник файла оборвался')));
-    o.body.pipe(req);
+    if (!body) return void req.end();
+    // Чем бы запрос ни кончился, источник закрывается: иначе открытый файл держал бы место на диске до перезапуска.
+    req.once('close', () => body.destroy());
+    body.on('error', () => req.destroy(new WorkerFilesError('WORKER_FILES_FAILED', 'источник файла оборвался')));
+    body.pipe(req);
   });
 }
 
@@ -146,6 +168,9 @@ function checkPath(path: string, allowRoot = false) {
   if (!isWorkerPath(path, allowRoot)) throw new WorkerFilesError('WORKER_PATH_BAD');
 }
 
+/** Путь в подпапке сайта (в Windows регистр имён не важен). */
+export const inWorkerStore = (path: string) => path.toLowerCase().startsWith(`${WORKER_STORE_DIR.toLowerCase()}/`);
+
 /** Содержимое папки path ('' — корень). */
 export async function listFolder(w: WorkerRecord, path: string): Promise<WorkerFolderView> {
   checkPath(path, true);
@@ -154,6 +179,8 @@ export async function listFolder(w: WorkerRecord, path: string): Promise<WorkerF
   const entries: WorkerFileEntry[] = [];
   for (const e of v.entries.slice(0, 10_000) as Record<string, unknown>[]) {
     if (!e || typeof e.name !== 'string' || !isWorkerPath(e.name) || typeof e.dir !== 'boolean' || !isCount(e.size) || !isCount(e.mtime)) continue;
+    // Подпапка сайта — не для подключения (startWorkerAttach).
+    if (!path && inWorkerStore(`${e.name}/`)) continue;
     entries.push({ name: e.name, dir: e.dir, size: e.size, mtime: e.mtime });
   }
   return { path, entries, truncated: v.truncated === true };
@@ -284,7 +311,7 @@ export function workerStorePath(p: { dossierId: string; itemId: string; archiveI
 export async function putWorkerFile(w: WorkerRecord, path: string, f: { size: number; sha256: string; open: () => NodeJS.ReadableStream }, signal?: AbortSignal): Promise<void> {
   if (!STORE_PATH.test(path)) throw new WorkerFilesError('WORKER_PATH_BAD');
   const res = await call(w, 'PUT', '/store', { path: path.slice(WORKER_STORE_DIR.length + 1) }, {
-    signal, timeoutMs: PUT_IDLE_MS, body: f.open(), headers: { 'Content-Length': f.size, 'X-Sha256': f.sha256 },
+    signal, timeoutMs: PUT_IDLE_MS, body: () => f.open(), headers: { 'Content-Length': f.size, 'X-Sha256': f.sha256 },
   });
   if (res.statusCode !== 200) throw await failure(res);
   res.resume();
@@ -315,11 +342,15 @@ const savedOf = (a: LinkArchive) => a.files.flatMap((f) => (f.workerSaved && f.w
  * связи. Не вышло — останутся до сверки (reconcileWorkerStore). Не бросает.
  */
 export async function dropWorkerSaved(deps: Deps, records: LinkArchive[]): Promise<void> {
+  // Воркер не ответил — остальные его файлы не пробовать: каждый ждал бы того же срока.
+  const offline = new Set<string>();
   for (const a of records) {
     for (const f of savedOf(a)) {
+      if (offline.has(f.workerId)) continue;
       try {
         await deleteWorkerFile(await fileWorker(deps, a.by, f.workerId), f.path);
       } catch (e) {
+        if (e instanceof WorkerFilesError && e.code === 'WORKER_OFFLINE') offline.add(f.workerId);
         console.warn(`worker-files: файл архива ${a.id} у воркера не удалён (${(e as Error).message}) — уберёт сверка`);
       }
     }
@@ -345,16 +376,19 @@ export async function reconcileWorkerStore(deps: Deps, w: WorkerRecord): Promise
   for (const f of store.files) {
     if (now - f.mtime < ORPHAN_AGE_MS) continue;
     const dossierId = STORE_PATH.exec(f.path)![1]!;
-    byDossier.set(dossierId, [...(byDossier.get(dossierId) ?? []), f]);
+    const list = byDossier.get(dossierId);
+    if (list) list.push(f);
+    else byDossier.set(dossierId, [f]);
   }
   let dropped = 0;
   for (const [dossierId, files] of byDossier) {
     // Ошибка чтения досье — не «досье нет»: файлы остаются до следующей сверки.
     const d = await deps.dossiers.get(dossierId);
+    // Только по пути: после новой привязки id воркера другой, а папка — та же, с теми же архивами.
     const used = new Set<string>();
     for (const i of d?.items ?? []) {
       if (i.type !== 'link') continue;
-      for (const a of i.archives ?? []) for (const f of a.files) if (f.workerId === w.id && f.workerPath) used.add(f.workerPath);
+      for (const a of i.archives ?? []) for (const f of a.files) if (f.workerPath) used.add(f.workerPath);
     }
     for (const f of files) {
       if (used.has(f.path)) continue;

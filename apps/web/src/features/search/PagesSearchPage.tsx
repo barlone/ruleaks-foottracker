@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { ExternalLink, FolderPlus, History, UserSearch } from 'lucide-react';
@@ -12,7 +12,7 @@ import { toast } from '../../lib/toast.ts';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { AddPagesDialog, type PendingPage } from './AddPagesDialog.tsx';
 import { SearchLayout } from './common.tsx';
-import { pollEvery, useRunOnMount } from './job.ts';
+import { pollEvery, useFormOfJob, useRunOnMount } from './job.ts';
 
 // «Поиск личных страниц»: имя пользователя → страницы на сайтах и в соцсетях из списка проекта Sherlock.
 // Сайты опрашивает сервер (pages.start), страница раз в секунду спрашивает ход работы (pages.job)
@@ -68,11 +68,11 @@ function PagesSearch({ sites, emailSites }: { sites: number; emailSites: number 
   const me = trpc.auth.me.useQuery();
   const utils = trpc.useUtils();
   const [value, setValue] = useState(params.q ?? '');
-  const [jobId, setJobId] = useState<string | null>(null);
+  const jobId = params.job ?? null;
+  const started = useRef<string | null>(null);
 
   const start = trpc.pages.start.useMutation({
     onSuccess: (j) => {
-      setJobId(j.id);
       utils.pages.job.setData({ id: j.id }, j);
       void utils.pages.recent.invalidate();
     },
@@ -85,6 +85,13 @@ function PagesSearch({ sites, emailSites }: { sites: number; emailSites: number 
   const cancel = trpc.pages.cancel.useMutation({
     onSuccess: () => void utils.pages.job.invalidate({ id: jobId ?? '' }),
     onError: (e) => toast(errorText(e), 'error'),
+  });
+  useFormOfJob(job.data, started, (x) => setValue(x.username));
+  const launch = (username: string) => start.mutate({ username }, {
+    onSuccess: (x) => {
+      started.current = x.id;
+      void navigate({ search: (prev) => ({ ...prev, job: x.id }), replace: true });
+    },
   });
   // Поиск закончился — в истории не должно остаться индикатора «выполняется».
   const state = job.data?.state;
@@ -100,10 +107,10 @@ function PagesSearch({ sites, emailSites }: { sites: number; emailSites: number 
   function run() {
     if (!username || problem) return;
     void navigate({ search: { q: username } });
-    start.mutate({ username });
+    launch(username);
   }
 
-  useRunOnMount(() => start.mutate({ username: clean(params.q!) }), !!(params.q && !problemOf(clean(params.q))), !!me.data?.access.active);
+  useRunOnMount(() => launch(clean(params.q!)), !!(params.q && !params.job && !problemOf(clean(params.q))), !!me.data?.access.active);
 
   const j = job.data;
   // Ошибка запроса задания закрывает окно процесса: иначе оно показывало бы устаревшее «выполняется» без выхода.
@@ -121,7 +128,7 @@ function PagesSearch({ sites, emailSites }: { sites: number; emailSites: number 
         </div>
       )}
       subtitle={t('По нику ({sites} сайтов) или e-mail ({emailSites} сервисов + поиск по нику из части до @). Поиск занимает одну-две минуты.', { sites, emailSites })}
-      history={<PagesHistory activeId={jobId} onOpen={setJobId} />}
+      history={<PagesHistory activeId={jobId} onOpen={(id) => void navigate({ search: { job: id } })} />}
     >
       <Card className="animate-fade-up">
         <form
@@ -169,8 +176,8 @@ function PagesSearch({ sites, emailSites }: { sites: number; emailSites: number 
         cancelling={cancel.isPending}
       />
 
-      {jobId ? (
-        <PagesResults job={j} loading={job.isLoading} error={job.error ? errorText(job.error) : null} />
+      {jobId || start.isPending ? (
+        <PagesResults job={j} loading={job.isLoading || !jobId} error={job.error ? errorText(job.error) : null} />
       ) : (
         <Empty>{t('Введите имя пользователя — результатом будут ссылки на его возможные страницы.')}</Empty>
       )}

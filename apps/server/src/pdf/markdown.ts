@@ -21,6 +21,18 @@ const LINK = '#1a6fb5';
 /** В Roboto нет эмодзи — вместо них были бы пустые квадраты. */
 export const clean = (s: string) => s.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}]/gu, '');
 
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+
+/**
+ * HTML-сущности в тексте: редактор пишет «&», «<», «>» как &amp; &lt; &gt;, а marked в токенах их не раскрывает.
+ * Один проход — «&amp;lt;» остаётся текстом «&lt;». К коду не применяется: в нём сущности — просто текст.
+ */
+const decode = (s: string) => s.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]+));/gi, (all, dec?: string, hex?: string, name?: string) => {
+  if (name) return ENTITIES[name.toLowerCase()] ?? all;
+  const code = dec ? Number(dec) : parseInt(hex!, 16);
+  return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '\ufffd';
+});
+
 function inline(tokens: Token[] | undefined, ctx: MdContext, base: Omit<Inline, 'text'> = {}): Inline[] {
   const out: Inline[] = [];
   // Выделение цветом: открывающий и закрывающий теги — отдельные html-токены того же уровня.
@@ -58,19 +70,20 @@ function inline(tokens: Token[] | undefined, ctx: MdContext, base: Omit<Inline, 
         break;
       case 'link': {
         const l = t as Tokens.Link;
-        const dest = ctx.destination(l.href);
+        const href = decode(l.href);
+        const dest = ctx.destination(href);
         if (dest) out.push(...inline(l.tokens, ctx, { ...style, linkToDestination: dest, color: LINK }));
-        else if (/^(https?:|mailto:)/i.test(l.href)) out.push(...inline(l.tokens, ctx, { ...style, link: l.href, color: LINK, decoration: 'underline' }));
+        else if (/^(https?:|mailto:)/i.test(href)) out.push(...inline(l.tokens, ctx, { ...style, link: href, color: LINK, decoration: 'underline' }));
         else out.push(...inline(l.tokens, ctx, style));
         break;
       }
       case 'image':
-        out.push({ ...style, text: (t as Tokens.Image).text ? `[${(t as Tokens.Image).text}]` : '' });
+        out.push({ ...style, text: (t as Tokens.Image).text ? `[${clean(decode((t as Tokens.Image).text))}]` : '' });
         break;
       case 'text': {
         const x = t as Tokens.Text;
         if (x.tokens?.length) out.push(...inline(x.tokens, ctx, style));
-        else out.push({ ...style, text: clean(x.text) });
+        else out.push({ ...style, text: clean(decode(x.text)) });
         break;
       }
       default:
@@ -85,7 +98,7 @@ function inline(tokens: Token[] | undefined, ctx: MdContext, base: Omit<Inline, 
 function paragraph(tokens: Token[], ctx: MdContext): Content {
   const images = tokens.filter((t) => t.type === 'image') as Tokens.Image[];
   if (images.length && tokens.every((t) => t.type === 'image' || (t.type === 'text' && !t.raw.trim()) || t.type === 'br')) {
-    const blocks = images.flatMap((i) => ctx.image(i.href, i.text) ?? []);
+    const blocks = images.flatMap((i) => ctx.image(decode(i.href), decode(i.text)) ?? []);
     if (blocks.length) return { stack: blocks, margin: [0, 2, 0, 6] };
   }
   return { text: inline(tokens, ctx), margin: [0, 0, 0, 6] };
@@ -107,7 +120,7 @@ function blocks(tokens: Token[], ctx: MdContext): Content[] {
         break;
       case 'text': {
         const x = t as Tokens.Text;
-        out.push({ text: x.tokens ? inline(x.tokens, ctx) : clean(x.text), margin: [0, 0, 0, 2] });
+        out.push({ text: x.tokens ? inline(x.tokens, ctx) : clean(decode(x.text)), margin: [0, 0, 0, 2] });
         break;
       }
       case 'list': {

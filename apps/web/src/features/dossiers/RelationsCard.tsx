@@ -211,7 +211,7 @@ function RelationDialog({
           )}
         </Field>
 
-        <Field label={t('Тип связи (можно несколько)')}>
+        <Field group label={t('Тип связи (можно несколько)')}>
           <div className="flex flex-wrap gap-1.5">
             {list.map((x) => {
               const on = picked.has(x.id);

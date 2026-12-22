@@ -277,3 +277,46 @@ test('worker-files: архив сохраняется в папку воркер
   const left = (await d.dossiers.get(dossierId))!.items.flatMap((i) => (i.type === 'link' ? i.archives ?? [] : []));
   assert.deepEqual(left.map((a) => a.id), [archiveId]);
 });
+
+test('worker-files: новая привязка воркера не теряет архивы; подпапка сайта не подключается; тело закрывается при отказе и отмене', async (t) => {
+  const d = memory(t);
+  const { owner, dossierId, itemId, workerId } = await setup(d);
+  const files = new Map<string, Buffer>([['page.wacz', await demoWacz('https://example.com/page')], ['DsStalker/x.wacz', await demoWacz('https://example.com/page')]]);
+  await fakeWorker(t, files);
+  const w = (await d.workers.get(workerId))!;
+  assert.deepEqual((await wf.listFolder(w, '')).entries.map((e) => e.name), ['page.wacz']);
+  await assert.rejects(startWorkerAttach(d, owner, { dossierId, itemId }, { workerId, path: 'DsStalker/x.wacz' }), /WORKER_PATH_BAD/);
+  files.delete('DsStalker/x.wacz');
+
+  // Архив записан прежней привязкой того же компьютера: сверка с новым id воркера файл не трогает.
+  const archiveId = newId();
+  const path = wf.workerStorePath({ dossierId, itemId, archiveId }, 'pdf');
+  files.set(path, Buffer.from('%PDF-1.4'));
+  const cur = (await d.dossiers.get(dossierId))!;
+  await d.dossiers.updateItem(dossierId, { ...cur.items[0]!, archives: [{ id: archiveId, by: owner, at: new Date().toISOString(), storage: 'worker',
+    files: [{ format: 'pdf', name: 'a.pdf', size: 8, sha256: '0'.repeat(64), workerId: newId(), workerPath: path, workerSaved: true }] }] } as never);
+  wf.reconcileWithoutDb(true);
+  t.after(() => wf.reconcileWithoutDb(false));
+  assert.equal(await wf.reconcileWorkerStore(d, w), 0);
+  assert.ok(files.has(path));
+
+  // Источник открывается только когда запрос пойдёт, и закрывается, чем бы тот ни кончился.
+  let opened = 0;
+  const bodies: Readable[] = [];
+  const open = () => {
+    opened++;
+    const r = Readable.from((function* () { for (let i = 0; i < 64; i++) yield Buffer.alloc(65_536); })());
+    bodies.push(r);
+    return r;
+  };
+  const f = { size: 64 * 65_536, sha256: '0'.repeat(64), open };
+  const stop = new AbortController();
+  stop.abort();
+  await assert.rejects(wf.putWorkerFile(w, path, f, stop.signal));
+  assert.equal(opened, 0);
+  await fakeWorker(t, files, { limit: 100 });
+  await assert.rejects(wf.putWorkerFile(w, path, f), /WORKER_STORE_FULL/);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(opened, 1);
+  assert.ok(bodies[0]!.destroyed);
+});

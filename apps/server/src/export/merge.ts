@@ -1,5 +1,6 @@
 import { itemIdentity, type Dossier, type DossierItem, type ExportDossier, type Investigation } from '@ft/shared';
 import type { DossierContent, InvestigationContent } from '../ports.ts';
+import { replaceLinks } from './links.ts';
 
 // Перезапись объекта файлом импорта. Файл несёт не всё: архивов страниц, цветов, пар атрибутов и вида заметок в нём нет,
 // ссылки на досье вне файла в текстах — простой текст, участники группы — только вошедшие. Раз файл об этом ничего не
@@ -7,9 +8,10 @@ import type { DossierContent, InvestigationContent } from '../ports.ts';
 
 type Of<T extends DossierItem['type']> = Extract<DossierItem, { type: T }>;
 
-const LINK_RE = /\[([^\][]*)\]\(\/(?:dossiers|investigations)\/[^)\s]+\)/g;
-const plain = (md: string) => md.replace(LINK_RE, '$1');
-const links = (md: string) => md.match(LINK_RE)?.length ?? 0;
+/** Конец внутренней ссылки — тот же, что убирает экспорт (build.ts). Начало ищет replaceLinks: время линейное, тексты файла чужие. */
+const LINK_TAIL = /\]\(\/(?:dossiers|investigations)\/[^)\s/?#]+\)/g;
+const plain = (md: string) => replaceLinks(md, LINK_TAIL, () => null);
+const links = (md: string) => md.match(LINK_TAIL)?.length ?? 0;
 
 /** Тексты, отличающиеся только пропавшими внутренними ссылками, — в прежнем виде. */
 function textKeeper(previous: string[]) {
@@ -36,11 +38,15 @@ export function keepDossier<T extends Omit<DossierContent, 'tagIds'>>(
   const pool = new Map<string, DossierItem[]>();
   for (const i of previous.items) {
     const key = matchKey(i);
-    if (key) pool.set(key, [...(pool.get(key) ?? []), i]);
+    if (!key) continue;
+    const same = pool.get(key);
+    if (same) same.push(i);
+    else pool.set(key, [i]);
   }
   const kept = new Set<string>();
   const parents = new Map<string, string>(); // прежний id атрибута → прежний id родителя
   const ids = new Map<string, string>(); // прежний id атрибута → новый
+  const nextIds = new Set(next.items.map((i) => i.id));
   const items = next.items.map((i): DossierItem => {
     const key = matchKey(i);
     const old = key ? pool.get(key)?.shift() : undefined;
@@ -64,9 +70,9 @@ export function keepDossier<T extends Omit<DossierContent, 'tagIds'>>(
       return { ...i, embedUrl: i.embedUrl ?? m.embedUrl, format: i.format ?? m.format };
     }
     return i;
-  }).map((i, _n, all) => {
+  }).map((i) => {
     const parentId = i.type === 'attribute' ? ids.get(parents.get(i.id) ?? '') : undefined;
-    return parentId && all.some((x) => x.id === parentId) ? { ...i, parentId } as DossierItem : i;
+    return parentId && nextIds.has(parentId) ? { ...i, parentId } as DossierItem : i;
   });
   const stays = previous.kind === 'group' && next.kind === 'group' && file.membersOmitted !== 0
     ? previous.memberIds.filter((id) => !inFile.has(id)) : [];

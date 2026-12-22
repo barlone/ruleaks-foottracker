@@ -405,7 +405,7 @@ function UserSettingsFields() {
   const { settings, update } = useUserSettings();
   return (
     <div className="mb-4 space-y-3">
-      <Field label={t('Тема оформления')}>
+      <Field group label={t('Тема оформления')}>
         <Segmented<Theme>
           value={settings.theme}
           onChange={(theme) => update({ theme })}
@@ -416,7 +416,7 @@ function UserSettingsFields() {
         />
       </Field>
       {/* Названия языков — на них самих, и в русской подписи есть «Language»: их ищут, не понимая текущего. */}
-      <Field label={t('Язык интерфейса · Language')}>
+      <Field group label={t('Язык интерфейса · Language')}>
         <Segmented<Lang> value={settings.lang} onChange={(lang) => update({ lang })} options={LANGS} />
       </Field>
     </div>

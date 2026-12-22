@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { appConfig } from '../config.ts';
 import type { Deps } from '../ports.ts';
-import { waitDone } from '../search/wait.ts';
+import { abortable, pause, waitDone } from '../search/wait.ts';
 
 // Работа вида gateway — «выполни эти запросы к шлюзу и верни ответы»: её делает сервер сайта (execGatewayWork) или
 // внешний воркер dsStalkerWorker (executors/gateway.py — тот же порядок: запрос, опрос job.results до готовности,
@@ -63,14 +63,12 @@ export function gatewayContext(token: string): GatewayContext {
   };
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-async function call(deps: Deps, token: string, c: GatewayCall): Promise<GatewayOutcome> {
+async function call(deps: Deps, token: string, c: GatewayCall, signal: AbortSignal): Promise<GatewayOutcome> {
   try {
-    const first = await deps.gateway.start(token, c.path, c.params);
+    const first = await abortable(deps.gateway.start(token, c.path, c.params), signal);
     if (first.state === 'failed') return { ok: false, error: first.error, code: first.code };
     const service = c.poll.startsWith('/tgcmnts/') ? 'tgcmnts' : 'ruleaks';
-    return { ok: true, body: await waitDone(deps.gateway, token, service, first, appConfig.api.jobTimeoutMs) };
+    return { ok: true, body: await waitDone(deps.gateway, token, service, first, appConfig.api.jobTimeoutMs, signal) };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -86,11 +84,14 @@ export async function execGatewayWork(deps: Deps, token: string, work: GatewayWo
       outcomes.push(null);
       continue;
     }
-    const res = await call(deps, token, c);
+    const res = await call(deps, token, c, signal);
     if (signal.aborted) return null;
     outcomes.push(res);
     if (res.ok) fails = 0;
-    else if (res.code !== GATEWAY_BAD_PARAMS && !giveUp(++fails)) await sleep(GATEWAY_FAIL_PAUSE_MS);
+    else if (res.code !== GATEWAY_BAD_PARAMS && !giveUp(++fails)) {
+      await pause(GATEWAY_FAIL_PAUSE_MS, signal).catch(() => {});
+      if (signal.aborted) return null;
+    }
   }
   return { outcomes };
 }

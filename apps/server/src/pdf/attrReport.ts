@@ -67,6 +67,9 @@ function tuplePairs(t: LeakTuple, twoCols: boolean): Content {
   return { stack: [pairsTable(own, twoCols), rule, pairsTable(step2, twoCols)] };
 }
 
+/** Держать первую строку с шапкой карточки можно, только если она заведомо короче страницы: иначе pdfmake её молча обрежет. */
+const keepFirst = (rows: Content[][]) => (rowsFit(rows.slice(0, 1), ['*']) ? 1 : 0);
+
 function leakCard(card: LeakCard, twoCols: boolean): Content {
   const tuples = card.tuples ?? [];
   const rows: Content[][] = tuples.map((t) => [tuplePairs(t, twoCols)]);
@@ -74,7 +77,7 @@ function leakCard(card: LeakCard, twoCols: boolean): Content {
     table: {
       widths: ['*'],
       headerRows: 1,
-      keepWithHeaderRows: 1,
+      keepWithHeaderRows: keepFirst(rows),
       dontBreakRows: rowsFit(rows, ['*']),
       body: [[cardHead(card.leak, `${tuples.length} зап.`, card.trusted)], ...rows],
     },
@@ -104,7 +107,7 @@ function deepCards(rows: DeepRow[], byId: Map<number, DeepRow>): Content[] {
     });
     return {
       table: {
-        widths: ['*'], headerRows: 1, keepWithHeaderRows: 1, dontBreakRows: rowsFit(body, ['*']),
+        widths: ['*'], headerRows: 1, keepWithHeaderRows: keepFirst(body), dontBreakRows: rowsFit(body, ['*']),
         body: [[cardHead(fieldLabel(prm), String(list.length))], ...body],
       },
       layout: 'ftCardList',

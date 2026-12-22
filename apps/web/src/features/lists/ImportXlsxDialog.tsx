@@ -64,7 +64,9 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
 
   // id строк — одни на всё время работы с этим листом: повтор после сбоя или отмены шлёт уже добавленные строки с
   // прежними id, и сервер их пропускает (вставка по занятому id ничего не добавляет) — дублей нет.
-  const rowIds = useMemo(() => [] as string[], [sheet, hasHeader]);
+  // Другое сопоставление колонок — другие строки: со старыми id сервер пропустил бы их молча.
+  const [mapping, setMapping] = useState(0);
+  const rowIds = useMemo(() => [] as string[], [sheet, hasHeader, mapping]);
 
   // Добавленные прерванной загрузкой строки второй раз места не займут.
   const added = useMemo(() => {
@@ -178,7 +180,10 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
                     <ArrowRight size={14} className={target === 'skip' ? 'text-mute/40' : 'text-mint'} />
                     <GlyphSelect
                       value={target}
-                      onChange={(v) => setChosen(targets.map((x, j) => (j === i ? (v as ImportTarget) : x)))}
+                      onChange={(v) => {
+                        setChosen(targets.map((x, j) => (j === i ? (v as ImportTarget) : x)));
+                        setMapping((n) => n + 1);
+                      }}
                       className={`h-9! w-full ${clash ? 'border-danger!' : ''} ${target === 'skip' ? 'text-mute!' : ''}`}
                       items={[
                         { value: 'skip', label: t('— не импортировать —') },

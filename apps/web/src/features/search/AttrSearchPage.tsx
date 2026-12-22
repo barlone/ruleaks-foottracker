@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { ArrowLeft, Check, Expand, ListOrdered, MousePointerClick, ChevronDown, ChevronUp, CornerDownRight, FileSpreadsheet, FileText, Filter, Layers, List, ListChecks, MapPin, Network, Save, Search as SearchIcon, SearchCheck, ShieldCheck, Undo2, Zap } from 'lucide-react';
@@ -14,7 +14,7 @@ import { t, tc, tj, tn, tx } from '../../lib/i18n.ts';
 import { AddToDossierDialog, type PendingValue } from './AddToDossierDialog.tsx';
 import { AttrExportDialog } from './AttrExportDialog.tsx';
 import { JobStatus, ResultBar, SearchLayout } from './common.tsx';
-import { isEditingJob, useRunOnMount, useSearchJob } from './job.ts';
+import { isEditingJob, useFormOfJob, useRunOnMount, useSearchJob } from './job.ts';
 import { ValueActions } from './ValueActions.tsx';
 import { BackToDossier } from './BackToDossier.tsx';
 import type { FoundGeoPoint } from './GeoPointsMap.tsx';
@@ -48,7 +48,8 @@ export function AttrSearchPage() {
   const [step2, setStep2] = useState(false);
   const [step2By, setStep2By] = useState<Set<string>>(() => new Set(STEP2_KINDS));
   const [step2Fields, setStep2Fields] = useState<Set<string>>(() => new Set(STEP2_FIELDS));
-  const [jobId, setJobId] = useState<string | null>(null);
+  const jobId = params.job ?? null;
+  const started = useRef<string | null>(null);
   // «Поиск списком»: исходный список и список результатов (раздел «Списки»).
   const [listSetup, setListSetup] = useState<ListSetup>(EMPTY_LIST_SETUP);
   // Место справа в строке вкладок, куда вкладка «Поиск списком» ставит свои кнопки (сохранить / загрузить параметры).
@@ -70,12 +71,20 @@ export function AttrSearchPage() {
   const nameQuery = effectiveKind === 'name' && value.trim() ? parseNameQuery(value) : null;
 
   const start = trpc.search.start.useMutation({
-    onSuccess: (j) => {
-      setJobId(j.id);
-      void utils.search.recent.invalidate({ section: 'attr' });
-    },
+    onSuccess: () => void utils.search.recent.invalidate({ section: 'attr' }),
   });
   const job = useSearchJob(jobId);
+  useFormOfJob(job.data, started, (j) => {
+    setValue(j.query);
+    setKind(j.kind);
+    setDeep(j.deep);
+  });
+  const launch = (input: Parameters<typeof start.mutate>[0]) => start.mutate(input, {
+    onSuccess: (j) => {
+      started.current = j.id;
+      void navigate({ search: (prev) => ({ ...prev, job: j.id }), replace: true });
+    },
+  });
 
   // Сохранённые данные во весь экран (?full): только пока открыт результат в режиме редактирования. Адрес с ?full,
   // открытый заново (задача не выбрана) или с обычным результатом, возвращается к обычному виду.
@@ -94,7 +103,7 @@ export function AttrSearchPage() {
     if (k === 'name' && parseNameQuery(v).problem) return;
     // from — досье, из которого пришли: ссылка «← в досье» переживает новый поиск.
     void navigate({ search: (prev) => ({ kind: k, q: v, deep: d, from: prev.from }) });
-    start.mutate({
+    launch({
       section: 'attr', kind: k, value: v.trim(), deep: d && !step2,
       ...(step2 ? { step2: [...step2Fields], step2by: [...step2By] } : {}),
     });
@@ -105,8 +114,8 @@ export function AttrSearchPage() {
     setValue(params.q!);
     setKind(params.kind!);
     setDeep(params.deep ?? false);
-    start.mutate({ section: 'attr', kind: params.kind!, value: params.q!, deep: params.deep ?? false });
-  }, !!(params.q && params.kind), !!me.data?.access.active);
+    launch({ section: 'attr', kind: params.kind!, value: params.q!, deep: params.deep ?? false });
+  }, !!(params.q && params.kind && !params.job), !!me.data?.access.active);
 
   const pivot = (k: string, v: string) => {
     setValue(v);
@@ -125,10 +134,7 @@ export function AttrSearchPage() {
       titleExtra={params.from && <BackToDossier id={params.from} />}
       subtitle={t('Телефон, email, ФИО, документы, авто, Telegram ID… Найденное можно сразу перенести в досье.')}
       activeId={jobId}
-      onOpen={(id) => {
-        setJobId(id);
-        if (tab !== 'interactive') setTab('interactive');
-      }}
+      onOpen={(id) => void navigate({ search: (prev) => ({ from: prev.from, job: id }) })}
       full={full}
     >
         <nav className={clsx('-mt-2 flex gap-1 border-b border-line', full && 'hidden')}>
@@ -269,10 +275,10 @@ export function AttrSearchPage() {
           </form>
         </Card>
 
-      {tab === 'interactive' && jobId && (
-        <JobView job={job.data} loading={job.isLoading} error={job.error ? errorText(job.error) : null} onPivot={pivot} fullscreen={full} onFullscreen={setFull} />
+      {tab === 'interactive' && (jobId || start.isPending) && (
+        <JobView job={job.data} loading={job.isLoading || !jobId} error={job.error ? errorText(job.error) : null} onPivot={pivot} fullscreen={full} onFullscreen={setFull} />
       )}
-      {tab === 'interactive' && !jobId && (
+      {tab === 'interactive' && !jobId && !start.isPending && (
         <Empty>
           {t('Введите значение — тип определится автоматически.')}
           <br />

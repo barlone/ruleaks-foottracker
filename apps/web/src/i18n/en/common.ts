@@ -65,6 +65,7 @@ const en: Record<string, string> = {
   'Связать можно только допустимые пары (ФИО + дата рождения, паспорт + прочее) с атрибутом этого досье, который сам ни к кому не привязан':
     'Only allowed pairs (full name + date of birth, passport + other) can be linked, to an attribute of this dossier that is not linked itself',
   'Такой тип связи уже есть': 'This relation type already exists',
+  'Этот тип стоит на связях в досье, которые вы не можете править, — удалить его нельзя': 'This type is used by relations in dossiers you cannot edit, so it cannot be deleted',
   'Связь возможна только между разными досье персон, доступными вам': 'A relation is only possible between different person dossiers you can access',
   'Можно выбрать только предопределённый тип связи или тип из своего словаря': 'Choose a predefined relation type or one from your own dictionary',
   'У аккаунта нет токена API — получите его в боте': 'The account has no API token — get one in the bot',

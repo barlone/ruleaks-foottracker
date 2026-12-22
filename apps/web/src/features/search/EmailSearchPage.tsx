@@ -53,11 +53,10 @@ function EmailSearch({ config }: { config: NonNullable<RouterOutputs['email']['c
   const pages = trpc.pages.config.useQuery(undefined, { staleTime: Infinity });
   const utils = trpc.useUtils();
   const [value, setValue] = useState(params.q ?? '');
-  const [jobId, setJobId] = useState<string | null>(null);
+  const jobId = params.job ?? null;
 
   const start = trpc.email.start.useMutation({
     onSuccess: (j) => {
-      setJobId(j.id);
       utils.email.job.setData({ id: j.id }, j);
       void utils.email.recent.invalidate();
     },
@@ -92,12 +91,14 @@ function EmailSearch({ config }: { config: NonNullable<RouterOutputs['email']['c
     const parsed = parseEmail(q);
     if (!parsed) return;
     setValue(parsed.email);
-    void navigate({ search: (prev) => ({ ...prev, q: parsed.email }) }); // from (досье) остаётся
-    start.mutate({ query: parsed.email });
+    void navigate({ search: (prev) => ({ from: prev.from, q: parsed.email }) }); // from (досье) остаётся
+    start.mutate({ query: parsed.email }, {
+      onSuccess: (x) => void navigate({ search: (prev) => ({ ...prev, job: x.id }), replace: true }),
+    });
     // start из useMutation стабилен по поведению; navigate — тоже.
   }, [navigate]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useRunOnMount(() => run(params.q!), !!params.q, !!me.data?.access.active);
+  useRunOnMount(() => run(params.q!), !!params.q && !params.job, !!me.data?.access.active);
 
   const running = !!jobId && (!job.error || isTransient(job.error)) && j?.state === 'running';
   const now = j?.parts.filter((p) => p.state === 'running').map((p) => (p.note ? `${t(PART_LABEL[p.id])}: ${tx(p.note)}` : t(PART_LABEL[p.id]))) ?? [];
@@ -119,7 +120,7 @@ function EmailSearch({ config }: { config: NonNullable<RouterOutputs['email']['c
           </div>
         )}
         subtitle={t('Что известно об адресе электронной почты: аккаунт Google, регистрации на сайтах, утечки и дампы, репутация, домен и его почтовые серверы.')}
-        history={<EmailHistory activeId={jobId} onOpen={setJobId} />}
+        history={<EmailHistory activeId={jobId} onOpen={(id) => void navigate({ search: (prev) => ({ from: prev.from, job: id }) })} />}
       >
         {config.googleDemo && (
           <WarnNote>{t('Режим имитации: служебный аккаунт Google на сервере не настроен — часть «Аккаунт Google» отвечает вымышленными данными. Остальные проверки настоящие.')}</WarnNote>
@@ -180,8 +181,8 @@ function EmailSearch({ config }: { config: NonNullable<RouterOutputs['email']['c
           cancelling={cancel.isPending}
         />
 
-        {jobId ? (
-          <EmailResult job={j} loading={job.isLoading} error={job.error ? errorText(job.error) : null} pagesEnabled={!!pages.data} />
+        {jobId || start.isPending ? (
+          <EmailResult job={j} loading={job.isLoading || !jobId} error={job.error ? errorText(job.error) : null} pagesEnabled={!!pages.data} />
         ) : (
           <Empty>
             {t('Введите адрес — сервер проверит его по источникам:')}

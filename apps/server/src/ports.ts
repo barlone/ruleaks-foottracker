@@ -492,8 +492,13 @@ export interface RelationRepo {
   listTypes(userId: string): Promise<RelationType[]>;
   /** Такой тип уже есть (свой или предопределённый) — Conflict RELATION_TYPE_EXISTS. */
   createType(userId: string, text: string): Promise<RelationType>;
-  /** Только свой тип; удаление удаляет и связи этого типа. */
-  removeType(userId: string, id: string): Promise<void>;
+  /** Все связи этого типа. */
+  ofType(typeId: string): Promise<DossierRelation[]>;
+  /**
+   * Только свой тип; вместе с ним удаляются и связи этого типа. allowed — id связей, которые удалить можно
+   * (права проверил вызывающий): нашлась другая — Conflict RELATION_TYPE_USED, и ничего не удаляется.
+   */
+  removeType(userId: string, id: string, allowed: string[]): Promise<void>;
   /** Связи, где досье — любая из сторон. */
   list(dossierId: string): Promise<DossierRelation[]>;
   /** Связи внутри заменяемого набора. При подтверждении импорта блокируются до фиксации. */
@@ -545,8 +550,11 @@ export interface DossierAttr {
 export interface DossierRepo {
   list(userId: string, scope: Exclude<Scope, 'public'>, filter?: ListFilter): Promise<DossierSummary[]>;
   get(id: string): Promise<Dossier | null>;
-  /** Шапки живых досье из списка id (порядок произвольный; несуществующие и не-uuid пропускаются). */
-  heads(ids: string[]): Promise<DossierHead[]>;
+  /**
+   * Шапки живых досье из списка id (порядок произвольный; несуществующие и не-uuid пропускаются). noCovers — без
+   * обложек (coverMediaUrl = null): для проверки прав они не нужны, а это картинки до мегабайта.
+   */
+  heads(ids: string[], opts?: { noCovers?: boolean }): Promise<DossierHead[]>;
   /**
    * Все атрибуты типа key в досье, доступных пользователю для чтения (свои и расшаренные ему), — по названию досье.
    * value — как записано в досье: сравнивать через attrValueKey.

@@ -61,6 +61,33 @@ export const iso = (d: Date | null | undefined): string | null => (d ? d.toISOSt
 /** jsonb-параметр: node-postgres превращает JS-массивы в массивы PostgreSQL, поэтому сериализуем сами. */
 export const json = (v: unknown): string => JSON.stringify(v ?? null);
 
+/**
+ * Строка внутри jsonb-параметра: одиночный суррогат (эмодзи, разрезанный пополам) jsonb отвергает, а обычный
+ * текстовый параметр превращает в «\ufffd» — делаем то же самое.
+ */
+export const wellFormed = (s: string): string => s.replace(/\p{Cs}/gu, '\ufffd');
+
+const CHUNK_ROWS = 500;
+const CHUNK_BYTES = 8 * 1024 * 1024;
+
+/** Массовая вставка: строки пачками как jsonb-массив для jsonb_to_recordset; пачка ограничена и числом, и объёмом. */
+export async function inChunks(rows: unknown[], run: (rows: string, count: number) => Promise<void>) {
+  let part: string[] = [];
+  let size = 0;
+  const flush = async () => {
+    if (part.length) await run(`[${part.join(',')}]`, part.length);
+    part = [];
+    size = 0;
+  };
+  for (const row of rows) {
+    const text = json(row);
+    if (part.length === CHUNK_ROWS || size + text.length > CHUNK_BYTES) await flush();
+    part.push(text);
+    size += text.length;
+  }
+  await flush();
+}
+
 /** Подстрока для ILIKE с экранированием % и _. */
 export function likePattern(q: string | undefined): string | null {
   const t = q?.trim();

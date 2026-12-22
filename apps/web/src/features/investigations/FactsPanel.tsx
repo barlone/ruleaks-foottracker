@@ -142,7 +142,7 @@ function FactForm({
     >
       <MarkdownEditor value={text} onChange={setText} autoFocus placeholder={t('Что установлено. Одно утверждение — один факт.')} />
       <Field label={t('Дата события')}><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-48" /></Field>
-      <Field label={t('Объекты графа')}>
+      <Field group label={t('Объекты графа')}>
         <div className="flex flex-wrap gap-1.5">
           {nodes.map((n) => {
             const on = nodeIds.includes(n.id);

@@ -2,7 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import { RelationNote, RelationText, type DossierRelation } from '@ft/shared';
 import { can } from '../authz.ts';
-import type { DossierHead } from '../ports.ts';
+import { Conflict, type DossierHead } from '../ports.ts';
 import { activeProcedure, authedProcedure, router, type Ctx } from '../trpc.ts';
 
 // Связи между досье персон. Связь видна в обоих досье; другая сторона — только если её досье можно читать.
@@ -26,7 +26,7 @@ async function readable(ctx: Ctx, id: string): Promise<DossierHead | null> {
 async function editableRelation(ctx: Ctx, id: string): Promise<DossierRelation> {
   const r = await ctx.deps.relations.get(id);
   if (!r) throw new TRPCError({ code: 'NOT_FOUND' });
-  const heads = new Map((await ctx.deps.dossiers.heads([r.fromId, r.toId])).map((h) => [h.id, h]));
+  const heads = new Map((await ctx.deps.dossiers.heads([r.fromId, r.toId], { noCovers: true })).map((h) => [h.id, h]));
   const a = heads.get(r.fromId);
   const b = heads.get(r.toId);
   const uid = ctx.user!.id;
@@ -46,7 +46,17 @@ export const relationsRouter = router({
     .mutation(({ ctx, input }) => ctx.deps.relations.createType(ctx.user.id, input.text)),
 
   removeType: activeProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {
-    await ctx.deps.relations.removeType(ctx.user.id, input.id);
+    // Вместе с типом удаляются его связи — и те, что с ним завели соавторы. Удалить можно только то, что пользователь
+    // мог бы удалить и по одной (правка любой из сторон); связь удалённого досье не видна никому и не мешает.
+    if (!(await ctx.deps.relations.listTypes(ctx.user.id)).some((x) => x.id === input.id && x.ownerId === ctx.user.id)) return true;
+    const rels = await ctx.deps.relations.ofType(input.id);
+    const heads = new Map((await ctx.deps.dossiers.heads(rels.flatMap((r) => [r.fromId, r.toId]), { noCovers: true })).map((h) => [h.id, h]));
+    const allowed = rels.filter((r) => {
+      const [a, b] = [heads.get(r.fromId), heads.get(r.toId)];
+      return !a || !b || can(ctx.user.id, 'edit', a) || can(ctx.user.id, 'edit', b);
+    });
+    if (allowed.length < rels.length) throw new Conflict('RELATION_TYPE_USED');
+    await ctx.deps.relations.removeType(ctx.user.id, input.id, allowed.map((r) => r.id));
     return true;
   }),
 

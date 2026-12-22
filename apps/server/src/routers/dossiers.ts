@@ -166,6 +166,21 @@ export async function saveItems(deps: Deps, d: Dossier, actor: string, items: Do
   return result.saved;
 }
 
+/**
+ * Правка элементов: проверка и запись — по одной версии досье. Сохранили что-то рядом (название, другой элемент) между
+ * чтением и записью — проверяем по новой версии заново, а не отказываем: сами элементы сверяются отпечатком (base).
+ */
+async function editItems<T>(ctx: Ctx, id: string, write: (d: Dossier) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const d = await load(ctx, id, 'edit');
+    try {
+      return await write(d);
+    } catch (e) {
+      if (!(e instanceof VersionConflict) || attempt >= 5) throw e;
+    }
+  }
+}
+
 /** Поля вида (setItemView) — как стоят в базе. */
 const viewOf = (i: DossierItem) =>
   i.type === 'attribute' ? { color: i.color, parentId: i.parentId } : i.type === 'note' ? { collapsed: i.collapsed } : {};
@@ -236,7 +251,7 @@ export const dossiersRouter = router({
         // Добавить в группу можно только досье, которое правящий может читать (саму группу — нет);
         // уже состоящие участники остаются, даже если правящему они недоступны (их поставил владелец).
         const added = [...new Set(patch.memberIds)].filter((m) => !d.memberIds.includes(m));
-        const readable = new Set((await ctx.deps.dossiers.heads(added)).filter((h) => can(ctx.user.id, 'read', h)).map((h) => h.id));
+        const readable = new Set((await ctx.deps.dossiers.heads(added, { noCovers: true })).filter((h) => can(ctx.user.id, 'read', h)).map((h) => h.id));
         if (added.some((m) => m === d.id || !readable.has(m))) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_MEMBERS' });
         patch.memberIds = [...new Set(patch.memberIds)];
       }
@@ -244,32 +259,28 @@ export const dossiersRouter = router({
     }),
 
   /** Один элемент (ручное добавление): дубликат — ошибка, чтобы окно осталось открытым и показало причину. */
-  addItem: activeProcedure.input(z.object({ id: z.string(), item: NewItem })).mutation(async ({ ctx, input }) => {
-    const d = await load(ctx, input.id, 'edit');
+  addItem: activeProcedure.input(z.object({ id: z.string(), item: NewItem })).mutation(({ ctx, input }) => editItems(ctx, input.id, async (d) => {
     const { items } = prepareItems(d, [input.item]);
     if (!items.length) throw new Conflict('DUPLICATE_ITEM');
     checkMediaLimits(d, items);
     for (const i of items) checkAttrParent(d, i);
-    const saved = items.length ? await saveItems(ctx.deps, d, ctx.user.id, items) : d;
-    return withRole(ctx, saved);
-  }),
+    return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, items));
+  })),
 
   /**
    * Несколько элементов за один запрос (перенос из поиска): одна транзакция, один ответ.
    * Дубликаты пропускаются, остальное добавляется; skipped — сколько пропущено.
    */
-  addItems: activeProcedure.input(z.object({ id: z.string(), items: z.array(NewItem).min(1).max(500) })).mutation(async ({ ctx, input }) => {
-    const d = await load(ctx, input.id, 'edit');
+  addItems: activeProcedure.input(z.object({ id: z.string(), items: z.array(NewItem).min(1).max(500) })).mutation(({ ctx, input }) => editItems(ctx, input.id, async (d) => {
     const { items, skipped } = prepareItems(d, input.items);
     checkMediaLimits(d, items);
     for (const i of items) checkAttrParent(d, i);
     const saved = items.length ? await saveItems(ctx.deps, d, ctx.user.id, items) : d;
     return { ...withRole(ctx, saved), skipped };
-  }),
+  })),
 
   /** base — отпечаток элемента, каким его видел редактор (itemStamp): элемент с тех пор изменили — ITEM_CHANGED. */
-  updateItem: activeProcedure.input(z.object({ id: z.string(), item: DossierItem, base: Base })).mutation(async ({ ctx, input }) => {
-    const d = await load(ctx, input.id, 'edit');
+  updateItem: activeProcedure.input(z.object({ id: z.string(), item: DossierItem, base: Base })).mutation(({ ctx, input }) => editItems(ctx, input.id, async (d) => {
     const before = d.items.find((i) => i.id === input.item.id);
     checkBase(input.base, before && itemStamp(before));
     if (!before || before.type !== input.item.type) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_ID' });
@@ -284,7 +295,7 @@ export const dossiersRouter = router({
     // Архивы ссылки остаются те, что записал сервер.
     const linked = item.type === 'link' ? { ...withoutArchives(item), archives: before.type !== 'link' ? undefined : before.url === item.url ? before.archives : archivesOf(before.archives, before.url) } : item;
     return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, [linked], before));
-  }),
+  })),
 
   /**
    * Вид элемента: свёрнута ли заметка, цветная метка и родитель атрибута (null — убрать). Содержимое берётся из базы —
@@ -299,15 +310,14 @@ export const dossiersRouter = router({
         z.object({ parentId: z.string().max(64).nullable() }).strict(),
       ]),
     }))
-    .mutation(async ({ ctx, input: { id, itemId, view } }) => {
-      const d = await load(ctx, id, 'edit');
+    .mutation(({ ctx, input: { id, itemId, view } }) => editItems(ctx, id, async (d) => {
       const before = d.items.find((i) => i.id === itemId);
       if (!before || before.type !== ('collapsed' in view ? 'note' : 'attribute')) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_ID' });
       const patch = Object.fromEntries(Object.entries(view).map(([k, v]) => [k, v || undefined]));
       const item = { ...before, ...patch } as DossierItem;
       checkAttrParent(d, item, item.id);
       return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, [item], before));
-    }),
+    })),
 
   removeItem: activeProcedure.input(z.object({ id: z.string(), itemId: z.string() })).mutation(async ({ ctx, input }) => {
     await load(ctx, input.id, 'edit');

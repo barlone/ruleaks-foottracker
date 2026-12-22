@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { FUZZY_MODES, GEO_MODES, SEARCH_KINDS, TG_MODES, type SearchSection } from '@ft/shared';
 import { trpc } from '../../lib/trpc.ts';
 import { isTransient } from '../../lib/errors.ts';
@@ -44,6 +44,22 @@ export function useSearchJob(jobId: string | null) {
     if (section && state && state !== 'running') void utils.search.recent.invalidate({ section });
   }, [state, section, utils]);
   return q;
+}
+
+/**
+ * Открытый поиск — в адресе страницы (?job=<id>): «назад», F5, перезагрузка после обновления сервера и смена языка
+ * показывают тот же результат, а не запускают поиск заново. Новый поиск пишет адрес без job — прежний результат
+ * сразу уходит с экрана, — и дописывает id, когда сервер его дал.
+ *
+ * Поля формы при этом могут быть от другого запроса — заполняем их по открытому поиску. started — id поиска,
+ * запущенного этой формой: его поля и так верны, а пользователь уже мог набирать следующий запрос.
+ */
+export function useFormOfJob<T extends { id: string }>(job: T | undefined, started: RefObject<string | null>, fill: (job: T) => void) {
+  useEffect(() => {
+    if (!job) return;
+    if (started.current === job.id) started.current = null;
+    else fill(job);
+  }, [job?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /**

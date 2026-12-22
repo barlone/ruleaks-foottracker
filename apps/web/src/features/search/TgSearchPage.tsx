@@ -51,14 +51,11 @@ export function TgSearchPage() {
   const utils = trpc.useUtils();
   const [mode, setMode] = useState<TgModeId>(params.mode && findTgMode(params.mode as TgModeId) ? (params.mode as TgModeId) : 'comments');
   const [value, setValue] = useState(params.q ?? '');
-  const [jobId, setJobId] = useState<string | null>(null);
+  const jobId = params.job ?? null;
   const info = findTgMode(mode)!;
 
   const start = trpc.search.start.useMutation({
-    onSuccess: (j) => {
-      setJobId(j.id);
-      void utils.search.recent.invalidate({ section: 'tg' });
-    },
+    onSuccess: () => void utils.search.recent.invalidate({ section: 'tg' }),
   });
   const job = useSearchJob(jobId);
   // Открыли поиск из истории — вкладка режима и поле запроса как у него.
@@ -74,10 +71,12 @@ export function TgSearchPage() {
     setMode(m);
     setValue(v);
     void navigate({ search: { mode: m, q: v } });
-    start.mutate({ section: 'tg', mode: m, value: v.trim() });
+    start.mutate({ section: 'tg', mode: m, value: v.trim() }, {
+      onSuccess: (j) => void navigate({ search: (prev) => ({ ...prev, job: j.id }), replace: true }),
+    });
   }
 
-  useRunOnMount(() => run(params.mode as TgModeId, params.q!), !!(params.q && params.mode), !!me.data?.access.active);
+  useRunOnMount(() => run(params.mode as TgModeId, params.q!), !!(params.q && params.mode && !params.job), !!me.data?.access.active);
 
   const badName = info.input === 'name' && value.trim() ? tgNameProblem(value) : null;
   const who = info.input === 'user' && value.trim() ? parseTgUser(value) : null;
@@ -101,7 +100,7 @@ export function TgSearchPage() {
       title={t('Поиск в Telegram')}
       subtitle={t('Комментарии, реакции, ответы и активность пользователя в открытых группах и каналах.')}
       activeId={jobId}
-      onOpen={setJobId}
+      onOpen={(id) => void navigate({ search: { job: id } })}
     >
       {/* Запрос в поле при переключении вида остаётся. */}
       <ModeTabs modes={TG_MODES} icons={MODE_ICONS} value={mode} onChange={setMode} compact />
@@ -174,8 +173,8 @@ export function TgSearchPage() {
         </form>
       </Card>
 
-      {jobId ? (
-        <TgJobView job={job.data} loading={job.isLoading} error={job.error ? errorText(job.error) : null} onRun={onRun} />
+      {jobId || start.isPending ? (
+        <TgJobView job={job.data} loading={job.isLoading || !jobId} error={job.error ? errorText(job.error) : null} onRun={onRun} />
       ) : (
         <Empty>
           {info.input === 'name'

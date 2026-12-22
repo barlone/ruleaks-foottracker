@@ -64,13 +64,12 @@ function GoogleSearch({ demoModes }: { demoModes: GoogleModeId[] }) {
   const utils = trpc.useUtils();
   const [mode, setMode] = useState<GoogleModeId>(modeOf(params.mode));
   const [value, setValue] = useState(params.q ?? '');
-  const [jobId, setJobId] = useState<string | null>(null);
+  const jobId = params.job ?? null;
   const info = findGoogleMode(mode)!;
   const Icon = MODE_ICON[mode];
 
   const start = trpc.google.start.useMutation({
     onSuccess: (j) => {
-      setJobId(j.id);
       utils.google.job.setData({ id: j.id }, j);
       void utils.google.recent.invalidate();
     },
@@ -107,11 +106,13 @@ function GoogleSearch({ demoModes }: { demoModes: GoogleModeId[] }) {
     setMode(m);
     setValue(text);
     void navigate({ search: { mode: m, q: text } });
-    start.mutate({ mode: m, query: text });
+    start.mutate({ mode: m, query: text }, {
+      onSuccess: (x) => void navigate({ search: (prev) => ({ ...prev, job: x.id }), replace: true }),
+    });
     // start из useMutation стабилен по поведению; navigate — тоже.
   }, [navigate]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useRunOnMount(() => run(modeOf(params.mode), params.q!), !!params.q, !!me.data?.access.active);
+  useRunOnMount(() => run(modeOf(params.mode), params.q!), !!params.q && !params.job, !!me.data?.access.active);
 
   // Ошибка запроса задания закрывает окно процесса: иначе оно показывало бы устаревшее «выполняется» без выхода.
   const running = !!jobId && (!job.error || isTransient(job.error)) && j?.state === 'running';
@@ -130,7 +131,7 @@ function GoogleSearch({ demoModes }: { demoModes: GoogleModeId[] }) {
           </div>
         )}
         subtitle={t('Что Google раскрывает об аккаунте по Gaia ID, файле Drive, точке доступа Wi-Fi и связях сайтов с приложениями. Аккаунт по адресу почты — в разделе «Исследовать Email».')}
-        history={<GoogleHistory activeId={jobId} onOpen={setJobId} />}
+        history={<GoogleHistory activeId={jobId} onOpen={(id) => void navigate({ search: { job: id } })} />}
       >
         <ModeTabs modes={GOOGLE_MODES} icons={MODE_ICON} value={mode} onChange={setMode} />
         {demoModes.includes(mode) && (
@@ -180,8 +181,8 @@ function GoogleSearch({ demoModes }: { demoModes: GoogleModeId[] }) {
           cancelling={cancel.isPending}
         />
 
-        {jobId ? (
-          <GoogleResult job={j} loading={job.isLoading} error={job.error ? errorText(job.error) : null} />
+        {jobId || start.isPending ? (
+          <GoogleResult job={j} loading={job.isLoading || !jobId} error={job.error ? errorText(job.error) : null} />
         ) : (
           <Empty>
             {tj('Выберите вид поиска и введите запрос — сервер соберёт то,{br}что Google отдаёт о нём любому вошедшему пользователю.', { br: <br /> })}

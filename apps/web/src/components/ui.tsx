@@ -186,13 +186,18 @@ export function Dialog({
   );
 }
 
-export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
+/**
+ * Подпись и поле. group — внутри не одно поле, а кнопки, флажки или редактор текста: тогда это не <label>, иначе
+ * щелчок по подписи или пустому месту нажимал бы первую кнопку внутри.
+ */
+export function Field({ label, children, hint, group }: { label: string; children: ReactNode; hint?: ReactNode; group?: boolean }) {
+  const Box = group ? 'div' : 'label';
   return (
-    <label className="block space-y-1.5">
+    <Box className="block space-y-1.5" {...(group ? { role: 'group', 'aria-label': label } : {})}>
       <span className="block font-mono text-[11px] uppercase tracking-widest text-dim">{label}</span>
       {children}
       {hint && <span className="block text-xs text-mute">{hint}</span>}
-    </label>
+    </Box>
   );
 }
 

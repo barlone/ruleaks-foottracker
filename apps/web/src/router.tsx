@@ -37,10 +37,11 @@ export const loginRoute = createRoute({
 export const searchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/search',
+  // job — открытый поиск (у всех страниц поиска): с ним страница показывает его результат, а не ищет q заново.
   // from — id досье, из которого пришли по иконке «Искать»: в заголовке появляется возврат в него.
   // full — сохранённые данные поиска во весь экран: без бокового меню, формы и истории (AppShell, SearchLayout).
   validateSearch: z.object({
-    kind: text, q: text, deep: z.boolean().optional().catch(undefined), from: text, full: z.boolean().optional().catch(undefined),
+    kind: text, q: text, job: text, deep: z.boolean().optional().catch(undefined), from: text, full: z.boolean().optional().catch(undefined),
     // tab — вкладка: интерактивный поиск (по умолчанию) или поиск списком.
     tab: z.enum(['list']).optional().catch(undefined),
   }),
@@ -50,7 +51,7 @@ export const searchRoute = createRoute({
 export const tgSearchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/search/telegram',
-  validateSearch: z.object({ mode: text, q: text }),
+  validateSearch: z.object({ mode: text, q: text, job: text }),
   component: TgSearchPage,
 });
 
@@ -58,14 +59,14 @@ export const tgSearchRoute = createRoute({
 export const geoSearchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/search/geo',
-  validateSearch: z.object({ q: text, full: z.boolean().optional().catch(undefined) }),
+  validateSearch: z.object({ q: text, job: text, full: z.boolean().optional().catch(undefined) }),
   component: lazyRouteComponent(() => import('./features/search/GeoSearchPage.tsx'), 'GeoSearchPage'),
 });
 
 export const pagesSearchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/search/pages',
-  validateSearch: z.object({ q: text }),
+  validateSearch: z.object({ q: text, job: text }),
   component: lazyRouteComponent(() => import('./features/search/PagesSearchPage.tsx'), 'PagesSearchPage'),
 });
 
@@ -73,14 +74,14 @@ export const emailSearchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/search/email',
   // from — id досье, из которого пришли по «Исследовать» у атрибута-адреса: справа от заголовка — возврат в него.
-  validateSearch: z.object({ q: text, from: text }),
+  validateSearch: z.object({ q: text, job: text, from: text }),
   component: lazyRouteComponent(() => import('./features/search/EmailSearchPage.tsx'), 'EmailSearchPage'),
 });
 
 export const googleSearchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/search/google',
-  validateSearch: z.object({ mode: text, q: text }),
+  validateSearch: z.object({ mode: text, q: text, job: text }),
   component: lazyRouteComponent(() => import('./features/search/GoogleSearchPage.tsx'), 'GoogleSearchPage'),
 });
 
@@ -94,7 +95,7 @@ export const vkSearchRoute = createRoute({
 export const fuzzySearchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/search/fuzzy',
-  validateSearch: z.object({ mode: text, q: text, vehicpart: text }),
+  validateSearch: z.object({ mode: text, q: text, job: text, vehicpart: text }),
   component: FuzzySearchPage,
 });
 

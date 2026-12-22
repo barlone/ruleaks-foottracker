@@ -468,7 +468,8 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                       onMouseDown={() => !active && (commit(), setSel(cell))}
                       // Фокус — на таблицу (клавиши), кроме щелчка в поле правки и в выбор своего цвета.
                       onClick={(e) => !inField(e.target) && focusBox()}
-                      onDoubleClick={() => startEdit(cell)}
+                      // Двойной щелчок в самом поле правки выделяет слово, а не начинает правку заново.
+                      onDoubleClick={(e) => !inField(e.target) && startEdit(cell)}
                       className={clsx(
                         'relative border-b border-r border-line-soft px-2.5',
                         active && 'outline outline-2 -outline-offset-2 outline-mint',

@@ -273,13 +273,24 @@ export async function checkEmailSite(site: EmailSite, email: string, opts: Check
     const http = res.status;
     if (isWafChallenge(res, text)) return { ...base, status: 'waf', httpStatus: http, ms: ms() };
 
-    // blackbird: занят, если код = eCode, в теле есть eString, нет mString и код не равен mCode.
-    // eCode 0 — код ответа не важен (holehe-проверки, где сайт отвечает ошибкой формы то 200, то 400).
-    const claimed = (site.eCode === 0 || http === site.eCode) && text.includes(site.eString)
-      && (!site.mString || !text.includes(site.mString))
-      && (site.mCode === null || http !== site.mCode);
-    return { ...base, status: claimed ? 'claimed' : 'available', httpStatus: http, ms: ms() };
+    const status = emailVerdict(site, http, text);
+    return { ...base, status, ...(status === 'unknown' ? { error: 'ответ сайта не распознан' } : {}), httpStatus: http, ms: ms() };
   } catch (e) {
     return { ...base, status: 'unknown', error: describeError(e), ms: ms() };
   }
+}
+
+/** Вердикт по ответу сайта. */
+export function emailVerdict(site: EmailSite, http: number, text: string): 'claimed' | 'available' | 'unknown' {
+  // blackbird: занят, если код = eCode, в теле есть eString, нет mString и код не равен mCode.
+  // eCode 0 — код ответа не важен (holehe-проверки, где сайт отвечает ошибкой формы то 200, то 400).
+  const claimed = (site.eCode === 0 || http === site.eCode) && text.includes(site.eString)
+    && (!site.mString || !text.includes(site.mString))
+    && (site.mCode === null || http !== site.mCode);
+  if (claimed) return 'claimed';
+  // «Свободен» — только по признаку свободного адреса: сбой сайта, отказ или сменившаяся форма ответа о нём не говорят.
+  const free = site.mString !== null || site.mCode !== null
+    ? (!!site.mString && text.includes(site.mString)) || (site.mCode !== null && http === site.mCode)
+    : !!site.freeString && text.includes(site.freeString);
+  return free ? 'available' : 'unknown';
 }

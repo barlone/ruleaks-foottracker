@@ -10,7 +10,7 @@ import type { z } from 'zod';
 import { CommitUnknown } from '../adapters/postgres/db.ts';
 import { replaceLinks } from './links.ts';
 import { Conflict, VersionConflict, type StoredArchiveFile, type Deps, type DossierContent, type InvestigationContent } from '../ports.ts';
-import { ImportError, MAX_UNPACKED, type ExportPackage } from './read.ts';
+import { ImportError, MAX_RECORDS, MAX_UNPACKED, countRecords, type ExportPackage } from './read.ts';
 import { keepDossier, keepInvestigation, lostArchives } from './merge.ts';
 import { dropStored, finishDeletes, offloadDossierMedia, withStoredMedia, type StoredMedia } from '../archive/store.ts';
 
@@ -60,6 +60,7 @@ function versions(m: Matches) {
 }
 
 export function validateContent(pkg: ExportPackage) {
+  if (countRecords(pkg) > MAX_RECORDS) throw new ImportError('FILE_TOO_LARGE', 'слишком много записей');
   // Пробное преобразование с временными id: ошибки содержимого видны до подтверждения, а не посреди записи.
   // Картинки при этом не кодируются (probe): их data URL понадобятся только при записи, а здесь заняли бы
   // ещё ~1,3 размера файла памяти впустую.

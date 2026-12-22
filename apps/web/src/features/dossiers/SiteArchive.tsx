@@ -128,7 +128,7 @@ export function TargetField({ choice, drive, keepMin, onDisconnect }: { choice: 
   const { store } = choice;
   const serverOk = targetAllowed('server', drive, store);
   return (
-    <Field label={t('Куда сохранить')}>
+    <Field group label={t('Куда сохранить')}>
       <div className="space-y-2">
         <TargetOption checked={choice.value === 'download'} onPick={() => choice.onChange('download')} title={t('Только скачать')}>
           {t('файлы ждут на сервере {min} мин., потом удаляются', { min: keepMin })}
@@ -717,7 +717,7 @@ function WaczAttachForm({ dossierId, itemId, store, onDone, onBusy, pdfAvailable
 
   return (
     <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <Field label={t('Откуда')} hint={t('WACZ, снятый другим сервисом: ArchiveWeb.page, Browsertrix, Webrecorder и т. п.')}>
+      <Field group label={t('Откуда')} hint={t('WACZ, снятый другим сервисом: ArchiveWeb.page, Browsertrix, Webrecorder и т. п.')}>
         <div className="space-y-3">
           <TargetOption checked={source === 'upload'} disabled={!serverOk || busy} onPick={() => setSource('upload')} title={t('С компьютера — на сервер')}>
             {okStore

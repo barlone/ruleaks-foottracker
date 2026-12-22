@@ -258,10 +258,10 @@ export class MemoryDossiers implements DossierRepo {
     const d = this.map.get(id);
     return d ? this.out(d) : null;
   }
-  async heads(ids: string[]): Promise<DossierHead[]> {
+  async heads(ids: string[], opts: { noCovers?: boolean } = {}): Promise<DossierHead[]> {
     return [...new Set(ids)].flatMap((id) => {
       const d = this.map.get(id);
-      return d ? [{ id: d.id, ownerId: d.ownerId, kind: d.kind, title: d.title, visibility: d.visibility, shares: clone(d.shares), coverMediaUrl: d.coverMediaUrl }] : [];
+      return d ? [{ id: d.id, ownerId: d.ownerId, kind: d.kind, title: d.title, visibility: d.visibility, shares: clone(d.shares), coverMediaUrl: opts.noCovers ? null : d.coverMediaUrl }] : [];
     });
   }
   async attrs(userId: string, key: string) {
@@ -496,8 +496,12 @@ export class MemoryRelations implements RelationRepo {
     this.types.set(t.id, t);
     return { ...t };
   }
-  async removeType(userId: string, id: string) {
+  async ofType(typeId: string) {
+    return [...this.rels.values()].filter((r) => r.typeId === typeId).map((r) => this.out(r));
+  }
+  async removeType(userId: string, id: string, allowed: string[]) {
     if (this.types.get(id)?.ownerId !== userId) return;
+    if ([...this.rels.values()].some((r) => r.typeId === id && !allowed.includes(r.id))) throw new Conflict('RELATION_TYPE_USED');
     this.types.delete(id);
     for (const [rid, r] of this.rels) if (r.typeId === id) this.rels.delete(rid);
   }

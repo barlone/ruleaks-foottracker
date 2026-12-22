@@ -30,7 +30,7 @@ async function present(ctx: Ctx, inv: Investigation) {
   const role = roleOf(uid, inv) ?? 'viewer';
   // Без входа досье не видны вовсе — шапки не запрашиваем; иначе одной выборкой проверяем право чтения.
   const dossierIds = uid ? inv.nodes.flatMap((n) => (n.dossierId ? [n.dossierId] : [])) : [];
-  const readable = new Set((await ctx.deps.dossiers.heads(dossierIds)).filter((h) => can(uid, 'read', h)).map((h) => h.id));
+  const readable = new Set((await ctx.deps.dossiers.heads(dossierIds, { noCovers: true })).filter((h) => can(uid, 'read', h)).map((h) => h.id));
   return {
     ...inv,
     shares: role === 'owner' ? inv.shares : [],
@@ -93,7 +93,7 @@ export const investigationsRouter = router({
       // (поставил владелец; present() их от него скрывает, и редактор присылает null) сохраняются как были.
       const stored = new Map(inv.nodes.map((n) => [n.id, n.dossierId]));
       const involved = [...input.nodes.map((n) => n.dossierId), ...stored.values()].filter((x): x is string => !!x);
-      const readable = new Set((await ctx.deps.dossiers.heads(involved)).filter((h) => can(ctx.user.id, 'read', h)).map((h) => h.id));
+      const readable = new Set((await ctx.deps.dossiers.heads(involved, { noCovers: true })).filter((h) => can(ctx.user.id, 'read', h)).map((h) => h.id));
       const nodes = input.nodes.map((n) => {
         const prev = stored.get(n.id) ?? null;
         // Новая привязка к недоступному досье — отказ; прежняя (такая же) остаётся.

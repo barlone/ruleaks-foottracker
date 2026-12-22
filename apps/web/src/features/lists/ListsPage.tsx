@@ -147,7 +147,7 @@ function CreateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v:
     <Dialog guard open={open} onOpenChange={onOpenChange} title={t('Новый список')} wide>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); create.mutate({ title, descriptionMd: desc }); }}>
         <Field label={t('Название')}><Input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} /></Field>
-        <Field label={t('Описание')}><MarkdownEditor value={desc} onChange={setDesc} placeholder={t('Что это за список, откуда данные…')} /></Field>
+        <Field group label={t('Описание')}><MarkdownEditor value={desc} onChange={setDesc} placeholder={t('Что это за список, откуда данные…')} /></Field>
         {create.error && <div className="font-mono text-xs text-danger">{errorText(create.error)}</div>}
         <div className="flex justify-end"><Button type="submit" variant="primary" disabled={!title.trim() || create.isPending}>{t('Создать')}</Button></div>
       </form>

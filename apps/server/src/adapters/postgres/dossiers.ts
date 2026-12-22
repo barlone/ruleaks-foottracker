@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Dossier, DossierItem, DossierSummary, Share, Tag } from '@ft/shared';
 import { DOSSIERS_SHOWN, isUuid } from '@ft/shared';
 import type { DossierAttr, DossierContent, DossierHead, DossierPatch, DossierRepo, ListFilter, Scope, UidMatch } from '../../ports.ts';
-import { json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, mustUuid, newObjectId, notFound, reads, tx, type Db, type Tx } from './db.ts';
+import { inChunks, json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, mustUuid, newObjectId, notFound, reads, tx, type Db, type Tx } from './db.ts';
 
 // Досье в PostgreSQL: dossiers + dossier_items (тело элемента — jsonb data по типу), dossier_members,
 // dossier_shares, media. Удаление мягкое (deleted_at).
@@ -58,31 +58,40 @@ async function upsertMedia(c: Tx, ownerId: string, url: string, name?: string): 
   return r.rows[0]!.id;
 }
 
-/** Вставка элемента досье (с записью media для изображения); возвращает media_id или null. */
-async function insertItem(c: Tx, ownerId: string, dossierId: string, item: DossierItem, actorId: string): Promise<string | null> {
-  const data = itemData(item);
-  let mediaId: string | null = null;
-  if (item.type === 'media') {
-    mediaId = await upsertMedia(c, ownerId, item.url, item.caption);
-    data.mediaId = mediaId;
+/** Вставка элементов досье пачками (с записями media для изображений); возвращает media_id каждого или null. */
+async function insertItems(c: Tx, ownerId: string, dossierId: string, items: DossierItem[], actorId: string): Promise<(string | null)[]> {
+  const media: (string | null)[] = [];
+  const rows = [];
+  for (const item of items) {
+    const data = itemData(item);
+    let mediaId: string | null = null;
+    if (item.type === 'media') {
+      mediaId = await upsertMedia(c, ownerId, item.url, item.caption);
+      data.mediaId = mediaId;
+    }
+    media.push(mediaId);
+    // Время создания — из элемента: у импортированного оно из файла (иначе все заметки получили бы время импорта).
+    // Нечитаемая дата (файл импорта — чужие данные) — время вставки.
+    const created = Date.parse(item.createdAt);
+    rows.push({
+      id: newObjectId(item.id), type: item.type, data, source: item.source, position: item.position, media_id: mediaId,
+      created_at: Number.isFinite(created) ? new Date(created).toISOString() : null,
+    });
   }
-  // Время создания — из элемента: у импортированного оно из файла (иначе все заметки получили бы время импорта).
-  // Нечитаемая дата (файл импорта — чужие данные) — время вставки.
-  const created = Date.parse(item.createdAt);
-  await c.query(
-    `INSERT INTO dossier_items (id, dossier_id, type, data, source, position, media_id, created_by, created_at)
-     VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, COALESCE($9::timestamptz, now()))`,
-    [
-      newObjectId(item.id), dossierId, item.type, json(data), item.source ? json(item.source) : null, item.position, mediaId, actorId,
-      Number.isFinite(created) ? new Date(created).toISOString() : null,
-    ],
-  );
+  await inChunks(rows, async (part) => {
+    await c.query(
+      `INSERT INTO dossier_items (id, dossier_id, type, data, source, position, media_id, created_by, created_at)
+       SELECT i.id, $1::uuid, i.type, i.data, i.source, i.position, i.media_id, $2::uuid, COALESCE(i.created_at, now())
+       FROM jsonb_to_recordset($3::jsonb)
+         AS i(id uuid, type dossier_item_type, data jsonb, source jsonb, position double precision, media_id uuid, created_at timestamptz)`,
+      [dossierId, actorId, part],
+    );
+  });
   // Снимок поиска в досье больше не удаляется при чистке истории.
-  if (item.type === 'snapshot' && isUuid(item.searchId)) {
-    // Только свой поиск: id чужого в элементе досье не должен менять чужую историю.
-    await c.query(`UPDATE search_jobs SET pinned = true WHERE id = $1 AND user_id = $2`, [item.searchId, actorId]);
-  }
-  return mediaId;
+  // Только свой поиск: id чужого в элементе досье не должен менять чужую историю.
+  const searches = items.flatMap((i) => (i.type === 'snapshot' && isUuid(i.searchId) ? [i.searchId] : []));
+  if (searches.length) await c.query(`UPDATE search_jobs SET pinned = true WHERE id = ANY($1::uuid[]) AND user_id = $2`, [searches, actorId]);
+  return media;
 }
 
 /** Участники группы: только существующие досье и не сама группа; порядок — как пришёл. */
@@ -130,14 +139,14 @@ export class PgDossiers implements DossierRepo {
     }));
   }
 
-  async heads(ids: string[]): Promise<DossierHead[]> {
+  async heads(ids: string[], opts: { noCovers?: boolean } = {}): Promise<DossierHead[]> {
     const uuids = [...new Set(ids.filter(isUuid))];
     if (!uuids.length) return [];
     const r = await this.db.query<{
       id: string; owner_id: string; kind: Dossier['kind']; title: string; visibility: Dossier['visibility']; cover_url: string | null; shares: Share[];
     }>(
       `SELECT d.id, d.owner_id, d.kind, d.title, d.visibility,
-              (SELECT i.data->>'url' FROM dossier_items i WHERE i.dossier_id = d.id AND i.media_id = d.cover_media_id LIMIT 1) AS cover_url,
+              ${opts.noCovers ? 'NULL::text' : `(SELECT i.data->>'url' FROM dossier_items i WHERE i.dossier_id = d.id AND i.media_id = d.cover_media_id LIMIT 1)`} AS cover_url,
               coalesce((SELECT jsonb_agg(jsonb_build_object('userId', s.user_id, 'displayName', u.display_name, 'role', s.role) ORDER BY s.created_at)
                         FROM dossier_shares s JOIN users u ON u.id = s.user_id WHERE s.dossier_id = d.id), '[]'::jsonb) AS shares
        FROM dossiers d WHERE d.id = ANY($1::uuid[]) AND d.deleted_at IS NULL`,
@@ -238,11 +247,8 @@ export class PgDossiers implements DossierRepo {
       await replaceTags(c, 'dossier', id, content.tagIds);
       await replaceMembers(c, id, content.memberIds);
       await c.query(`DELETE FROM dossier_items WHERE dossier_id = $1`, [id]);
-      let cover: string | null = null;
-      for (const item of content.items) {
-        const mediaId = await insertItem(c, ownerId, id, item, actorId);
-        if (!cover && mediaId && item.type === 'media' && item.url === content.coverMediaUrl) cover = mediaId;
-      }
+      const media = await insertItems(c, ownerId, id, content.items, actorId);
+      const cover = media[content.items.findIndex((i) => i.type === 'media' && i.url === content.coverMediaUrl)];
       if (cover) await c.query(`UPDATE dossiers SET cover_media_id = $2 WHERE id = $1`, [id, cover]);
     });
     return this.reload(id);
@@ -288,7 +294,7 @@ export class PgDossiers implements DossierRepo {
   async addItems(id: string, items: DossierItem[], actorId: string) {
     await tx(this.db, async (c) => {
       const { ownerId } = await lockAndBump(c, 'dossiers', id);
-      for (const item of items) await insertItem(c, ownerId, id, item, actorId);
+      await insertItems(c, ownerId, id, items, actorId);
     });
     return this.reload(id);
   }

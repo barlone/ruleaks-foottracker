@@ -53,9 +53,22 @@ export class PgRelations implements RelationRepo {
     return r.rows[0] ? toType(r.rows[0]) : null;
   }
 
-  async removeType(userId: string, id: string) {
+  async ofType(typeId: string) {
+    if (!isUuid(typeId)) return [];
+    const r = await this.db.query<RelRow>(`${REL_SELECT} WHERE r.type_id = $1`, [typeId]);
+    return r.rows.map(toRel);
+  }
+
+  async removeType(userId: string, id: string, allowed: string[]) {
     if (!isUuid(id)) return;
-    await this.db.query(`DELETE FROM relation_types WHERE id = $1 AND owner_id = $2`, [id, userId]);
+    await tx(this.db, async (c) => {
+      // Блокировка типа: новая связь с ним (внешний ключ) подождёт, и проверка ниже её не пропустит.
+      const own = await c.query(`SELECT 1 FROM relation_types WHERE id = $1 AND owner_id = $2 FOR UPDATE`, [id, userId]);
+      if (!own.rowCount) return;
+      const other = await c.query(`SELECT 1 FROM dossier_relations WHERE type_id = $1 AND id <> ALL($2::uuid[]) LIMIT 1`, [id, allowed]);
+      if (other.rowCount) throw new Conflict('RELATION_TYPE_USED');
+      await c.query(`DELETE FROM relation_types WHERE id = $1`, [id]);
+    });
   }
 
   async list(dossierId: string) {

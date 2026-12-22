@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Asterisk, Car, Mail, type LucideIcon } from 'lucide-react';
 import { FUZZY_MODES, checkMask, findFuzzyMode, normalizePlateMask, type FuzzyMatch, type FuzzyModeId } from '@ft/shared';
@@ -10,7 +10,7 @@ import { AddToDossierDialog } from './AddToDossierDialog.tsx';
 import { ValueRow } from './AttrSearchPage.tsx';
 import { useSelection } from './selection.ts';
 import { JobStatus, ModeTabs, ResultBar, SearchLayout } from './common.tsx';
-import { useRunOnMount, useSearchJob } from './job.ts';
+import { useFormOfJob, useRunOnMount, useSearchJob } from './job.ts';
 
 type Job = RouterOutputs['search']['job'];
 
@@ -31,16 +31,25 @@ export function FuzzySearchPage() {
   const [mode, setMode] = useState<FuzzyModeId>(params.mode && findFuzzyMode(params.mode as FuzzyModeId) ? (params.mode as FuzzyModeId) : 'email');
   const [value, setValue] = useState(params.q ?? '');
   const [vehicpart, setVehicpart] = useState(params.vehicpart ?? '');
-  const [jobId, setJobId] = useState<string | null>(null);
+  const jobId = params.job ?? null;
+  const started = useRef<string | null>(null);
   const info = findFuzzyMode(mode)!;
 
   const start = trpc.search.start.useMutation({
-    onSuccess: (j) => {
-      setJobId(j.id);
-      void utils.search.recent.invalidate({ section: 'fuzzy' });
-    },
+    onSuccess: () => void utils.search.recent.invalidate({ section: 'fuzzy' }),
   });
   const job = useSearchJob(jobId);
+  useFormOfJob(job.data, started, (j) => {
+    if (findFuzzyMode(j.kind as FuzzyModeId)) setMode(j.kind as FuzzyModeId);
+    setValue(j.query);
+    setVehicpart(j.params.vehicpart ?? '');
+  });
+  const launch = (input: Parameters<typeof start.mutate>[0]) => start.mutate(input, {
+    onSuccess: (j) => {
+      started.current = j.id;
+      void navigate({ search: (prev) => ({ ...prev, job: j.id }), replace: true });
+    },
+  });
 
   const normalized = mode === 'plate' ? normalizePlateMask(value) : value.trim().toLowerCase();
   const problem = value.trim() ? checkMask(normalized) : null;
@@ -49,12 +58,12 @@ export function FuzzySearchPage() {
     if (!value.trim() || problem) return;
     const vp = mode === 'plate' && vehicpart.trim() ? vehicpart.trim() : undefined;
     void navigate({ search: { mode, q: value, vehicpart: vp } });
-    start.mutate({ section: 'fuzzy', mode, value: value.trim(), vehicpart: vp });
+    launch({ section: 'fuzzy', mode, value: value.trim(), vehicpart: vp });
   }
 
   useRunOnMount(
-    () => start.mutate({ section: 'fuzzy', mode: params.mode as FuzzyModeId, value: params.q!, vehicpart: params.vehicpart }),
-    !!(params.q && params.mode),
+    () => launch({ section: 'fuzzy', mode: params.mode as FuzzyModeId, value: params.q!, vehicpart: params.vehicpart }),
+    !!(params.q && params.mode && !params.job),
     !!me.data?.access.active,
   );
 
@@ -66,7 +75,7 @@ export function FuzzySearchPage() {
       title={t('Нечёткий поиск')}
       subtitle={t('Поиск по маске, когда известна только часть значения. Выполняется дольше обычного.')}
       activeId={jobId}
-      onOpen={setJobId}
+      onOpen={(id) => void navigate({ search: { job: id } })}
     >
       <ModeTabs modes={FUZZY_MODES} icons={MODE_ICONS} value={mode} onChange={setMode} />
 
@@ -109,7 +118,7 @@ export function FuzzySearchPage() {
         </form>
       </Card>
 
-      {jobId ? <FuzzyJobView job={job.data} loading={job.isLoading} error={job.error ? errorText(job.error) : null} /> : <Empty>{t('Используйте ? для одного неизвестного символа и * для любой последовательности.')}</Empty>}
+      {jobId || start.isPending ? <FuzzyJobView job={job.data} loading={job.isLoading || !jobId} error={job.error ? errorText(job.error) : null} /> : <Empty>{t('Используйте ? для одного неизвестного символа и * для любой последовательности.')}</Empty>}
     </SearchLayout>
   );
 }

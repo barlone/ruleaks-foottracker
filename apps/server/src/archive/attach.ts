@@ -10,7 +10,7 @@ import { archiveFileName } from './names.ts';
 import { SaveFailed, attachRecord } from './save.ts';
 import { dropStored, storeWacz } from './store.ts';
 import { WaczRefused, inspectWacz, inspectWaczSource, rangeSource, type WaczInfo } from './wacz.ts';
-import { WorkerFilesError, fileWorker, openWorkerFile, statFile } from '../worker-files.ts';
+import { WorkerFilesError, fileWorker, inWorkerStore, openWorkerFile, statFile } from '../worker-files.ts';
 
 // Подключение к ссылке досье готового WACZ, снятого другим сервисом (ArchiveWeb.page, Browsertrix, Webrecorder…):
 //  • с компьютера — файл загружается в хранилище сервера в счёт квоты (POST /user-files/wacz/…, user-files.ts);
@@ -152,7 +152,8 @@ export async function startDriveLinkAttach(deps: Deps, userId: string, p: Place,
 export async function startWorkerAttach(deps: Deps, userId: string, p: Place, src: { workerId: string; path: string }): Promise<WaczAttachView> {
   sweep();
   const linkUrl = await linkOf(deps, userId, p);
-  if (!isWorkerPath(src.path) || !/\.wacz$/i.test(src.path)) throw new WorkerFilesError('WORKER_PATH_BAD');
+  // Файлы своей подпапки сайт удаляет вместе с записью, которая их сохранила: вторая ссылка на такой файл осталась бы без него.
+  if (!isWorkerPath(src.path) || !/\.wacz$/i.test(src.path) || inWorkerStore(src.path)) throw new WorkerFilesError('WORKER_PATH_BAD');
   const worker = await fileWorker(deps, userId, src.workerId);
   const running = [...jobs.values()].filter((j) => j.state === 'running');
   if (running.length >= MAX_RUNNING || running.filter((j) => j.userId === userId).length >= MAX_PER_USER) throw new SaveFailed('WACZ_ATTACH_BUSY');

@@ -55,7 +55,7 @@ export function registerUserFiles(app: FastifyInstance, deps: Deps) {
       if (!user) return fail(req, reply, 401, 'NO_SESSION');
       if (!(await loadAccess(deps, user.tgId)).active) return fail(req, reply, 403, 'SUBSCRIPTION_INACTIVE');
       if (!storeEnabled()) return fail(req, reply, 403, 'STORE_OFF');
-      const [head] = await deps.dossiers.heads([req.params.dossierId]);
+      const [head] = await deps.dossiers.heads([req.params.dossierId], { noCovers: true });
       if (!head || !can(userId, 'read', head)) return fail(req, reply, 404, 'NOT_FOUND');
       if (!can(userId, 'edit', head)) return fail(req, reply, 403, 'NO_RIGHTS');
 
@@ -128,7 +128,7 @@ export function registerUserFiles(app: FastifyInstance, deps: Deps) {
   app.get<{ Params: { dossierId: string; fileId: string } }>(`${SERVER_MEDIA_PATH}/:dossierId/:fileId`, async (req, reply) => {
     const { userId } = await sessionOf(deps, req);
     if (!userId) return reply.code(401).send();
-    const [head] = await deps.dossiers.heads([req.params.dossierId]);
+    const [head] = await deps.dossiers.heads([req.params.dossierId], { noCovers: true });
     if (!head || !can(userId, 'read', head)) return reply.code(404).send();
     const got = await openStoredMedia(deps, head.id, req.params.fileId);
     if (!got) return reply.code(404).send();

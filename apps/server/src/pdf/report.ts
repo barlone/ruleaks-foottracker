@@ -81,7 +81,7 @@ export class Report {
    */
   async readableIds(ids: Iterable<string>): Promise<string[]> {
     const fresh = [...new Set(ids)].filter((id) => !this.titles.has(id));
-    for (const h of await this.deps.dossiers.heads(fresh)) if (can(this.userId, 'read', h)) this.titles.set(h.id, h.title);
+    for (const h of await this.deps.dossiers.heads(fresh, { noCovers: true })) if (can(this.userId, 'read', h)) this.titles.set(h.id, h.title);
     return [...new Set(ids)].filter((id) => this.titles.has(id));
   }
 
@@ -266,8 +266,9 @@ export class Report {
           while (row.length < 3) row.push({ text: '' });
           rows.push({ columns: row.map((c) => ({ width: '*', stack: [c] })), columnGap: 10 });
         }
-        // Ряд картинок не делится, поэтому заголовок держится с первым рядом явно.
-        out.push({ stack: [h2(title), rows[0]!], unbreakable: true }, ...rows.slice(1));
+        // Ряд картинок не делится, поэтому заголовок держится с первым рядом явно. Подписи и источники выше страницы
+        // неразрывными быть не могут — pdfmake потерял бы весь ряд.
+        out.push({ stack: [h2(title), rows[0]!], unbreakable: fits(rows[0]!) }, ...rows.slice(1));
         if (docs.length) out.push({ text: [{ text: 'Документы PDF: ', bold: true }, docs.join('; ')], style: 'small', margin: [0, 0, 0, 6] });
       }
     }

@@ -24,6 +24,8 @@ export interface EmailSite {
   eString: string;
   mCode: number | null;
   mString: string | null;
+  /** Для сайта без mCode / mString: строка, по которой виден настоящий ответ формы («не занят»), а не отказ сайта. */
+  freeString?: string;
   inputOp: 'sha256' | null;
   preCheck: { url: string; cookieName: string } | null;
   nsfw: boolean;
@@ -110,6 +112,7 @@ const EXTRA: EmailSite[] = [
     eString: '"status":200',
     mCode: null,
     mString: null,
+    freeString: '"status":40', // 400 / 404 в теле — такого адреса нет
     inputOp: null,
     preCheck: null,
     nsfw: false,
@@ -139,6 +142,7 @@ const EXTRA: EmailSite[] = [
     eString: 'email_is_taken',
     mCode: null,
     mString: null,
+    freeString: '"account_created"', // форма разобрана, а жалобы на адрес нет
     inputOp: null,
     preCheck: { url: 'https://www.instagram.com/accounts/emailsignup/', cookieName: 'csrftoken' },
     nsfw: false,

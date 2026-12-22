@@ -1166,10 +1166,17 @@ function AttrTypeSelect({ value, onChange, keep }: { value: string; onChange: (k
 /** Поле «Значение» с кнопкой мини-редактора на 10 строк для длинных атрибутов (адрес, место работы…). */
 function AttrValueField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [open, setOpen] = useState(false);
+  // Однострочное поле выбросило бы переносы строк при первой же правке, поэтому многострочное значение правится в
+  // многострочном. Обратно — только когда поле очищено: иначе оно подменялось бы под курсором.
+  const lines = useRef(false);
+  if (!value) lines.current = false;
+  else if (value.includes('\n')) lines.current = true;
   return (
     <Field label={t('Значение')}>
       <div className="flex items-center gap-2">
-        <Input autoFocus value={value} onChange={(e) => onChange(e.target.value)} className="font-mono" />
+        {lines.current
+          ? <Textarea autoFocus rows={Math.min(8, value.split('\n').length + 1)} value={value} onChange={(e) => onChange(e.target.value)} className="font-mono" />
+          : <Input autoFocus value={value} onChange={(e) => onChange(e.target.value)} className="font-mono" />}
         <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(true)} title={t('Редактор для длинного значения')}><Maximize2 size={14} /></Button>
       </div>
       <Dialog open={open} onOpenChange={setOpen} title={t('Значение')} stacked>

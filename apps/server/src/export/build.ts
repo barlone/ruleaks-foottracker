@@ -1,5 +1,6 @@
+import { TRPCError } from '@trpc/server';
 import { validateContent } from './import.ts';
-import { MAX_ENTRIES, MAX_IMPORT_BYTES, MAX_JSON_BYTES, MAX_JSON_VALUES, MAX_TOTAL_BYTES, MAX_UNPACKED, countValues } from './read.ts';
+import { ImportError, MAX_ENTRIES, MAX_IMPORT_BYTES, MAX_JSON_BYTES, MAX_JSON_VALUES, MAX_TOTAL_BYTES, MAX_UNPACKED, countValues } from './read.ts';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { TextReader, Uint8ArrayReader, Uint8ArrayWriter, ZipWriter, configure } from '@zip.js/zip.js';
@@ -68,7 +69,7 @@ class Builder {
   async addDossierIds(ids: Iterable<string>): Promise<void> {
     const fresh = [...new Set(ids)].filter((id) => !this.dossierKeys.has(id));
     // Право чтения — по шапкам одной выборкой; целиком загружаются только те досье, что войдут в файл.
-    const heads = await this.deps.dossiers.heads(fresh);
+    const heads = await this.deps.dossiers.heads(fresh, { noCovers: true });
     const allowed = new Set(heads.filter((h) => can(this.userId, 'read', h)).map((h) => h.id));
     for (const id of fresh) {
       if (!allowed.has(id)) continue;
@@ -292,7 +293,8 @@ class Builder {
     try {
       validateContent({ meta, dossiers, investigation: inv, relations, searches: this.searches,
         media: new Map([...this.media.values()].map(m => [m.file, m])), unpackedBytes: 0 });
-    } catch {
+    } catch (e) {
+      if (e instanceof ImportError && e.code === 'FILE_TOO_LARGE') throw new TRPCError({ code: 'PAYLOAD_TOO_LARGE', message: 'FILE_TOO_LARGE' });
       throw new Conflict('EXPORT_INCOMPATIBLE');
     }
     const count = 2 + dossiers.length + Number(!!inv) + Number(!!relations.length) + this.searches.length + this.media.size;

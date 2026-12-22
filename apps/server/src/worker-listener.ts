@@ -67,7 +67,8 @@ export function registerGatewayProxy(app: FastifyInstance, deps: Deps, wg: Worke
       const err = e as Error;
       // Путь метода — без параметров.
       req.log.warn(`воркеры: шлюз не ответил на ${path}: ${err.name === 'TimeoutError' ? 'таймаут' : err.message}`);
-      return refuse(502, 'GATEWAY_UNREACHABLE');
+      // 503, а не 502: на него воркер спрашивает ещё раз, а другой отказ прокси закончил бы тяжёлый поиск.
+      return refuse(503, 'GATEWAY_UNREACHABLE');
     }
     return reply.code(res.status).header('Cache-Control', 'no-store')
       .header('Content-Type', res.headers.get('content-type') ?? 'application/json').send(body);

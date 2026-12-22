@@ -1,7 +1,7 @@
 import type { Fact, GraphEdge, GraphNode, Hypothesis, Investigation, InvestigationSummary, Share, Tag } from '@ft/shared';
 import { isUuid } from '@ft/shared';
 import type { InvestigationContent, InvestigationPatch, InvestigationRepo, ListFilter, Scope, UidMatch } from '../../ports.ts';
-import { iso, json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, newObjectId, notFound, reads, tx, type Db, type Tx } from './db.ts';
+import { inChunks, iso, json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, newObjectId, notFound, reads, tx, wellFormed, type Db, type Tx } from './db.ts';
 
 // Расследования в PostgreSQL: investigations, investigation_shares, graph_nodes, graph_edges (+ edge_facts),
 // facts (+ fact_nodes), hypotheses (+ hypothesis_evidence). Любая правка повышает investigations.version —
@@ -152,9 +152,9 @@ export class PgInvestigations implements InvestigationRepo {
       await c.query(`DELETE FROM graph_nodes WHERE investigation_id = $1`, [id]);
       // Факты ссылаются на узлы, связи — на факты: узлы → факты → связи с фактами → гипотезы.
       await writeGraph(c, id, content.nodes, []);
-      for (const f of content.facts) await writeFact(c, id, f, actorId);
+      await writeFacts(c, id, content.facts, actorId);
       await writeGraph(c, id, content.nodes, content.edges);
-      for (const h of content.hypotheses) await writeHypothesis(c, id, h, actorId);
+      await writeHypotheses(c, id, content.hypotheses, actorId);
     });
     return this.reload(id);
   }
@@ -189,7 +189,7 @@ export class PgInvestigations implements InvestigationRepo {
   async upsertFact(id: string, fact: Fact, actorId: string, expected?: number) {
     await tx(this.db, async (c) => {
       await lockAndBump(c, 'investigations', id, expected);
-      await writeFact(c, id, fact, actorId);
+      await writeFacts(c, id, [fact], actorId);
     });
     return this.reload(id);
   }
@@ -205,7 +205,7 @@ export class PgInvestigations implements InvestigationRepo {
   async upsertHypothesis(id: string, h: Hypothesis, actorId: string, expected?: number) {
     await tx(this.db, async (c) => {
       await lockAndBump(c, 'investigations', id, expected);
-      await writeHypothesis(c, id, h, actorId);
+      await writeHypotheses(c, id, [h], actorId);
     });
     return this.reload(id);
   }
@@ -315,53 +315,60 @@ async function writeGraph(c: Tx, id: string, nodes: GraphNode[], edges: GraphEdg
   }
 }
 
-async function writeFact(c: Tx, id: string, fact: Fact, actorId: string) {
-  const r = await c.query(
-    `INSERT INTO facts (id, investigation_id, text_md, occurred_at, sources, created_by, created_at)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
-     ON CONFLICT (id) DO UPDATE SET text_md = EXCLUDED.text_md, occurred_at = EXCLUDED.occurred_at, sources = EXCLUDED.sources
-       WHERE facts.investigation_id = EXCLUDED.investigation_id`,
-    [newObjectId(fact.id), id, fact.textMd, fact.occurredAt, json(fact.sources ?? []), actorId, fact.createdAt],
-  );
-  if (!r.rowCount) notFound();
-  await replaceLinks(c, 'fact_nodes', 'fact_id', 'node_id', fact.id, fact.nodeIds, 'graph_nodes', id);
+/** Факты: новые и правка по id; факт с тем же id из другого расследования — отказ. Объекты графа фактов — заново. */
+async function writeFacts(c: Tx, id: string, facts: Fact[], actorId: string) {
+  await inChunks(facts.map((f) => ({
+    id: newObjectId(f.id), text_md: wellFormed(f.textMd), occurred_at: f.occurredAt, sources: f.sources ?? [], created_at: f.createdAt,
+  })), async (part, count) => {
+    const r = await c.query(
+      `INSERT INTO facts (id, investigation_id, text_md, occurred_at, sources, created_by, created_at)
+       SELECT f.id, $1::uuid, f.text_md, f.occurred_at, f.sources, $2::uuid, f.created_at
+       FROM jsonb_to_recordset($3::jsonb) AS f(id uuid, text_md text, occurred_at timestamptz, sources jsonb, created_at timestamptz)
+       ON CONFLICT (id) DO UPDATE SET text_md = EXCLUDED.text_md, occurred_at = EXCLUDED.occurred_at, sources = EXCLUDED.sources
+         WHERE facts.investigation_id = EXCLUDED.investigation_id`,
+      [id, actorId, part],
+    );
+    if (r.rowCount !== count) notFound();
+  });
+  await c.query(`DELETE FROM fact_nodes WHERE fact_id = ANY($1::uuid[])`, [facts.map((f) => f.id)]);
+  // Только на узлы того же расследования.
+  await inChunks(facts.flatMap((f) => f.nodeIds.filter(isUuid).map((n) => ({ fact_id: f.id, node_id: n }))), async (part) => {
+    await c.query(
+      `INSERT INTO fact_nodes (fact_id, node_id)
+       SELECT l.fact_id, n.id FROM jsonb_to_recordset($2::jsonb) AS l(fact_id uuid, node_id uuid)
+       JOIN graph_nodes n ON n.id = l.node_id AND n.investigation_id = $1
+       ON CONFLICT DO NOTHING`,
+      [id, part],
+    );
+  });
 }
 
-async function writeHypothesis(c: Tx, id: string, h: Hypothesis, actorId: string) {
-  const r = await c.query(
-    `INSERT INTO hypotheses (id, investigation_id, title, text_md, status, created_by, created_at, arguments)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-     ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, text_md = EXCLUDED.text_md, status = EXCLUDED.status,
-                                    arguments = EXCLUDED.arguments
-       WHERE hypotheses.investigation_id = EXCLUDED.investigation_id`,
-    [newObjectId(h.id), id, h.title, h.textMd, h.status, actorId, h.createdAt, json(h.args ?? [])],
-  );
-  if (!r.rowCount) notFound();
-  await c.query(`DELETE FROM hypothesis_evidence WHERE hypothesis_id = $1`, [h.id]);
-  const ev = h.evidence.filter((e) => isUuid(e.factId)).map((e) => ({ fact_id: e.factId, stance: e.stance }));
-  if (ev.length) {
+async function writeHypotheses(c: Tx, id: string, list: Hypothesis[], actorId: string) {
+  await inChunks(list.map((h) => ({
+    id: newObjectId(h.id), title: wellFormed(h.title), text_md: wellFormed(h.textMd), status: h.status, created_at: h.createdAt, arguments: h.args ?? [],
+  })), async (part, count) => {
+    const r = await c.query(
+      `INSERT INTO hypotheses (id, investigation_id, title, text_md, status, created_by, created_at, arguments)
+       SELECT h.id, $1::uuid, h.title, h.text_md, h.status, $2::uuid, h.created_at, h.arguments
+       FROM jsonb_to_recordset($3::jsonb) AS h(id uuid, title text, text_md text, status hypothesis_status, created_at timestamptz, arguments jsonb)
+       ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, text_md = EXCLUDED.text_md, status = EXCLUDED.status,
+                                      arguments = EXCLUDED.arguments
+         WHERE hypotheses.investigation_id = EXCLUDED.investigation_id`,
+      [id, actorId, part],
+    );
+    if (r.rowCount !== count) notFound();
+  });
+  await c.query(`DELETE FROM hypothesis_evidence WHERE hypothesis_id = ANY($1::uuid[])`, [list.map((h) => h.id)]);
+  // Факт у гипотезы — один раз (последняя отметка): повтор в одном запросе ON CONFLICT DO UPDATE не принимает.
+  const rows = list.flatMap((h) => [...new Map(h.evidence.filter((e) => isUuid(e.factId)).map((e) => [e.factId, e.stance]))]
+    .map(([factId, stance]) => ({ hypothesis_id: h.id, fact_id: factId, stance })));
+  await inChunks(rows, async (part) => {
     await c.query(
       `INSERT INTO hypothesis_evidence (hypothesis_id, fact_id, stance)
-       SELECT $1, e.fact_id, e.stance FROM jsonb_to_recordset($2::jsonb) AS e(fact_id uuid, stance evidence_stance)
-       JOIN facts f ON f.id = e.fact_id AND f.investigation_id = $3
+       SELECT e.hypothesis_id, f.id, e.stance FROM jsonb_to_recordset($2::jsonb) AS e(hypothesis_id uuid, fact_id uuid, stance evidence_stance)
+       JOIN facts f ON f.id = e.fact_id AND f.investigation_id = $1
        ON CONFLICT (hypothesis_id, fact_id) DO UPDATE SET stance = EXCLUDED.stance`,
-      [h.id, json(ev), id],
+      [id, part],
     );
-  }
-}
-
-/** Заменить связи «многие ко многим» объекта (только на объекты того же расследования). */
-async function replaceLinks(
-  c: Tx, table: 'fact_nodes', ownCol: 'fact_id', refCol: 'node_id', ownId: string, refIds: string[],
-  refTable: 'graph_nodes', investigationId: string,
-) {
-  await c.query(`DELETE FROM ${table} WHERE ${ownCol} = $1`, [ownId]);
-  const ids = refIds.filter(isUuid);
-  if (!ids.length) return;
-  await c.query(
-    `INSERT INTO ${table} (${ownCol}, ${refCol})
-     SELECT $1, r.id FROM ${refTable} r WHERE r.id = ANY($2::uuid[]) AND r.investigation_id = $3
-     ON CONFLICT DO NOTHING`,
-    [ownId, ids, investigationId],
-  );
+  });
 }

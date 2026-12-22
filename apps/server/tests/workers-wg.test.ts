@@ -14,6 +14,7 @@ import type { Deps } from '../src/ports.ts';
 const gatewaySeen: { url: string; auth: string | undefined }[] = [];
 const gateway = createServer((req, res) => {
   gatewaySeen.push({ url: req.url!, auth: req.headers.authorization });
+  if (req.url!.endsWith('/broken')) return void req.socket.destroy();
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify({ ok: true, url: req.url }));
 });
@@ -216,6 +217,10 @@ test('gateway proxy: active tunnel workers only, gateway methods only, token pas
   assert.equal(ok.statusCode, 200);
   assert.deepEqual(gatewaySeen.at(-1), { url: '/ruleaks/v1/raw_search.byphone?phone=79161234567', auth: '11111111-2222-3333-4444-555555555555' });
   assert.equal((await get('/worker/v1/gw/tgcmnts/v1/comments.get?user=1')).statusCode, 200);
+
+  // Шлюз оборвал соединение: 503 — по нему воркер повторяет запрос.
+  const broken = await get('/worker/v1/gw/ruleaks/v1/broken');
+  assert.deepEqual([broken.statusCode, broken.body.includes('GATEWAY_UNREACHABLE')], [503, true]);
 
   const before = gatewaySeen.length;
   assert.equal((await get('/worker/v1/gw/ruleaks/v1/x', '10.78.5.7')).statusCode, 401, 'не адрес воркера');

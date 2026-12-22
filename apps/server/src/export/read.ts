@@ -45,6 +45,23 @@ export const MAX_JSON_BYTES = 32 * 1024 * 1024;
 /** И на число значений в нём: текст из одних «[]» при том же объёме дал бы десятки миллионов объектов. */
 export const MAX_JSON_VALUES = 3_000_000;
 
+/**
+ * Предел записей, которые импорт заведёт в базе за одну транзакцию (досье, элементы, теги, связи, факты…). По объёму
+ * JSON их поместились бы сотни тысяч, и транзакция держала бы соединение и блокировки минутами. Запись, на которую
+ * уходит несколько запросов, считается за несколько. Тот же предел соблюдает экспорт (validateContent).
+ */
+export const MAX_RECORDS = 50_000;
+
+export function countRecords({ dossiers, investigation: inv, relations, searches }: Pick<ExportPackage, 'dossiers' | 'investigation' | 'relations' | 'searches'>): number {
+  const sum = <T,>(list: T[], of: (x: T) => number) => list.reduce((n, x) => n + of(x), 0);
+  return sum(dossiers, (d) => 10 + d.items.length + d.members.length + 2 * d.tags.length)
+    + 5 * relations.length + searches.length
+    + (inv
+      ? 2 * inv.tags.length + inv.nodes.length + sum(inv.edges, (e) => 1 + e.facts.length) + sum(inv.facts, (f) => 1 + f.nodes.length)
+        + sum(inv.hypotheses, (h) => 1 + h.evidence.length + (h.args?.length ?? 0))
+      : 0);
+}
+
 /** Сколько значений в разобранном JSON; дальше limit не считает. Без рекурсии: вложенность выбирает автор файла. */
 export function countValues(root: unknown, limit: number): number {
   const stack: unknown[] = [root];

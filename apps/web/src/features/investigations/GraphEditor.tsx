@@ -14,7 +14,7 @@ import {
 } from '@ft/shared';
 import { Button, Field, Input, Select, Spinner, Tag, Textarea } from '../../components/ui.tsx';
 import { SquareCropDialog } from '../../components/SquareCropDialog.tsx';
-import { centerSquare, isSquare, loadImage } from '../../lib/squareImage.ts';
+import { centerSquare, isSquare, loadImage, releaseImage } from '../../lib/squareImage.ts';
 import { MarkdownView } from '../../components/Markdown.tsx';
 import { trpc } from '../../lib/trpc.ts';
 import { errorCode, errorText } from '../../lib/errors.ts';
@@ -275,6 +275,8 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
   // сработать, даже если новая версия уже лежит в пропсах (пришла, пока граф был изменён) и повторная загрузка
   // ничего не поменяла.
   const conflict = useRef(false);
+  // Версия, с которой ушло последнее сохранение: пока оно в пути, версию могла поднять правка рядом (название, метка).
+  const sentVersion = useRef(version);
   const [conflicts, setConflicts] = useState(0);
   // Номер правки, сохранение которой сервер отверг: тот же граф повторно не отправляется — только после новой
   // правки (иначе отказ по содержимому, истёкшая сессия или недоступный сервер крутили бы запросы и сообщения по кругу).
@@ -308,8 +310,11 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
     if (!file) return;
     try {
       const img = await loadImage(file);
-      if (isSquare(img)) patchNode(nodeId, { props: { ...props, image: centerSquare(img) } });
-      else setCrop({ nodeId, image: img });
+      if (isSquare(img)) {
+        const image = centerSquare(img);
+        releaseImage(img);
+        patchNode(nodeId, { props: { ...props, image } });
+      } else setCrop({ nodeId, image: img });
     } catch (e) {
       toast(errorText(e), 'error');
     }
@@ -338,7 +343,11 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
           setRetry((n) => n + 1);
         }, Math.min(60_000, 5000 * 2 ** failures.current++));
       }
-      if (code === 'VERSION_CONFLICT') {
+      if (code === 'VERSION_CONFLICT' && sentVersion.current !== versionRef.current) {
+        // Отказ запоздал: новая версия с тем же графом уже принята — отправляем правку снова, уже с ней.
+        failedSeq.current = -1;
+        setRetry((n) => n + 1);
+      } else if (code === 'VERSION_CONFLICT') {
         conflict.current = true;
         setConflicts((n) => n + 1);
         void utils.investigations.get.invalidate({ id: investigationId });
@@ -386,6 +395,7 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
     if (failedSeq.current === editSeq.current) return;
     const timer = setTimeout(() => {
       sentSeq.current = editSeq.current;
+      sentVersion.current = versionRef.current;
       const g = fromFlow(rf.getNodes(), rf.getEdges());
       inFlight.current = save.mutateAsync({ id: investigationId, version: versionRef.current, ...g }).catch(() => undefined);
     }, 1200);
@@ -654,10 +664,14 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
       </GraphContext.Provider>
       <SquareCropDialog
         image={crop?.image ?? null}
-        onCancel={() => setCrop(null)}
+        onCancel={() => {
+          if (crop) releaseImage(crop.image);
+          setCrop(null);
+        }}
         onDone={(dataUrl) => {
           const n = crop && nodes.find((x) => x.id === crop.nodeId);
           if (n) patchNode(n.id, { props: { ...n.data.props, image: dataUrl } });
+          if (crop) releaseImage(crop.image);
           setCrop(null);
         }}
       />
@@ -892,7 +906,7 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
                 </Select>
               </Field>
               {editable && (
-                <Field label={t('Подтверждающие факты')}>
+                <Field group label={t('Подтверждающие факты')}>
                   <div className="max-h-40 space-y-1 overflow-auto">
                     {facts.map((f) => (
                       <label key={f.id} className="flex cursor-pointer gap-2 text-xs text-dim">

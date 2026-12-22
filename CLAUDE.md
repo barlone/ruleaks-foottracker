@@ -192,7 +192,7 @@ Adding PostgreSQL storage means new repo adapters + a branch in `deps.ts`; route
   `visibility`, `shares`). Routers load objects through a local `load(ctx, id, action)`; an object the user may not read
   is reported as `NOT_FOUND`. When only the right to read plus title/cover is needed (group members, graph nodes,
   relations, export/PDF pre-checks), use `dossiers.heads(ids)` (`DossierHead`, one query) instead of a full `get()`
-  per dossier. `shares` (who else has access) go only to the owner — `withRole` / `present` strip them for everyone else, in
+  per dossier; for the rights alone pass `{ noCovers: true }` — covers are data URLs, up to 1 MiB each. `shares` (who else has access) go only to the owner — `withRole` / `present` strip them for everyone else, in
   dossiers, investigations and lists alike. Dossiers are only `private | shared` (never public — they hold leaked personal data);
   investigations may be `public` and `investigations.get` is a public procedure — `present()` strips shares and links to
   dossiers the viewer cannot read.
@@ -270,7 +270,9 @@ obvious from the schema:
 - Person relations: `relation_texts` (shared, lowercase) → `relation_types` (`owner_id NULL` = predefined) →
   `dossier_relations` (from → to, type, per-side `from_note`/`to_note`; shown on both dossiers, each side sees and
   edits its own note). Own router `routers/relations.ts`, not part of
-  `Dossier`; `Conflict(code)` from `ports.ts` maps to tRPC `CONFLICT` with that code.
+  `Dossier`; `Conflict(code)` from `ports.ts` maps to tRPC `CONFLICT` with that code. Deleting an own type removes its
+  relations too, so it needs edit rights on every one of them (`RelationRepo.ofType`, re-checked inside the
+  transaction) — otherwise `RELATION_TYPE_USED`.
 
 ### Export / import file
 
@@ -289,7 +291,8 @@ Overwriting keeps what the file does not carry (`export/merge.ts`): group member
 page archives (the link keeps its id — archive files are bound to it), attribute colours and pairs, collapsed notes,
 links to dossiers outside the file; a new item field that is not exported must be added there. The file is parsed in
 a worker thread (`export/parse.ts`), all its JSON is capped at 32 MiB and 3 million values (`MAX_JSON_*` in `read.ts`,
-the exporter checks the same).
+the exporter checks the same); a file holds at most `MAX_RECORDS` = 50 000 rows to insert (`countRecords`). Items, facts and
+hypotheses are written in batches (`inChunks` in `adapters/postgres/db.ts` + `jsonb_to_recordset`), never a query per row.
 
 ### PDF report
 
@@ -634,7 +637,8 @@ Parts (`EMAIL_PARTS`, each an `EmailSection`: `ok` / `error` / `skipped` with a 
   any address.
 - **sites**: the pages-search e-mail checks (`allEmailSites` + `checkEmailSite`, `[pages-search]` timeout / concurrency /
   side-effect setting) plus MOSINT's Instagram in `email-sites.ts` `EXTRA` (Twitter, Spotify are in blackbird's file).
-  `eCode: 0` in an `EmailSite` = any HTTP status.
+  `eCode: 0` in an `EmailSite` = any HTTP status. «Free» needs the site's own sign of it (`emailVerdict`: `mString` /
+  `mCode`, or `freeString` for the `EXTRA` ones); any other answer is `unknown`, «ответ сайта не распознан».
 - **hibp** / **breachdirectory** / **intelx** / **pastes** / **emailrep** (`breaches.ts`), **hunter** (`hunterio.ts`):
   keyed services ([email-search] `*-key`; empty = skipped «нет ключа»). psbdmp is keyless but its domain no longer
   resolves (Nov 2026), so `pastes` defaults to `false`. IntelX polls results ≤10 s and terminates the search.
@@ -746,7 +750,7 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   the unit runs. Gateway proxy `GET /worker/v1/gw/<method>`:
   only `/ruleaks/v1/*` and `/tgcmnts/v1/*`, only from an active tunnel worker, token passed as is; `gatewayUrl` in
   `context` points to it unless `[workers] gateway-url` is set (https only, checked in `validate`) — then workers call
-  the public gateway directly, bypassing the relay. Migration `20261220120000_workers-wireguard`. Tests: `tests/workers-wg.test.ts`, PG part in
+  the public gateway directly, bypassing the relay. An unreachable gateway is 503 `GATEWAY_UNREACHABLE` — on it the worker keeps polling a heavy search (a 502 with JSON ended it). Migration `20261220120000_workers-wireguard`. Tests: `tests/workers-wg.test.ts`, PG part in
   `p3`.
 - **Worker file folder** (`worker-files.ts`; design: dsStalkerWorker `docs/local-storage.md`): a WireGuard worker with
   `[storage] dir` reports capability `files` in `hello` and its dswg serves that folder read-only on
@@ -763,7 +767,9 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   `storeRel`): `putWorkerFile` (Content-Length + X-Sha256; `FULL` → `WORKER_STORE_FULL`), `deleteWorkerFile`,
   `listWorkerStore` (`workers.store`: used / limit / free). No DB table — dossiers are the truth: `dropWorkerSaved` on
   record removal, eviction in `attachRecord` and dossier delete; `reconcileWorkerStore` (files with no record, older
-  than an hour) 30 s after `hello` with `files` and every 6 h, only with the project DB.
+  than an hour; matched by path alone, since re-pairing gives the same computer a new worker id) 30 s after `hello` with
+  `files` and every 6 h, only with the project DB. Attaching from `dsStalker/` is refused and the folder is not listed
+  (`inWorkerStore`): the site deletes files there. A connection gets 8 s (`CONNECT_MS`), then `WORKER_OFFLINE`.
 
 ### Site archives
 
@@ -1214,6 +1220,11 @@ is gone.
 - Dialogs center without CSS transforms and editor popups are positioned relative to the editor wrapper: `fixed`
   positioning breaks inside ancestors with `transform`/`backdrop-filter`.
 - URL-triggered searches use `useRunOnMount` (ref guard) — React StrictMode would otherwise start them twice.
+- Every search page with jobs keeps the shown one in the address: `?job=<id>` replaces the entry once the search has
+  started, history opens a job by it, and with it nothing is started on mount — Back and reload show the finished result
+  instead of searching again. `useFormOfJob` (`features/search/job.ts`) fills the form from a job opened that way.
+- `Field` (`ui.tsx`) is a `<label>`: with buttons, checkboxes or an editor inside pass `group`, otherwise a click on the
+  caption presses the first button.
 - Search params are parsed as JSON (`parseSearch` in `router.tsx`), except a bare integer of 16+ digits, which stays a
   string: a 21-digit Gaia ID as a JSON number loses precision (…406647 → …400000) before the route's `text` schema
   turns it back into a string, and the search silently hits another account. The same parser drives `stringifySearch`.

@@ -24,7 +24,7 @@ const STAGE: Record<WaczPdfView['state'], string> = {
 
 export function LayoutField({ value, onChange }: { value: WaczPdfLayout; onChange: (v: WaczPdfLayout) => void }) {
   return (
-    <Field label={t('Вёрстка PDF')} hint={value === 'a4' ? t('Страница разбивается на листы A4 — удобно печатать') : t('Вся страница одним длинным листом, как на экране; очень длинная — всё равно листами A4')}>
+    <Field group label={t('Вёрстка PDF')} hint={value === 'a4' ? t('Страница разбивается на листы A4 — удобно печатать') : t('Вся страница одним длинным листом, как на экране; очень длинная — всё равно листами A4')}>
       <Segmented value={value} onChange={onChange} options={[{ value: 'a4', label: t('Листы A4') }, { value: 'single', label: t('Одной страницей') }]} />
     </Field>
   );

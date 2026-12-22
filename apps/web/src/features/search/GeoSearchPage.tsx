@@ -77,14 +77,11 @@ function GeoSearch({ config }: { config: GeoConfig }) {
   const [radiusText, setRadiusText] = useState(fromUrl ? kmText(fromUrl.radiusM) : '1');
   // Счётчик для GeoPicker: изменился — карта показывает круг целиком.
   const [focus, setFocus] = useState(0);
-  const [jobId, setJobId] = useState<string | null>(null);
+  const jobId = params.job ?? null;
   const [linkOpen, setLinkOpen] = useState(false);
 
   const start = trpc.search.start.useMutation({
-    onSuccess: (j) => {
-      setJobId(j.id);
-      void utils.search.recent.invalidate({ section: 'geo' });
-    },
+    onSuccess: () => void utils.search.recent.invalidate({ section: 'geo' }),
   });
   const job = useSearchJob(jobId);
 
@@ -112,14 +109,16 @@ function GeoSearch({ config }: { config: GeoConfig }) {
   function run(p = point, r = searchRadius) {
     if (!p || !r) return;
     void navigate({ search: { q: geoQuery(p.lat, p.lon, r) } });
-    start.mutate({ section: 'geo', lat: p.lat, lon: p.lon, radius: r });
+    start.mutate({ section: 'geo', lat: p.lat, lon: p.lon, radius: r }, {
+      onSuccess: (j) => void navigate({ search: (prev) => ({ ...prev, job: j.id }), replace: true }),
+    });
   }
 
   // Ссылка /search/geo?q=… (повтор снимка из досье) запускает поиск.
   useRunOnMount(() => {
     run({ lat: fromUrl!.lat, lon: fromUrl!.lon }, fromUrl!.radiusM);
     setFocus((f) => f + 1);
-  }, !!fromUrl, !!me.data?.access.active);
+  }, !!fromUrl && !params.job, !!me.data?.access.active);
 
   // Открыт поиск из истории — точка и радиус на карте те же, что у него.
   const opened = job.data?.section === 'geo' ? job.data : null;
@@ -182,7 +181,7 @@ function GeoSearch({ config }: { config: GeoConfig }) {
       title={t('Поиск по геоданным')}
       subtitle={t('Выберите точку на карте или введите координаты и задайте радиус области поиска.')}
       activeId={jobId}
-      onOpen={setJobId}
+      onOpen={(id) => void navigate({ search: { job: id } })}
       full={full}
     >
       <Card className={full ? 'hidden' : 'animate-fade-up'}>
@@ -269,8 +268,8 @@ function GeoSearch({ config }: { config: GeoConfig }) {
         <GeoPicker config={config} point={point} radiusM={radiusM} onPick={pick} focus={focus} className="ft-map h-[480px] w-full" />
       </div>
 
-      {jobId && (
-        <JobView job={job.data} loading={job.isLoading} error={job.error ? errorText(job.error) : null} onPivot={pivot} fullscreen={full} onFullscreen={setFull} />
+      {(jobId || start.isPending) && (
+        <JobView job={job.data} loading={job.isLoading || !jobId} error={job.error ? errorText(job.error) : null} onPivot={pivot} fullscreen={full} onFullscreen={setFull} />
       )}
 
       <MapLinkDialog

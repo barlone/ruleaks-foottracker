@@ -240,7 +240,7 @@ function HypothesisForm({ h, onSave }: { h: Hypothesis | null; onSave: (h: Hypot
       </div>
 
       {/* Общее обоснование осталось от прежнего редактора: показываем, только если оно уже написано. */}
-      {h?.textMd.trim() && <Field label={t('Общее обоснование')}><MarkdownEditor value={text} onChange={setText} /></Field>}
+      {h?.textMd.trim() && <Field group label={t('Общее обоснование')}><MarkdownEditor value={text} onChange={setText} /></Field>}
 
       {error && <div className="font-mono text-xs text-danger">{error}</div>}
       <div className="flex justify-end"><Button type="submit" variant="primary" disabled={!title.trim() || saving}>{t('Сохранить')}</Button></div>

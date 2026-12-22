@@ -24,7 +24,7 @@ export const resolveRecipient = activeProcedure.input(z.object({
 })).mutation(async ({ ctx, input }) => {
   const { deps, user } = ctx;
   const obj = input.kind === 'list' ? await deps.lists.head(input.id)
-    : input.kind === 'dossier' ? (await deps.dossiers.heads([input.id]))[0]
+    : input.kind === 'dossier' ? (await deps.dossiers.heads([input.id], { noCovers: true }))[0]
     : await deps.investigations.get(input.id);
   if (!obj || obj.ownerId !== user.id) throw new TRPCError({ code: 'NOT_FOUND', message: 'NOT_FOUND' });
   const u = await findRecipient(deps, input.target);

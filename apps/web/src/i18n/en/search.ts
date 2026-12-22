@@ -297,6 +297,8 @@ const en: Record<string, string> = {
   'Карту показать не удалось: браузер не даёт доступ к WebGL.': 'The map could not be shown: the browser gives no access to WebGL.',
   'Включите аппаратное ускорение в настройках браузера и перезапустите его или откройте сайт в другом браузере.': 'Turn on hardware acceleration in the browser settings and restart it, or open the site in another browser.',
   'Искать можно и без карты: введите координаты и радиус в поля.': 'You can search without the map: type the coordinates and the radius into the fields.',
+  'Карту показать не удалось.': 'The map could not be shown.',
+  'Обновите страницу. Если не поможет — сообщите администратору: причина записана в консоли браузера.': 'Reload the page. If that does not help, tell the administrator: the reason is in the browser console.',
 };
 
 export default en;

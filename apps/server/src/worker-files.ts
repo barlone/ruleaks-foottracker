@@ -47,6 +47,11 @@ const CONNECT_MS = 8_000;
 const MAX_JSON = 4 * 1024 * 1024;
 
 const agent = new Agent({ keepAlive: true, maxSockets: 16, keepAliveMsecs: 15_000 });
+/** Без повторного использования соединений: повтор после устаревшего соединения и отправка файлов (их не повторить). */
+const freshAgent = new Agent({ keepAlive: false, maxSockets: 16 });
+
+/** Запрос ушёл в соединение, которого у воркера уже нет (он перезапускался), и ответа не было. */
+class StaleSocket extends Error {}
 
 const isOnline = (w: WorkerRecord) => w.lastSeenAt !== null && Date.now() - new Date(w.lastSeenAt).getTime() < WORKER_ONLINE_MS;
 const hasFiles = (w: WorkerRecord) => !!w.tunnelIp && w.capabilities.includes(WORKER_FILES_CAPABILITY);
@@ -68,11 +73,29 @@ export async function fileWorker(deps: Deps, ownerId: string, workerId: string):
   return w;
 }
 
-function call(w: WorkerRecord, method: 'GET' | 'HEAD' | 'PUT' | 'DELETE', path: string, query: Record<string, string>, o: {
+interface CallOptions {
   range?: ByteRange; signal?: AbortSignal; timeoutMs: number;
   /** PUT: тело потоком (открывается перед самой отправкой) и его длина, заголовки. */
   body?: () => NodeJS.ReadableStream; headers?: Record<string, string | number>;
-}): Promise<IncomingMessage> {
+}
+
+/**
+ * Запрос к воркеру. Соединение, оставшееся от прошлого запроса, могло умереть вместе с перезапущенным воркером: такой
+ * сбой — не «воркер не на связи», запрос повторяется один раз в новом соединении (все запросы без тела повторять можно).
+ */
+async function call(w: WorkerRecord, method: 'GET' | 'HEAD' | 'PUT' | 'DELETE', path: string, query: Record<string, string>, o: CallOptions): Promise<IncomingMessage> {
+  if (o.body) return callOnce(w, method, path, query, o, freshAgent);
+  try {
+    return await callOnce(w, method, path, query, o, agent);
+  } catch (e) {
+    if (!(e instanceof StaleSocket)) throw e;
+    return callOnce(w, method, path, query, o, freshAgent);
+  }
+}
+
+function callOnce(
+  w: WorkerRecord, method: 'GET' | 'HEAD' | 'PUT' | 'DELETE', path: string, query: Record<string, string>, o: CallOptions, via: Agent,
+): Promise<IncomingMessage> {
   const url = new URL(`${workerFilesNet.base(w)}/files/v1${path}`);
   for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
   return new Promise((resolve, reject) => {
@@ -80,7 +103,7 @@ function call(w: WorkerRecord, method: 'GET' | 'HEAD' | 'PUT' | 'DELETE', path: 
     if (o.signal?.aborted) return reject(new WorkerFilesError('WORKER_FILES_FAILED', 'отменено'));
     const body = o.body?.() as Readable | undefined;
     const req = request(url, {
-      method, agent, headers: { ...(o.range ? { Range: `bytes=${o.range.start}-${o.range.end}` } : {}), ...o.headers },
+      method, agent: via, headers: { ...(o.range ? { Range: `bytes=${o.range.start}-${o.range.end}` } : {}), ...o.headers },
     });
     const abort = () => req.destroy(new WorkerFilesError('WORKER_FILES_FAILED', 'отменено'));
     o.signal?.addEventListener('abort', abort, { once: true });
@@ -95,6 +118,7 @@ function call(w: WorkerRecord, method: 'GET' | 'HEAD' | 'PUT' | 'DELETE', path: 
     req.setTimeout(o.timeoutMs, () => req.destroy(new WorkerFilesError('WORKER_OFFLINE', 'нет ответа')));
     req.on('error', (e) => {
       o.signal?.removeEventListener('abort', abort);
+      if (!(e instanceof WorkerFilesError) && req.reusedSocket) return reject(new StaleSocket(e.message));
       reject(e instanceof WorkerFilesError ? e : new WorkerFilesError('WORKER_OFFLINE', (e as NodeJS.ErrnoException).code ?? 'сеть'));
     });
     req.on('response', (res) => {

@@ -216,10 +216,11 @@ export interface WaczPdfSource {
 
 /**
  * Служба не сделала PDF из WACZ: NO_PAGE — страницы нет в архиве, UNREADABLE — файл не читается как WACZ, TOO_BIG —
- * больше её предела, BUSY — занята, TIMEOUT — не успела, UNSUPPORTED — служба старше этой функции, FAILED — прочее.
+ * больше её предела, BUSY — занята, TIMEOUT — не успела, UNSUPPORTED — служба старше этой функции, SOURCE — сам WACZ
+ * (на Диске, у воркера) читается слишком долго или чтение оборвалось, FAILED — прочее.
  */
 export class WaczPdfRefused extends Error {
-  constructor(public readonly code: 'NO_PAGE' | 'UNREADABLE' | 'TOO_BIG' | 'BUSY' | 'TIMEOUT' | 'UNSUPPORTED' | 'FAILED', message: string) {
+  constructor(public readonly code: 'NO_PAGE' | 'UNREADABLE' | 'TOO_BIG' | 'BUSY' | 'TIMEOUT' | 'UNSUPPORTED' | 'SOURCE' | 'FAILED', message: string) {
     super(message);
   }
 }
@@ -360,6 +361,11 @@ export interface ArchiveStoreRepo {
   unattached(before: Date): Promise<StoredArchiveFile[]>;
   /** Файлы досье (всего или одного элемента) — чтобы убрать их вместе с досье или элементом. */
   byDossier(dossierId: string, itemId?: string): Promise<StoredArchiveFile[]>;
+  /**
+   * Архивы, записанные раньше before, на которые не ссылается ни одна запись живого досье: сервер упал между записью
+   * файла и записью в досье. Проверка и отметка на удаление — одним запросом; ответ — отмеченные (finishDeletes).
+   */
+  dropOrphanArchives(before: Date): Promise<StoredArchiveFile[]>;
   /** Незавершённые сохранения (reserved) старше before — остались после сбоя. */
   stale(before: Date): Promise<StoredArchiveFile[]>;
 }

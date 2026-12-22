@@ -212,6 +212,21 @@ export class PgArchiveStore implements ArchiveStoreRepo {
     return r.rows.map(file);
   }
 
+  async dropOrphanArchives(before: Date) {
+    // Час от stored_at, а не created_at: место занимается до загрузки, а она сама может идти дольше часа.
+    const r = await this.db.query<FileRow>(
+      `UPDATE archive_store_files f SET pending_delete = true
+        WHERE f.state = 'stored' AND f.kind = 'archive' AND f.stored_at < $1 AND NOT f.pending_delete
+          AND NOT EXISTS (
+            SELECT 1 FROM dossier_items i JOIN dossiers d ON d.id = i.dossier_id
+             WHERE i.dossier_id = f.dossier_id AND d.deleted_at IS NULL AND i.type = 'link'
+               AND jsonb_path_exists(i.data, '$.archives[*].files[*].storeId ? (@ == $id)', jsonb_build_object('id', f.id::text)))
+       RETURNING ${COLS}`,
+      [before],
+    );
+    return r.rows.map(file);
+  }
+
   async byDossier(dossierId: string, itemId?: string) {
     if (!isUuid(dossierId) || (itemId !== undefined && !isUuid(itemId))) return [];
     const r = await this.db.query<FileRow>(

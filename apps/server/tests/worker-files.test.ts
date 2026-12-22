@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import { resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { test, type TestContext } from 'node:test';
@@ -191,6 +191,38 @@ test('worker-files: WACZ из папки воркера — запись, чте
   (d.workers as unknown as { map: Map<string, { lastSeenAt: string }> }).map.get(workerId)!.lastSeenAt = new Date(Date.now() - 10 * 60_000).toISOString();
   assert.equal(missingCode(await openRecordFile(d, rec!, place, 'wacz') as string), 'WORKER_OFFLINE');
   assert.deepEqual(await wf.fileSources(d, owner), [{ id: workerId, name: 'Дом', online: false }]);
+});
+
+test('worker-files: воркер перезапускался — запрос в умершее соединение повторяется в новом, один раз', async (t) => {
+  // Второй запрос по тому же соединению обрывается (перезапущенный воркер отвечает RST); dead — и новые соединения тоже.
+  let dead = false;
+  const seen: number[] = [];
+  const served = new Map<Socket, number>();
+  const server = http.createServer((req, res) => {
+    const n = (served.get(req.socket) ?? 0) + 1;
+    served.set(req.socket, n);
+    seen.push(n);
+    if (n > 1 || dead) return void req.socket.resetAndDestroy();
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ entries: [], truncated: false }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const prev = wf.workerFilesNet.base;
+  wf.workerFilesNet.base = () => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(() => {
+    wf.workerFilesNet.base = prev;
+    server.closeAllConnections();
+    server.close();
+  });
+  const w = { id: newId() } as never;
+  assert.deepEqual((await wf.listFolder(w, '')).entries, []);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual((await wf.listFolder(w, '')).entries, []);
+  assert.deepEqual(seen, [1, 2, 1]);
+  // Сбой в новом соединении — уже «не на связи», без бесконечных повторов.
+  dead = true;
+  await new Promise((r) => setTimeout(r, 20));
+  await assert.rejects(wf.listFolder(w, ''), /WORKER_OFFLINE/);
+  assert.equal(seen.length, 4);
 });
 
 test('worker-files: отказы — чужой воркер, без files, путь, не WACZ, Range не по запросу', async (t) => {

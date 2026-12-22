@@ -16,11 +16,11 @@ import { WorkerFilesError, dropWorkerSaved, fileWorker } from '../worker-files.t
 import { playerToken, playerUrl } from '../archive/player.ts';
 import { missingCode, openRecordFile, workerGone, type RecordFile } from '../archive/recordFile.ts';
 import { VerifyBusy, cancelWaczVerify, startWaczVerify, waczVerifyJob } from '../archive/verify.ts';
-import { WaczPdfBusy, WaczPdfRunning, cancelWaczPdf, startWaczPdf, waczPdfJob } from '../archive/waczPdf.ts';
+import { WaczPdfBusy, WaczPdfRunning, cancelWaczPdf, startWaczPdf, waczPdfJob, waczPdfRefusal } from '../archive/waczPdf.ts';
 import { WaczRefused, rangeSource, readWaczMeta } from '../archive/wacz.ts';
 import { DriveLinkError } from '../archive/driveLink.ts';
 import { DriveError, type Deps } from '../ports.ts';
-import { SaveFailed, driveIdsOf, storeIdsOf } from '../archive/save.ts';
+import { SaveFailed, driveIdsOf, saveErrorCode, storeIdsOf } from '../archive/save.ts';
 import { dropStored, storeView } from '../archive/store.ts';
 import { activeProcedure, authedProcedure, router } from '../trpc.ts';
 
@@ -362,6 +362,8 @@ export const siteArchiveRouter = router({
       if (record.files.some((f) => f.format === 'pdf')) throw new TRPCError({ code: 'CONFLICT', message: 'WACZ_PDF_EXISTS' });
       const wacz = await openRecordFile(ctx.deps, record, { dossierId: d.id, itemId: input.itemId }, 'wacz');
       if (typeof wacz === 'string') throw new TRPCError({ code: 'NOT_FOUND', message: missingCode(wacz) });
+      const nowhere = await waczPdfRefusal(ctx.deps, ctx.user.id, record);
+      if (nowhere) throw new TRPCError({ code: 'CONFLICT', message: saveErrorCode(nowhere, 'server') });
       try {
         return startWaczPdf(ctx.deps, { userId: ctx.user.id, dossierId: d.id, itemId: input.itemId, archiveId: record.id, layout: input.layout });
       } catch (e) {

@@ -208,6 +208,29 @@ test('3.8 PostgreSQL shared state', {
     assert.equal((await d.archiveStore.get(second.id))?.state, 'stored');
   });
 
+  await t.test('stored archives without a dossier record are dropped after an hour', async () => {
+    await d.archiveStore.setQuota([owner], 1000, owner);
+    const obj = await d.dossiers.create({ ownerId: owner, kind: 'person', title: 'Archives', summaryMd: '' });
+    const itemId = newId();
+    const row = (item: string, dossierId = obj.id) => ({
+      id: newId(), ownerId: owner, kind: 'archive' as const, itemId: item, dossierId, archiveId: newId(), size: 4, format: 'wacz', mime: null, sha256: '0'.repeat(64),
+    });
+    const [kept, lost, fresh, foreign] = [row(itemId), row(itemId), row(itemId), row(itemId, newId())];
+    await d.archiveStore.reserve([kept, lost, fresh, foreign]);
+    await d.archiveStore.commit([kept.id, lost.id, fresh.id, foreign.id]);
+    await d.dossiers.addItem(obj.id, {
+      id: itemId, type: 'link', url: 'https://example.com/', position: 1, createdAt: new Date().toISOString(),
+      archives: [{ id: kept.archiveId, at: new Date().toISOString(), by: owner, storage: 'server', files: [{ format: 'wacz', storeId: kept.id, name: 'a.wacz', size: 4, sha256: kept.sha256 }] }],
+    } as never, owner);
+    await pool.query("UPDATE archive_store_files SET stored_at=now()-interval '2 hours' WHERE id = ANY($1::uuid[])", [[kept.id, lost.id, foreign.id]]);
+    const dropped = await d.archiveStore.dropOrphanArchives(new Date(Date.now() - 3600_000));
+    assert.deepEqual(dropped.map((f) => f.id).sort(), [lost.id, foreign.id].sort());
+    assert.equal(await d.archiveStore.get(lost.id), null);
+    assert.ok(await d.archiveStore.get(kept.id));
+    assert.ok(await d.archiveStore.get(fresh.id));
+    await d.archiveStore.remove([kept, lost, fresh, foreign].map((f) => f.id));
+  });
+
   await t.test('encrypted chunks, immutable preview, atomic receipt and retries across restarts', async () => {
     const a = new PgUploads(pool);
     const b = new PgUploads(pool);

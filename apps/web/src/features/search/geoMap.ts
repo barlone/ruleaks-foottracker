@@ -70,21 +70,35 @@ export function buildStyle(cfg: GeoConfig, theme: Theme): StyleSpecification {
   };
 }
 
-/** Карта без поворота и наклона (для выбора и просмотра точек они не нужны и только путают), с зумом и масштабной линейкой. */
 /**
- * null — карту создать не удалось: браузер не даёт WebGL2 (выключено аппаратное ускорение, удалённый рабочий стол,
- * старая видеокарта). MapLibre в этом случае бросает исключение — без перехвата оно роняло всю страницу.
+ * Почему карты нет: webgl — браузер не даёт WebGL2 (выключено аппаратное ускорение, удалённый рабочий стол, старая
+ * видеокарта), other — прочее (подробности в консоли).
  */
-export function createMap(container: HTMLElement, cfg: GeoConfig, theme: Theme, center: [number, number], zoom: number): maplibregl.Map | null {
+export type MapFailure = 'webgl' | 'other';
+
+/** Строка — карту создать не удалось. MapLibre в этом случае бросает исключение: без перехвата оно роняло всю страницу. */
+export function createMap(container: HTMLElement, cfg: GeoConfig, theme: Theme, center: [number, number], zoom: number): maplibregl.Map | MapFailure {
   try {
     return makeMap(container, cfg, theme, center, zoom);
   } catch (e) {
     console.warn('карта не создана:', e); // i18n-ignore
     container.replaceChildren();
-    return null;
+    return hasWebGl2() ? 'other' : 'webgl';
   }
 }
 
+function hasWebGl2(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    // Число живых контекстов у браузера ограничено — пробный сразу отдаётся.
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return !!gl;
+  } catch {
+    return false;
+  }
+}
+
+/** Карта без поворота и наклона (для выбора и просмотра точек они не нужны и только путают), с зумом и масштабной линейкой. */
 function makeMap(container: HTMLElement, cfg: GeoConfig, theme: Theme, center: [number, number], zoom: number): maplibregl.Map {
   const map = new maplibregl.Map({
     container,

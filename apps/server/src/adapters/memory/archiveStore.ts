@@ -143,6 +143,11 @@ export class MemoryArchiveStore implements ArchiveStoreRepo {
     return [...this.files.values()].filter((f) => f.state === 'stored' && f.kind === 'media' && f.itemId === null && f.createdAt < before.toISOString()).map((f) => ({ ...f }));
   }
 
+  /** Учёт живёт не дольше процесса, а записи пропадают только с его падением — таких файлов здесь не бывает. */
+  async dropOrphanArchives() {
+    return [];
+  }
+
   async byDossier(dossierId: string, itemId?: string) {
     return [...this.files.values()].filter((f) => f.dossierId === dossierId && (itemId === undefined || f.itemId === itemId)).map((f) => ({ ...f }));
   }

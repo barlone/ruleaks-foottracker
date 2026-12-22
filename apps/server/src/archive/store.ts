@@ -64,8 +64,13 @@ async function sweepUnattached(deps: Deps) {
     await temp.sweep(before);
     const lost = await deps.archiveStore.unattached(before);
     if (lost.length) await finishDeletes(deps, await deps.archiveStore.markDeleting(lost.map((f) => f.id), before));
+    const orphans = await deps.archiveStore.dropOrphanArchives(before);
+    if (orphans.length) {
+      console.info(`хранилище: убрано файлов архивов без записи в досье: ${orphans.length}`);
+      await finishDeletes(deps, orphans);
+    }
   } catch (e) {
-    console.warn(`хранилище: непривязанные медиафайлы не убраны: ${(e as Error).message}`);
+    console.warn(`хранилище: брошенные файлы не убраны: ${(e as Error).message}`);
   }
 }
 
@@ -103,6 +108,21 @@ export async function storeView(deps: Deps, userId: string): Promise<ArchiveStor
   if (!dir) return { state: 'off', used: 0, quota: 0 };
   const u = await deps.archiveStore.usage(userId);
   return { state: u.quota > 0 ? 'ok' : 'denied', used: u.used, quota: u.quota };
+}
+
+/**
+ * Есть ли вообще место под новый файл владельца (хоть байт): null — есть, иначе отказ. Для долгой работы, итог которой
+ * нужно сохранить: точную проверку по размеру сделает reserve.
+ */
+export async function storeRefusal(deps: Deps, ownerId: string): Promise<StoreRefused | StoreOff | null> {
+  if (!dir) return new StoreOff();
+  const u = await deps.archiveStore.usage(ownerId);
+  if (u.quota <= 0) return new StoreRefused('DENIED');
+  if (u.used >= u.quota) return new StoreRefused('QUOTA');
+  const { totalLimit, minFree } = await deps.archiveStore.settings();
+  if (totalLimit > 0 && (await deps.archiveStore.total()).used >= totalLimit) return new StoreRefused('FULL');
+  const disk = await storeDisk();
+  return !disk || disk.free <= minFree ? new StoreRefused('FULL') : null;
 }
 
 async function freeBytes() {

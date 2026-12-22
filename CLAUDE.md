@@ -786,7 +786,9 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   record removal, eviction in `attachRecord` and dossier delete; `reconcileWorkerStore` (files with no record, older
   than an hour and not being saved right now — `holdWorkerPaths`, any new caller of `putWorkerFile` must hold its paths; matched by path alone, since re-pairing gives the same computer a new worker id) 30 s after `hello` with
   `files` and every 6 h, only with the project DB. Attaching from `dsStalker/` is refused and the folder is not listed
-  (`inWorkerStore`): the site deletes files there. A connection gets 8 s (`CONNECT_MS`), then `WORKER_OFFLINE`.
+  (`inWorkerStore`): the site deletes files there. A connection gets 8 s (`CONNECT_MS`), then `WORKER_OFFLINE`; a request without a body
+  that broke on a reused connection (the worker was restarted) is repeated once on a new one. `workers.files` is a mutation
+  so that folder names never get into a URL.
 
 ### Site archives
 
@@ -884,6 +886,8 @@ are read again when the job's turn comes (`source()`), not taken from the order:
 `archive/save.ts`: rights, record and «no PDF yet» rechecked in the transaction — `WACZ_PDF_EXISTS`,
 `ARCHIVE_RECORD_GONE`): the orderer's server quota first, else their Drive when the record is theirs and not on the
 server; a record may thus mix storages per file. Codes `WACZ_PDF_*`; an older service (404) → `WACZ_PDF_UNSUPPORTED`.
+Where to save is checked before printing (`waczPdfRefusal`, the same order as `save`); reading the WACZ and the service's own
+work have separate time limits (`WACZ_PDF_LIMITS`): a slow or broken source is `WACZ_PDF_SOURCE` and raises no alert.
 The in-memory archive jobs (Drive-link attach, sha256 check, PDF from WACZ) are lost with a server restart: the job
 query then answers `null`, and the web hooks (`useWaczAttachJob`, `useWaczVerify`, `useWaczPdf`) turn that into a
 failed job with `JOB_LOST` (`ARCHIVE_JOB_LOST`) — a new job hook must do the same, or its window waits forever.
@@ -904,7 +908,8 @@ Server storage (`[userstorage] store-dir`; migration `20261211120000_archive-sto
 whoever captured the archive: `reserve` checks the owner's quota and the total limit under one advisory lock and
 inserts `reserved` rows (`StoreRefused`: `STORE_DENIED` / `STORE_QUOTA` / `STORE_FULL`; `statfs` free space vs
 `min_free` is checked before it), the file is copied to `.part` with size + sha256 verified, renamed, then `commit`;
-any failure removes files and rows, `reserved` rows older than an hour are swept at startup. Quotas:
+any failure removes files and rows, `reserved` rows older than an hour are swept, and so are archives stored over an hour ago that no
+record of a live dossier refers to (`dropOrphanArchives`). Quotas:
 `archive_store_settings` (one row: default quota — 0 = denied until the admin allows, total limit, min free) and
 `archive_store_quotas` (own quota per user; no row = default). `siteArchive.storage` gives the user's view
 (`off` | `denied` | `ok`, used, quota). Files are served by the same `saved/…` route and the WACZ player

@@ -9,7 +9,7 @@ import { ARCHIVE_MIME, archiveFileName } from './names.ts';
 import { missingCode, openRecordFile, type RecordFile } from './recordFile.ts';
 import { SaveFailed, addRecordFile, saveErrorCode } from './save.ts';
 import { WorkerFilesError, deleteWorkerFile, fileWorker, holdWorkerPaths, putWorkerFile, workerStorePath } from '../worker-files.ts';
-import { StoreOff, dropStored, storeEnabled, storeFiles } from './store.ts';
+import { StoreOff, dropStored, storeEnabled, storeFiles, storeRefusal } from './store.ts';
 
 // PDF из WACZ сохранённого архива ссылки досье: служба архивации воспроизводит главную страницу архива и печатает её
 // (её docs/ARCHITECTURE.md §4.2), сайт добавляет PDF в ту же запись. Нужен прежде всего для подключённых готовых WACZ
@@ -74,7 +74,7 @@ function errorCode(e: unknown, signal: AbortSignal): string {
   if (signal.aborted) return 'ARCHIVE_CANCELLED';
   if (e instanceof WaczPdfRefused) {
     return { NO_PAGE: 'WACZ_PDF_NO_PAGE', UNREADABLE: 'WACZ_PDF_UNREADABLE', TOO_BIG: 'WACZ_PDF_TOO_BIG', BUSY: 'WACZ_PDF_SERVICE_BUSY',
-      TIMEOUT: 'WACZ_PDF_TIMEOUT', UNSUPPORTED: 'WACZ_PDF_UNSUPPORTED', FAILED: 'WACZ_PDF_FAILED' }[e.code];
+      TIMEOUT: 'WACZ_PDF_TIMEOUT', UNSUPPORTED: 'WACZ_PDF_UNSUPPORTED', SOURCE: 'WACZ_PDF_SOURCE', FAILED: 'WACZ_PDF_FAILED' }[e.code];
   }
   if (e instanceof SiteArchiveError) return e.code === 'PARSE' || e.code === 'HTTP' ? 'ARCHIVE_FAILED' : 'ARCHIVE_UNAVAILABLE';
   if (e instanceof DriveLinkError) return e.message;
@@ -141,6 +141,9 @@ async function print(deps: Deps, o: WaczPdfOrder, job: PdfJob) {
     signal.throwIfAborted();
     const url = record.pageUrl ?? record.url;
     if (!url) throw new SaveFailed('WACZ_PDF_NO_PAGE');
+    const nowhere = await waczPdfRefusal(deps, o.userId, record);
+    if (nowhere) throw nowhere;
+    signal.throwIfAborted();
     const { pdf, pages } = await archiver.waczPdf(
       { size: wacz.size, open: () => wacz.open() }, { url, ts: cdxTimestamp(record.at), layout: o.layout }, signal,
     ).catch((e: unknown) => {
@@ -164,6 +167,32 @@ async function print(deps: Deps, o: WaczPdfOrder, job: PdfJob) {
   }
 }
 
+/** Воркер, в папку которого пойдёт PDF: запись сохранена там и её автор — заказавший. */
+const workerOf = (record: LinkArchive, userId: string) =>
+  (record.storage === 'worker' && record.by === userId ? record.files.find((f) => f.workerSaved && f.workerId)?.workerId : undefined);
+
+/** Файлы записи на Диске читаются с Диска её автора — чужой архив на свой Диск не дополнить. */
+const driveFits = async (deps: Deps, record: LinkArchive, userId: string) =>
+  !!deps.drive && record.by === userId && !['server', 'worker'].includes(record.storage ?? 'drive') && !!(await deps.driveAccounts.get(userId));
+
+/**
+ * Некуда сохранить PDF — отказ ещё до печати (печать — минуты): те же места и в том же порядке, что в save. null —
+ * место есть; не поместится сам PDF — откажет уже save.
+ */
+export async function waczPdfRefusal(deps: Deps, userId: string, record: LinkArchive): Promise<Error | null> {
+  const onWorker = workerOf(record, userId);
+  if (onWorker) {
+    try {
+      await fileWorker(deps, userId, onWorker);
+      return null;
+    } catch (e) {
+      if (!(e instanceof WorkerFilesError)) throw e;
+    }
+  }
+  const refused = await storeRefusal(deps, userId);
+  return refused && (await driveFits(deps, record, userId)) ? null : refused;
+}
+
 /**
  * Сохранить PDF и добавить его в запись; ответ — куда. Запись в папке воркера её автор дополняет туда же, пока воркер
  * на связи; иначе — хранилище сервера, затем Диск.
@@ -174,7 +203,7 @@ async function save(deps: Deps, o: WaczPdfOrder, record: LinkArchive, url: strin
   const upload = { format: 'pdf' as const, name, mime: ARCHIVE_MIME.pdf, size: pdf.length, sha256, open: () => Readable.from(pdf) };
   const place = { userId: o.userId, dossierId: o.dossierId, itemId: o.itemId, archiveId: record.id };
   const entry = (where: Partial<LinkArchiveFile>): LinkArchiveFile => ({ format: 'pdf', ...where, name, size: pdf.length, sha256 });
-  const onWorker = record.storage === 'worker' && record.by === o.userId ? record.files.find((f) => f.workerSaved && f.workerId)?.workerId : undefined;
+  const onWorker = workerOf(record, o.userId);
   if (onWorker) {
     try {
       const worker = await fileWorker(deps, o.userId, onWorker);
@@ -203,9 +232,8 @@ async function save(deps: Deps, o: WaczPdfOrder, record: LinkArchive, url: strin
       refused = e;
     }
   }
-  // Файлы записи на Диске читаются с Диска её автора — чужой архив на свой Диск не дополнить.
   const drive = deps.drive;
-  if (!drive || record.by !== o.userId || ['server', 'worker'].includes(record.storage ?? 'drive') || !(await deps.driveAccounts.get(o.userId))) throw refused;
+  if (!drive || !(await driveFits(deps, record, o.userId))) throw refused;
   const d = await deps.dossiers.get(o.dossierId);
   if (!d) throw new SaveFailed('NO_RIGHTS');
   let ids: string[];

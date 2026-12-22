@@ -127,6 +127,7 @@ const MESSAGES: Record<string, string> = {
   WACZ_PDF_UNREADABLE: 'Служба архивации не смогла открыть этот WACZ',
   WACZ_PDF_TOO_BIG: 'WACZ больше, чем служба архивации принимает для печати',
   WACZ_PDF_TIMEOUT: 'Служба архивации не успела напечатать страницу',
+  WACZ_PDF_SOURCE: 'Файл WACZ читается слишком медленно или чтение оборвалось — повторите позже',
   WACZ_PDF_UNSUPPORTED: 'Служба архивации на сервере не умеет печатать WACZ — её нужно обновить',
   WACZ_PDF_FAILED: 'PDF из WACZ сделать не удалось — подробности в журнале сервера',
   WACZ_PDF_EXISTS: 'У этого архива уже есть PDF',

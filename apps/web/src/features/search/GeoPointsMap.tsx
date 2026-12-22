@@ -6,7 +6,7 @@ import { t } from '../../lib/i18n.ts';
 import { useStore } from '../../lib/store.ts';
 import { cssColor, theme as themeStore } from '../../lib/theme.ts';
 import { MapUnavailable } from './MapUnavailable.tsx';
-import { EMPTY, boundsOf, circle, createMap, type GeoConfig } from './geoMap.ts';
+import { EMPTY, boundsOf, circle, createMap, type GeoConfig, type MapFailure } from './geoMap.ts';
 
 /** Найденная геоточка: координаты, необязательный радиус и строки для подписи (значение, утечка, «Прочее»). */
 export type FoundGeoPoint = { lat: number; lon: number; radiusM: number | null; lines: string[] };
@@ -24,7 +24,7 @@ export function GeoPointsMap({ config, points, className }: { config: GeoConfig;
   const pointsRef = useRef(points);
   const [ready, setReady] = useState(false);
   /** Браузер не смог нарисовать карту: вместо неё — пояснение, остальная страница работает. */
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<MapFailure | null>(null);
   const theme = useStore(themeStore);
 
   useEffect(() => {
@@ -32,10 +32,11 @@ export function GeoPointsMap({ config, points, className }: { config: GeoConfig;
   }, [points]);
 
   useEffect(() => {
-    const map = createMap(box.current!, config, theme, [37.6173, 55.7558], 3);
+    const made = createMap(box.current!, config, theme, [37.6173, 55.7558], 3);
     // Сбрасывается при удаче: после смены темы или настроек карта создаётся заново и может получиться.
-    setFailed(!map);
-    if (!map) return;
+    setFailed(typeof made === 'string' ? made : null);
+    if (typeof made === 'string') return;
+    const map = made;
     const popup = new maplibregl.Popup({ closeButton: false, maxWidth: '320px', className: 'ft-geo-popup' });
     const accent = cssColor('--color-mint');
     const ink = cssColor('--color-mint-ink');
@@ -99,7 +100,7 @@ export function GeoPointsMap({ config, points, className }: { config: GeoConfig;
   return (
     <div className="relative">
       <div ref={box} className={className} />
-      {failed && <MapUnavailable />}
+      {failed && <MapUnavailable why={failed} />}
     </div>
   );
 }

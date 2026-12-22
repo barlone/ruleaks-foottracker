@@ -27,8 +27,13 @@ const BASE_PLUGINS = ['chrome', 'modalcloser', 'istilldontcareaboutcookies', 'ub
 
 const FINAL = new Set(['succeeded', 'failed', 'skipped', 'noresults']);
 
-/** Печать WACZ: загрузка файла (до гигабайта по loopback), очередь службы (≤ 30 с) и печать (≤ 120 с). */
-const WACZ_PDF_TIMEOUT_MS = 10 * 60_000;
+/**
+ * Сроки печати WACZ (тесты укорачивают). Файл читается с Диска или из папки воркера и может идти долго, поэтому чтение
+ * и сама служба считаются порознь: sourceIdleMs — пауза источника между кусками (больше собственных сроков Диска и
+ * воркера — 60 с, их ошибка точнее), uploadMs — всё чтение, serviceMs — служба не берёт очередной кусок или не отвечает
+ * после загрузки (её очередь ≤ 30 с и печать ≤ 120 с; у fetch свой предел ожидания заголовков — 5 минут).
+ */
+export const WACZ_PDF_LIMITS = { sourceIdleMs: 90_000, uploadMs: 60 * 60_000, serviceMs: 4 * 60_000 };
 /** Отказы службы печати WACZ → коды сайта. */
 const WACZ_PDF_CODES: Record<string, WaczPdfRefused['code']> = {
   PAGE_NOT_IN_ARCHIVE: 'NO_PAGE', WACZ_UNREADABLE: 'UNREADABLE', TOO_BIG: 'TOO_BIG', BUSY: 'BUSY', TIMEOUT: 'TIMEOUT',
@@ -134,31 +139,68 @@ export class HttpSiteArchiver implements SiteArchiver {
     let broken: Error | null = null;
     source.once('error', (e: Error) => { broken = e; });
     const destroySource = () => (source as Partial<Readable>).destroy?.();
-    const body = Readable.toWeb(Readable.from(source)) as ReadableStream<Uint8Array>;
+    const late = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    let over = false;
+    const wait = (ms: number, error: () => Error) => {
+      clearTimeout(timer);
+      if (over) return;
+      timer = setTimeout(() => late.abort(error()), ms);
+    };
+    const slowSource = () => new WaczPdfRefused('SOURCE', 'ruleaks/wacz-pdf: файл WACZ читается слишком долго');
+    const slowService = () => new SiteArchiveError('TIMEOUT', 'POST ruleaks/wacz-pdf: служба не ответила вовремя');
+    const started = Date.now();
+    const metered = async function* () {
+      const it = (source as AsyncIterable<Buffer>)[Symbol.asyncIterator]();
+      for (;;) {
+        wait(Math.min(WACZ_PDF_LIMITS.sourceIdleMs, Math.max(0, started + WACZ_PDF_LIMITS.uploadMs - Date.now())), slowSource);
+        const chunk = await it.next();
+        wait(WACZ_PDF_LIMITS.serviceMs, slowService);
+        if (chunk.done) return;
+        yield chunk.value;
+      }
+    };
+    const body = Readable.toWeb(Readable.from(metered())) as ReadableStream<Uint8Array>;
     const failed = (e: unknown, what: string) => {
       const err = e as Error;
       if (signal.aborted) return err;
-      if (err.name === 'TimeoutError') return new SiteArchiveError('TIMEOUT', `${what}: ${err.message}`);
-      return broken ?? new SiteArchiveError('NET', `${what}: ${err.message}`);
+      if (late.signal.aborted) return late.signal.reason as Error;
+      if (broken) {
+        // Свои ошибки источников (файла нет, Диск отказал, воркер ушёл) говорят сами за себя; сетевой обрыв — нет.
+        return broken.name === 'TimeoutError' || broken instanceof TypeError ? new WaczPdfRefused('SOURCE', `${what}: чтение WACZ оборвалось (${broken.message})`) : broken;
+      }
+      return new SiteArchiveError('NET', `${what}: ${err.message}`);
     };
-    let res: Response;
+    // До первого чтения тела идёт соединение со службой.
+    wait(WACZ_PDF_LIMITS.serviceMs, slowService);
     try {
-      res = await fetch(`${this.cfg.apiUrl}/api/v1/${path}`, {
+      return await this.printed(await this.postWacz(path, wacz.size, body, AbortSignal.any([signal, late.signal]), failed), failed);
+    } finally {
+      over = true;
+      clearTimeout(timer);
+      // Служба не дочитала тело (отказ по размеру, старая версия), не ответила или печать отменена: поток файла больше
+      // никто не закроет — остался бы открытый файл хранилища или соединение с Диском.
+      destroySource();
+    }
+  }
+
+  private async postWacz(path: string, size: number, body: ReadableStream<Uint8Array>, signal: AbortSignal, failed: (e: unknown, what: string) => Error): Promise<Response> {
+    try {
+      return await fetch(`${this.cfg.apiUrl}/api/v1/${path}`, {
         method: 'POST',
-        headers: { 'X-ArchiveBox-API-Key': this.cfg.apiKey, 'Content-Type': 'application/octet-stream', 'Content-Length': String(wacz.size) },
+        headers: { 'X-ArchiveBox-API-Key': this.cfg.apiKey, 'Content-Type': 'application/octet-stream', 'Content-Length': String(size) },
         body,
         duplex: 'half',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(WACZ_PDF_TIMEOUT_MS)]),
+        signal,
         redirect: 'manual',
       } as RequestInit & { duplex: 'half' });
     } catch (e) {
-      // fetch мог не начать читать тело (служба не отвечает, уже отменено) — тогда поток файла никто не закроет:
-      // остался бы открытый файл хранилища или соединение с Диском.
-      destroySource();
       throw failed(e, 'POST ruleaks/wacz-pdf');
     }
-    // Служба ответила, не дочитав тело (отказ по размеру, старая версия): остаток файла уже не нужен.
-    if (!res.ok) destroySource();
+  }
+
+  /** Ответ службы печати → PDF или отказ. */
+  private async printed(res: Response, failed: (e: unknown, what: string) => Error): Promise<{ pdf: Buffer; pages: number }> {
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel();
       throw new SiteArchiveError('AUTH', `ruleaks/wacz-pdf: ${res.status} — служба не приняла [site-archive] api-key`);

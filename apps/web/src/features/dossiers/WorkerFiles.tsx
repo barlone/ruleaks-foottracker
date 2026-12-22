@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, File, Folder, RefreshCw } from 'lucide-react';
 import type { WorkerFileEntry } from '@ft/shared';
 import { Select, Spinner, WarnNote } from '../../components/ui.tsx';
@@ -30,10 +31,12 @@ export function WorkerFilePicker({ accept, value, onChange, disabled }: {
   useEffect(() => {
     if (worker && worker.id !== workerId) setWorkerId(worker.id);
   }, [worker?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const folder = trpc.workers.files.useQuery(
-    { workerId: worker?.id ?? '', path },
-    { enabled: !!worker?.online, retry: false },
-  );
+  const { client } = trpc.useUtils();
+  const input = { workerId: worker?.id ?? '', path };
+  // Процедура — mutation, чтобы имена папок не попадали в адрес запроса; для страницы это обычное чтение.
+  const folder = useQuery({
+    queryKey: ['workers.files', input], queryFn: ({ signal }) => client.workers.files.mutate(input, { signal }), enabled: !!worker?.online, retry: false,
+  });
 
   if (sources.isLoading) return <div className="text-xs text-dim"><Spinner /> {t('Ищем ваши воркеры…')}</div>;
   if (!worker) {

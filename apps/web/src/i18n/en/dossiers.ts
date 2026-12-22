@@ -501,6 +501,14 @@ const en: Record<string, string> = {
   'В папке воркера нет места для архива: освободите диск или поднимите предел «Архивы сайта — не больше» в настройках воркера': 'There is no room for the archive in the worker folder: free up disk space or raise the “Site archives — at most” limit in the worker settings',
   'PDF из этого файла не сделать: служба печатает WACZ не больше {max}': 'No PDF can be made from this file: the service prints WACZ files of at most {max}',
   'Досье «{title}» создано, но в группу не включено ({why}). Нажмите «Создать» ещё раз, чтобы включить его': 'Dossier “{title}” was created but not added to the group ({why}). Press “Create” again to add it',
+  '{name} удалится с сервера': '{name} will be deleted from the server',
+  '{name} удалится из папки воркера': '{name} will be deleted from the worker folder',
+  '{name} — в корзину вашего Google Диска': '{name} goes to your Google Drive trash',
+  '{name} останется на Google Диске по ссылке': '{name} stays on Google Drive at the link',
+  '{name} останется в папке воркера': '{name} stays in the worker folder',
+  '{name} останется на Диске владельца': '{name} stays on the owner’s Drive',
+  'Убрать архив из досье: {files}': 'Remove the archive from the dossier: {files}',
+  'Файл WACZ читается слишком медленно или чтение оборвалось — повторите позже': 'The WACZ file is being read too slowly or reading broke off — try again later',
 };
 
 export default en;

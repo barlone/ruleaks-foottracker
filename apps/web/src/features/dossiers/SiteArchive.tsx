@@ -14,7 +14,7 @@ import { trpc } from '../../lib/trpc.ts';
 import { WaczMetaDialog } from './WaczMeta.tsx';
 import { WorkerFilePicker, type WorkerFilePick } from './WorkerFiles.tsx';
 import { LayoutField, WaczPdfDialog, WaczPdfProgress } from './WaczPdf.tsx';
-import { archiveFileUrl, archiveProgress, driveConnectUrl, savedFileUrl, targetAllowed, uploadWacz, useWaczAttachJob, useWaczPdf, type TargetChoice } from './siteArchive.ts';
+import { archiveFileUrl, archiveProgress, driveConnectUrl, formatShort, removeArchiveTitle, savedFileUrl, targetAllowed, uploadWacz, useWaczAttachJob, useWaczPdf, type TargetChoice } from './siteArchive.ts';
 
 // Архив страницы ссылки досье: выбор форматов (в окне добавления ссылки и из строки ссылки), окно ожидания
 // (задание идёт на сервере — окно можно свернуть), итог, сохранение на Google Диск и сохранённые архивы у ссылки.
@@ -47,7 +47,6 @@ const FORMAT_HINT: Record<ArchiveFormat, string> = {
   wacz: 'полная запись страницы со всеми ресурсами — для просмотра «как в браузере»',
 };
 
-const formatShort = (f: ArchiveFormat) => (f === 'pdf' ? 'PDF' : 'WACZ');
 
 function Check({ checked, onChange, disabled, children }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; children: ReactNode }) {
   return (
@@ -487,12 +486,7 @@ export function SavedArchives({ dossierId, itemId, linkUrl, archives, editable, 
               <span className="opacity-0 group-hover/arch:opacity-100">
                 <ConfirmDeleteBtn
                   onConfirm={() => onRemove(a.id)}
-                  title={a.storage === 'server'
-                    ? t('Удалить архив (файлы удаляются с сервера)')
-                    : a.storage === 'drive-link' ? t('Убрать архив из досье (файл останется на Google Диске по ссылке)')
-                    : a.storage === 'worker' && a.files.some((f) => f.workerSaved) ? t('Удалить архив (файлы удаляются из папки воркера)')
-                    : a.storage === 'worker' ? t('Убрать архив из досье (файл останется в папке воркера)')
-                    : a.by === meId ? t('Удалить архив (файлы — в корзину вашего Google Диска)') : t('Убрать архив из досье (файлы останутся на Диске владельца)')}
+                  title={removeArchiveTitle(a, meId)}
                 />
               </span>
             )}

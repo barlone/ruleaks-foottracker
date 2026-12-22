@@ -447,6 +447,18 @@ test('wacz: PDF из WACZ — в квоту заказавшего, в ту же
 
   assert.equal(cdxTimestamp('2026-12-17T08:56:03.780Z'), '20261217085603');
   assert.equal(cdxTimestamp('не время'), null);
+
+  // Сохранить PDF некуда — отказ до печати: службу не зовут.
+  const { waczPdfRefusal } = await import('../src/archive/waczPdf.ts');
+  const fourth = await attach();
+  const { used } = await d.archiveStore.usage(owner);
+  for (const [quota, want] of [[used, 'STORE_QUOTA'], [0, 'STORE_DENIED']] as const) {
+    await d.archiveStore.setQuota([owner], quota, owner);
+    const n = calls.length;
+    assert.equal((await waczPdfRefusal(d, owner, await recordOf(fourth)))?.message, want);
+    const no = await settle(startWaczPdf(d, order(fourth)).id);
+    assert.deepEqual([no.state, no.error, calls.length], ['failed', want, n]);
+  }
 });
 
 test('wacz: клиент печати службы — PDF, коды отказов, старая служба, сорванное чтение файла', async (t) => {
@@ -508,6 +520,40 @@ test('wacz: клиент печати службы — PDF, коды отказ�
   const gone = Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' });
   const broken = { size: file.length, open: async () => new Readable({ read() { this.destroy(gone); } }) };
   assert.equal(await api.waczPdf(broken, page, signal).then(() => null, (e: unknown) => e), gone);
+  // Источник замолчал на середине или читается дольше срока — SOURCE (файл), а не «служба недоступна».
+  const { WACZ_PDF_LIMITS } = await import('../src/adapters/http/archivebox.ts');
+  const limits = { ...WACZ_PDF_LIMITS };
+  t.after(() => void Object.assign(WACZ_PDF_LIMITS, limits));
+  WACZ_PDF_LIMITS.sourceIdleMs = 150;
+  let closed = false;
+  const silent = {
+    size: file.length,
+    open: async () => {
+      let sent = false;
+      return new Readable({
+        read() { if (!sent) { sent = true; this.push(file.subarray(0, 100)); } },
+        destroy(e, cb) { closed = true; cb(e); },
+      });
+    },
+  };
+  const code = (e: unknown) => (e instanceof WaczPdfRefused ? e.code : e instanceof SiteArchiveError ? `site:${e.code}` : String(e));
+  const run = (s: typeof src) => api.waczPdf(s as never, page, signal).then(() => 'ok', code);
+  assert.deepEqual([await run(silent as never), closed], ['SOURCE', true]);
+  const drip = { size: 50, open: async () => Readable.from((async function* () { for (let i = 0; i < 50; i++) { await new Promise((r) => setTimeout(r, 50)); yield Buffer.from('x'); } })()) };
+  Object.assign(WACZ_PDF_LIMITS, { uploadMs: 400 });
+  assert.equal(await run(drip as never), 'SOURCE');
+  // Долгое чтение без пауз срок службы не тратит: он считается только после загрузки.
+  Object.assign(WACZ_PDF_LIMITS, { uploadMs: 60_000, serviceMs: 1000 });
+  answer = (_q, _b, res) => { res.writeHead(200, { 'Content-Type': 'application/pdf' }).end(pdf); };
+  assert.equal(await run(drip as never), 'ok');
+  // Сетевой обрыв чтения (тело ответа Диска) — тоже SOURCE.
+  const cut = { size: file.length, open: async () => new Readable({ read() { this.destroy(new TypeError('terminated')); } }) };
+  assert.equal(await run(cut as never), 'SOURCE');
+  // Загружено, а служба молчит — вот это её срок.
+  WACZ_PDF_LIMITS.serviceMs = 200;
+  answer = () => {};
+  assert.equal(await run(src), 'site:TIMEOUT');
+  Object.assign(WACZ_PDF_LIMITS, limits);
   // Службы нет вовсе — недоступность.
   const dead = new HttpSiteArchiver({ apiUrl: 'http://127.0.0.1:9', apiKey: 'key', timeoutMs: 5000 } as never);
   const net = await dead.waczPdf(src, page, signal).then(() => null, (e: unknown) => e);

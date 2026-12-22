@@ -4,7 +4,7 @@ import type { GeoJSONSource } from 'maplibre-gl';
 import { useStore } from '../../lib/store.ts';
 import { cssColor, theme as themeStore } from '../../lib/theme.ts';
 import { MapUnavailable } from './MapUnavailable.tsx';
-import { EMPTY, boundsOf, circle, createMap, type GeoConfig, type GeoPoint } from './geoMap.ts';
+import { EMPTY, boundsOf, circle, createMap, type GeoConfig, type MapFailure, type GeoPoint } from './geoMap.ts';
 
 export type { GeoConfig, GeoPoint } from './geoMap.ts';
 
@@ -44,7 +44,7 @@ export function GeoPicker({ config, point, radiusM, onPick, focus, className }: 
   // Слой круга можно добавить только после загрузки стиля.
   const [ready, setReady] = useState(false);
   /** Браузер не смог нарисовать карту: вместо неё — пояснение, остальная страница работает. */
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<MapFailure | null>(null);
   const theme = useStore(themeStore);
 
   useEffect(() => {
@@ -53,10 +53,11 @@ export function GeoPicker({ config, point, radiusM, onPick, focus, className }: 
 
   useEffect(() => {
     const view = viewRef.current;
-    const map = createMap(box.current!, config, theme, view?.center ?? (point ? [point.lon, point.lat] : DEFAULT_CENTER), view?.zoom ?? 10);
+    const made = createMap(box.current!, config, theme, view?.center ?? (point ? [point.lon, point.lat] : DEFAULT_CENTER), view?.zoom ?? 10);
     // Сбрасывается при удаче: после смены темы или настроек карта создаётся заново и может получиться.
-    setFailed(!map);
-    if (!map) return;
+    setFailed(typeof made === 'string' ? made : null);
+    if (typeof made === 'string') return;
+    const map = made;
     const accent = cssColor('--color-mint');
     map.on('click', (e) => pickRef.current(toPoint(e.lngLat)));
     map.on('load', () => {
@@ -118,7 +119,7 @@ export function GeoPicker({ config, point, radiusM, onPick, focus, className }: 
   return (
     <div className="relative">
       <div ref={box} className={className} />
-      {failed && <MapUnavailable pick />}
+      {failed && <MapUnavailable pick why={failed} />}
     </div>
   );
 }

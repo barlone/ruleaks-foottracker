@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type WaczAttachView, type WorkerFileSource, type WaczPdfLayout, type WaczPdfView, type WaczVerifyView } from '@ft/shared';
+import { WACZ_UPLOAD_PATH, isArchiveActive, type ArchiveChannelView, type ArchiveFormat, type ArchiveJobView, type ArchiveStoreView, type ArchiveTarget, type DriveStatusView, type LinkArchive, type LinkArchiveFile, type WaczAttachView, type WorkerFileSource, type WaczPdfLayout, type WaczPdfView, type WaczVerifyView } from '@ft/shared';
+import { t } from '../../lib/i18n.ts';
 import { trpc } from '../../lib/trpc.ts';
 
 // Архивы страниц ссылок досье (служба RuLeaks.ArchiveBox, routers/siteArchive.ts): настройки, задания, Google Диск.
@@ -29,6 +30,49 @@ export function useArchiveChannels(enabled: boolean): ArchiveChannelView[] {
  */
 export function useArchiveStorage(enabled: boolean): ArchiveStoreView | null {
   return trpc.userStorage.status.useQuery(undefined, { enabled, staleTime: 15_000, refetchOnWindowFocus: true }).data ?? null;
+}
+
+export const formatShort = (f: ArchiveFormat) => (f === 'pdf' ? 'PDF' : 'WACZ');
+
+/** Что станет с файлом архива, когда запись уберут из досье (siteArchive.removeSaved): зависит от места самого файла. */
+type FileFate = 'server' | 'worker' | 'trash' | 'keepWorker' | 'keepLink' | 'keepDrive';
+
+function fateOf(f: LinkArchiveFile, mine: boolean): FileFate {
+  if (f.storeId) return 'server';
+  if (f.publicDriveId) return 'keepLink';
+  if (f.workerId) return f.workerSaved ? 'worker' : 'keepWorker';
+  return mine ? 'trash' : 'keepDrive';
+}
+
+/** Подсказка кнопки «убрать архив»: файлы одной записи могут лежать в разных местах (PDF из WACZ — в квоте на сервере). */
+export function removeArchiveTitle(a: LinkArchive, meId: string | null): string {
+  const by = new Map<FileFate, string[]>();
+  for (const f of a.files) {
+    const fate = fateOf(f, a.by === meId);
+    by.set(fate, [...(by.get(fate) ?? []), formatShort(f.format)]);
+  }
+  if (by.size <= 1) {
+    switch ([...by.keys()][0]) {
+      case 'server': return t('Удалить архив (файлы удаляются с сервера)');
+      case 'worker': return t('Удалить архив (файлы удаляются из папки воркера)');
+      case 'keepLink': return t('Убрать архив из досье (файл останется на Google Диске по ссылке)');
+      case 'keepWorker': return t('Убрать архив из досье (файл останется в папке воркера)');
+      case 'keepDrive': return t('Убрать архив из досье (файлы останутся на Диске владельца)');
+      default: return t('Удалить архив (файлы — в корзину вашего Google Диска)');
+    }
+  }
+  const files = [...by].map(([fate, formats]) => {
+    const name = formats.join(' + ');
+    switch (fate) {
+      case 'server': return t('{name} удалится с сервера', { name });
+      case 'worker': return t('{name} удалится из папки воркера', { name });
+      case 'trash': return t('{name} — в корзину вашего Google Диска', { name });
+      case 'keepLink': return t('{name} останется на Google Диске по ссылке', { name });
+      case 'keepWorker': return t('{name} останется в папке воркера', { name });
+      case 'keepDrive': return t('{name} останется на Диске владельца', { name });
+    }
+  });
+  return t('Убрать архив из досье: {files}', { files: files.join('; ') });
 }
 
 const TARGET_KEY = 'ft.archiveTarget';

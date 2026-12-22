@@ -69,10 +69,13 @@ export const workersRouter = router({
       }
     }),
 
-  /** Содержимое папки своего воркера (только владельцу). path — от корня папки через «/», '' — корень. */
+  /**
+   * Содержимое папки своего воркера (только владельцу). path — от корня папки через «/», '' — корень.
+   * Чтение, но mutation: имена папок («Клиенты/Иванов…») идут в теле запроса, а не в адресе, который пишут журналы nginx.
+   */
   files: authedProcedure
     .input(z.object({ workerId: z.string().min(1).max(64), path: z.string().max(WORKER_PATH_MAX) }))
-    .query(async ({ ctx, input }): Promise<WorkerFolderView> => {
+    .mutation(async ({ ctx, input }): Promise<WorkerFolderView> => {
       if (!appConfig.workers.enabled) throw notFound();
       try {
         return await listFolder(await fileWorker(ctx.deps, ctx.user.id, input.workerId), input.path);

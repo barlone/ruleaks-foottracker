@@ -379,7 +379,10 @@ everything found was written (an answer the gateway cut — `job.truncated` — 
 in `truncated`), so «флаг снят» as the admission condition resumes a search; needs edit rights on the
 source) — and the results list (editable ones only,
 not the source; its columns to write into are toggle buttons, all on by default; every chosen text-list column needs
-the leak field it collects — guessed from its title, `guessListField`; a non-empty list needs «очистить» or «дописать в
+the leak field it collects — guessed from its title, `guessListField`; «Взять из исходного списка» —
+`copies: { from, to }[]`, `ListColumnCopy`: those result columns are filled from the source row in every row found by it, the
+search neither writes them nor folds by them, the filter sees them; `copyListCells` is the only place that carries a value —
+a future transform goes there as an optional field of `ListColumnCopy`; a non-empty list needs «очистить» or «дописать в
 конец» — `ListTargetMode`), plus an optional result-row filter next to the button (`ListRowCheck[]` — a tree: a condition
 is age over / under N years by the date-of-birth column, a column empty / filled, or `words` — the column has any
 of the comma-separated words as a whole word, case-insensitive (`listCellHasWord`); a `group` is conditions in
@@ -402,7 +405,7 @@ the most filled to the least and each joins the row it shares most matching colu
 values, then the earlier row). The page polls `listSearch.current` (progress window with «Свернуть», a status card
 with the last processed source row — the way to resume by hand after a failure or a cancel). Task data: `params` =
 the request + list titles + result columns as of the start, `plan` = snapshot of the picked source rows with their
-queries, `progress` = the page counters (`done` is also the next plan row). After a restart the interrupted row is
+queries and copied cells, `progress` = the page counters (`done` is also the next plan row). After a restart the interrupted row is
 searched again; result row ids are derived from (task, source row, n) — `resultRowId` — and inserting a taken id adds
 nothing, so there are no duplicates. Each pickup re-reads the gateway token and re-checks the rights to both lists;
 every step does it again in its write transaction (`current`), together with the columns (a removed or retyped result / mark column

@@ -1,5 +1,5 @@
 import {
-  LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_CHECK_WORDS_MAX, LIST_CHECK_WORD_MAX, LIST_ROW_FILTER_ALL, LIST_TEXTLIST, listCheckWords, newId,
+  LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_CHECK_WORDS_MAX, LIST_CHECK_WORD_MAX, LIST_ROW_FILTER_ALL, LIST_TEXTLIST, listCheckWords, listColumnTitle, listCopyFits, newId,
   type ListColumn, type ListRowCheck, type ListRowFilter, type ListRowJoin, type ListSearchRequest, type ListTargetMode,
 } from '@ft/shared';
 import { guessListField } from '../lists/lists.ts';
@@ -22,8 +22,30 @@ export interface ListSetup {
   targetColumns: Set<string> | null;
   /** Колонка — текстовый список → поле ответа шлюза; нет записи — догадка по названию (guessListField). */
   mapping: Record<string, string>;
+  /** Колонки, которые берутся из исходного списка как есть. */
+  copies: ListCopyDraft[];
   /** Фильтр строк результата: дерево условий, которое строка должна пройти, чтобы попасть в список. */
   checks: ListCheckDraft[];
+}
+
+/** Перенос колонки в форме: со своим id (ключ строки), колонка может быть ещё не выбрана (''). */
+export interface ListCopyDraft {
+  id: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * Новая строка «взять из исходного списка»: колонка результата, которую иначе никто не заполнит, и одноимённая с ней
+ * колонка исходного списка — если такая пара есть; иначе обе выбирает пользователь.
+ */
+export function newCopyDraft(source: readonly ListColumn[], unfilled: readonly ListColumn[]): ListCopyDraft {
+  const name = (c: ListColumn) => listColumnTitle(c).trim().toLowerCase();
+  for (const to of unfilled) {
+    const from = source.find((c) => name(c) === name(to) && listCopyFits(c.type, to.type));
+    if (from) return { id: newId(), from: from.id, to: to.id };
+  }
+  return { id: newId(), from: '', to: '' };
 }
 
 /**
@@ -86,6 +108,7 @@ export const setupFromRequest = (r: ListSearchRequest): ListSetup => ({
   targetMode: r.targetMode,
   targetColumns: new Set(r.columns),
   mapping: r.mapping,
+  copies: r.copies.map((c) => ({ ...c, id: newId() })),
   checks: draftChecks(r.checks),
 });
 
@@ -154,7 +177,7 @@ export const resetCheckColumns = (list: readonly ListCheckDraft[]): ListCheckDra
   list.map((c) => (c.kind === 'group' ? { ...c, rules: resetCheckColumns(c.rules) } : c.kind === 'age' ? c : { ...c, columnId: '' }));
 
 export const EMPTY_LIST_SETUP: ListSetup = {
-  sourceId: '', targetId: '', variants: null, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, checks: [],
+  sourceId: '', targetId: '', variants: null, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, copies: [], checks: [],
 };
 
 /** Соответствие «текстовый список → поле шлюза» для всех таких колонок: выбор пользователя или догадка. */

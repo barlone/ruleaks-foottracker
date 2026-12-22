@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Id, type ListSearchPreset } from './domain.ts';
 import { attrValueKey } from './itemIdentity.ts';
 import {
-  LIST_MAX_CELL, LIST_TEXTLIST, joinTextList, listConditionColumns, listRowAdmitted, listSearchVariants, textListItemText,
+  LIST_MAX_CELL, LIST_TEXTLIST, joinTextList, listConditionColumns, listRowAdmitted, listSearchVariants, normalizeListCell, textListItemText,
   type ListColumn, type ListRow, type ListRowFilter, type ListSearchVariant,
 } from './lists.ts';
 import { LEAK_FIELDS, parseNameQuery, tgIdOf, type LeakCard, type LeakField, type LeakTuple, type SearchKindId } from './search.ts';
@@ -66,6 +66,19 @@ export function listCheckLeaves(checks: readonly ListRowCheck[]): Exclude<ListRo
 export const listChecksCount = (checks: readonly ListRowCheck[]): number =>
   checks.reduce((n, c) => n + 1 + (c.kind === 'group' ? listChecksCount(c.rules) : 0), 0);
 
+/**
+ * Колонка списка результатов, которую заполняет не поиск, а исходный список: у каждой строки результата в ней значение
+ * колонки from той строки, по которой она найдена. Сейчас — один к одному; преобразование значения со временем
+ * добавится сюда необязательным полем, а выполняться будет в copyListCells — единственном месте переноса.
+ */
+export const ListColumnCopy = z.object({
+  /** Колонка исходного списка. */
+  from: Id,
+  /** Колонка списка результатов. */
+  to: Id,
+});
+export type ListColumnCopy = z.infer<typeof ListColumnCopy>;
+
 /** Запуск «Поиска списком» (listSearch.start). */
 export const ListSearchRequest = z.object({
   sourceId: Id,
@@ -84,6 +97,8 @@ export const ListSearchRequest = z.object({
   columns: z.array(Id).min(1).max(50),
   /** Колонка — текстовый список → поле ответа шлюза, значения которого она собирает. */
   mapping: z.record(Id, z.string().max(32)),
+  /** Колонки, которые берутся из исходного списка; поиск в них не пишет, даже если они есть в columns. */
+  copies: z.array(ListColumnCopy).max(50).default([]),
   /**
    * Колонка-флаг исходного списка: флаг поднимается у строки, по которой поиск прошёл без потерь (listMarkColumns).
    * null — строки исходного списка не отмечаются.
@@ -160,15 +175,56 @@ export function listResultField(column: Pick<ListColumn, 'id' | 'type'>, mapping
   return isLeakField(field) ? field : null;
 }
 
-/** Отмеченные колонки списка результатов, которые поиск может заполнить. */
+/** Отмеченные колонки списка результатов, которые поиск может заполнить; copies — эти заполняет исходный список. */
 export function listResultColumns(
   columns: readonly Pick<ListColumn, 'id' | 'type'>[], chosen: ReadonlySet<string>, mapping: Readonly<Record<string, string>>,
+  copies: readonly ListColumnCopy[] = [],
 ): ListResultColumn[] {
   const out: ListResultColumn[] = [];
   for (const c of columns) {
-    if (!chosen.has(c.id)) continue;
+    if (!chosen.has(c.id) || copies.some((x) => x.to === c.id)) continue;
     const field = listResultField(c, mapping);
     if (field) out.push({ id: c.id, field, multi: c.type === LIST_TEXTLIST });
+  }
+  return out;
+}
+
+// ---------- Колонки из исходного списка ----------
+
+const isMark = (type: string) => type === 'flag' || type === 'color';
+
+/**
+ * Можно ли перенести значение колонки одного типа в колонку другого как есть: флаг и цветовая метка хранят служебные
+ * значения и переносятся только в такую же колонку, остальное — текст.
+ */
+export const listCopyFits = (from: string, to: string): boolean => (isMark(from) || isMark(to) ? from === to : true);
+
+/**
+ * Почему перенос колонок невозможен: 'column' — одной из колонок нет, 'type' — типы несовместимы, 'twice' — в одну
+ * колонку переносятся две. null — всё в порядке.
+ */
+export function listCopiesProblem(
+  copies: readonly ListColumnCopy[], source: readonly Pick<ListColumn, 'id' | 'type'>[], target: readonly Pick<ListColumn, 'id' | 'type'>[],
+): 'column' | 'type' | 'twice' | null {
+  const seen = new Set<string>();
+  for (const x of copies) {
+    const from = source.find((c) => c.id === x.from);
+    const to = target.find((c) => c.id === x.to);
+    if (!from || !to) return 'column';
+    if (!listCopyFits(from.type, to.type)) return 'type';
+    if (seen.has(to.id)) return 'twice';
+    seen.add(to.id);
+  }
+  return null;
+}
+
+/** Ячейки результата, взятые из строки исходного списка: id колонки списка результатов → значение (пустых нет). */
+export function copyListCells(row: ListRow, copies: readonly ListColumnCopy[], target: readonly Pick<ListColumn, 'id' | 'type'>[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const x of copies) {
+    const type = target.find((c) => c.id === x.to)?.type;
+    const value = type ? normalizeListCell(type, row.cells[x.from] ?? '') : '';
+    if (value) out[x.to] = value;
   }
   return out;
 }
@@ -237,6 +293,8 @@ export interface PlannedListRow {
   id: string;
   pos: number;
   queries: ListRowQuery[];
+  /** Ячейки, которые получит каждая найденная по ней строка (copyListCells); нет — переносить нечего. */
+  copied?: Record<string, string>;
 }
 
 /**
@@ -247,14 +305,21 @@ export interface PlannedListRow {
  */
 export function planListRows(
   rows: readonly ListRow[], filter: ListRowFilter, variants: readonly ListSearchVariant[],
+  copies: readonly ListColumnCopy[] = [], target: readonly Pick<ListColumn, 'id' | 'type'>[] = [],
 ): { rows: PlannedListRow[]; skipped: number } {
   const out: PlannedListRow[] = [];
   let skipped = 0;
   for (let i = Math.max(0, (filter.start ?? 1) - 1); i < rows.length; i++) {
     if (filter.count !== null && out.length >= filter.count) break;
     const queries = listRowAdmitted(rows[i]!, filter.cond) ? listRowQueries(rows[i]!, variants) : [];
-    if (queries.length) out.push({ id: rows[i]!.id, pos: i + 1, queries });
-    else skipped++;
+    if (!queries.length) {
+      skipped++;
+      continue;
+    }
+    const planned: PlannedListRow = { id: rows[i]!.id, pos: i + 1, queries };
+    const copied = copyListCells(rows[i]!, copies, target);
+    if (Object.keys(copied).length) planned.copied = copied;
+    out.push(planned);
   }
   return { rows: out, skipped };
 }
@@ -274,8 +339,18 @@ export const listConditionValid = (columns: readonly Pick<ListColumn, 'id' | 'ty
 
 // ---------- Фильтр строк результата ----------
 
+/** Колонка, к которой применимы условия фильтра; field — поле ответа шлюза или тип колонки. */
+export interface ListCheckColumn {
+  id: string;
+  field: string;
+}
+
+/** Колонки, к которым применим фильтр: заполняемые поиском и взятые из исходного списка (id и тип колонки результата). */
+export const listCheckColumns = (cols: readonly ListResultColumn[], copied: readonly Pick<ListColumn, 'id' | 'type'>[]): ListCheckColumn[] =>
+  [...cols, ...copied.map((c) => ({ id: c.id, field: c.type }))];
+
 /** Колонка списка результатов с датой рождения — по ней считается возраст; null — такой колонки нет. */
-export const listAgeColumn = (cols: readonly ListResultColumn[]): ListResultColumn | null => cols.find((c) => c.field === 'bdays') ?? null;
+export const listAgeColumn = (cols: readonly ListCheckColumn[]): ListCheckColumn | null => cols.find((c) => c.field === 'bdays') ?? null;
 
 /** Полных лет на момент now по дате из ячейки (у текстового списка — по первой дате); не дата — null. */
 export function listAge(cell: string | undefined, now: Date): number | null {
@@ -289,9 +364,9 @@ export function listAge(cell: string | undefined, now: Date): number | null {
 
 /**
  * Почему условия фильтра нельзя применить к этим колонкам: 'age' — нет колонки даты рождения, 'column' — условие
- * ссылается на колонку, которую поиск не заполняет (она пуста у всех строк). null — всё применимо.
+ * ссылается на колонку, которая останется незаполненной (она пуста у всех строк). null — всё применимо.
  */
-export function listChecksProblem(checks: readonly ListRowCheck[], cols: readonly ListResultColumn[]): 'age' | 'column' | null {
+export function listChecksProblem(checks: readonly ListRowCheck[], cols: readonly ListCheckColumn[]): 'age' | 'column' | null {
   const leaves = listCheckLeaves(checks);
   if (leaves.some((c) => c.kind === 'age') && !listAgeColumn(cols)) return 'age';
   if (leaves.some((c) => c.kind !== 'age' && !cols.some((x) => x.id === c.columnId))) return 'column';
@@ -346,7 +421,7 @@ export function listRulesHold<T extends { join: ListRowJoin }>(rules: readonly T
  * Проходит ли строка результата (ячейки по id колонки) фильтр. Возраст — строго больше / меньше; строка без даты
  * рождения условие по возрасту не проходит: проверить его не по чему.
  */
-export function listRowPasses(cells: Readonly<Record<string, string>>, checks: readonly ListRowCheck[], cols: readonly ListResultColumn[], now: Date): boolean {
+export function listRowPasses(cells: Readonly<Record<string, string>>, checks: readonly ListRowCheck[], cols: readonly ListCheckColumn[], now: Date): boolean {
   if (!checks.length) return true;
   const ageColumn = listAgeColumn(cols);
   const age = ageColumn ? listAge(cells[ageColumn.id], now) : null;

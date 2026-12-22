@@ -2,9 +2,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from '@tanstack/react-router';
 import clsx from 'clsx';
-import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, Columns3, ExternalLink, Filter, Group, ListFilter, ListOrdered, OctagonX, Plus, Search as SearchIcon, SearchCheck, Table2, Ungroup, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, CheckCircle2, Columns3, ExternalLink, Filter, Group, ListFilter, ListOrdered, OctagonX, Plus, Search as SearchIcon, SearchCheck, Table2, Ungroup, X } from 'lucide-react';
 import {
-  LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_SEARCH_KINDS, LIST_TEXTLIST, SEARCH_KINDS, TAG_COLORS, listChecksProblem, listConditionColumns, listConditionValid,
+  LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_SEARCH_KINDS, LIST_TEXTLIST, SEARCH_KINDS, TAG_COLORS, listCheckColumns, listChecksProblem, listConditionColumns, listConditionValid, listCopiesProblem, listCopyFits,
   listMarkColumns, listResultColumns, listSearchActive, listSearchColumns, listSearchVariants,
   type DataListSummary, type LeakField, type ListColumn, type ListRowFilter, type ListRowJoin, type ListSearchJobView, type ListSearchRequest, type ListSearchVariant, type ListTargetMode,
 } from '@ft/shared';
@@ -19,8 +19,8 @@ import { t, tn, tx } from '../../lib/i18n.ts';
 import { ColumnChips } from '../lists/ColumnChips.tsx';
 import { columnTitle, columnTypeLabel } from '../lists/lists.ts';
 import {
-  addToGroup, checkIds, checkWords, editCheck, effectiveMapping, groupChecks, listChecks, newCheckDraft, resetCheckColumns, setupFromRequest, ungroupCheck,
-  type ListCheckDraft, type ListSetup,
+  addToGroup, checkIds, checkWords, editCheck, effectiveMapping, groupChecks, listChecks, newCheckDraft, newCopyDraft, resetCheckColumns, setupFromRequest, ungroupCheck,
+  type ListCheckDraft, type ListCopyDraft, type ListSetup,
 } from './listSearch.ts';
 import { ListPresetButtons } from './ListPresets.tsx';
 import { chip } from './chip.ts';
@@ -96,16 +96,20 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
   const sameList = !!source && !!target && source.id === target.id;
   const targetColumns = setup.targetColumns ?? new Set(target?.columns.map((c) => c.id));
   const mapping = target ? effectiveMapping(target.columns, setup.mapping) : {};
-  const resultColumns = target ? listResultColumns(target.columns, targetColumns, mapping) : [];
+  const resultColumns = target ? listResultColumns(target.columns, targetColumns, mapping, setup.copies) : [];
   // Отмеченные текстовые списки без атрибута — их надо настроить; прочие незаполняемые колонки просто останутся пустыми.
-  const chosenColumns = target?.columns.filter((c) => targetColumns.has(c.id)) ?? [];
+  // Колонки из исходного списка поиск не трогает — их настраивать не надо, даже если они отмечены.
+  const copiedColumns = target?.columns.filter((c) => setup.copies.some((x) => x.to === c.id)) ?? [];
+  const chosenColumns = target?.columns.filter((c) => targetColumns.has(c.id) && !copiedColumns.includes(c)) ?? [];
   const unmapped = chosenColumns.filter((c) => c.type === LIST_TEXTLIST && !mapping[c.id]);
   const unfilled = chosenColumns.filter((c) => c.type !== LIST_TEXTLIST && !resultColumns.some((r) => r.id === c.id));
 
-  // Колонки, которые поиск заполняет, — только по ним и имеют смысл условия «пуста / заполнена».
-  const filledColumns = target?.columns.filter((c) => resultColumns.some((r) => r.id === c.id)) ?? [];
+  // Колонки, которые будут заполнены (поиском или из исходного списка), — только по ним и имеют смысл условия фильтра.
+  const filledColumns = target?.columns.filter((c) => copiedColumns.includes(c) || resultColumns.some((r) => r.id === c.id)) ?? [];
   const checks = listChecks(setup.checks);
-  const checksProblem = checks ? listChecksProblem(checks, resultColumns) : null;
+  const checksProblem = checks ? listChecksProblem(checks, listCheckColumns(resultColumns, copiedColumns)) : null;
+  const copiesUnset = setup.copies.some((c) => !c.from || !c.to);
+  const copiesProblem = source && target && !copiesUnset ? listCopiesProblem(setup.copies, source.columns, target.columns) : null;
 
   // Что не настроено — пока список не пуст, параметры нельзя ни запустить, ни сохранить.
   const setupProblems = [
@@ -121,10 +125,13 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
     target && !sameList && !chosenColumns.length && t('Отметьте хотя бы одну колонку.'),
     target && !sameList && unmapped.length > 0 && t('Назначьте атрибут текстовым спискам: {names}.', { names: unmapped.map((c) => `«${columnTitle(c)}»`).join(', ') }),
     target && !sameList && chosenColumns.length > 0 && !unmapped.length && !resultColumns.length && t('Среди отмеченных колонок нет ни одной, которую заполняет поиск.'),
+    target && !sameList && (copiesUnset || copiesProblem === 'column') && t('Выберите обе колонки в каждой строке «Взять из исходного списка» или уберите её.'),
+    target && !sameList && copiesProblem === 'type' && t('Флаг и цветовую метку можно взять только в колонку того же типа.'),
+    target && !sameList && copiesProblem === 'twice' && t('В одну колонку списка результатов нельзя взять две колонки исходного.'),
     target && !sameList && target.rowCount > 0 && !setup.targetMode && t('Выберите, что делать с имеющимися строками.'),
     !checks && t('Заполните условия фильтра строк результата: возраст, колонку или слова.'),
     target && !sameList && checksProblem === 'age' && t('Условию по возрасту нужна отмеченная колонка «Дата рождения» в списке результатов.'),
-    target && !sameList && checksProblem === 'column' && t('Условие фильтра ссылается на колонку, которую поиск не заполняет.'),
+    target && !sameList && checksProblem === 'column' && t('Условие фильтра ссылается на колонку, которая останется незаполненной.'),
   ].filter((x): x is string => !!x);
   // Что мешает запустить поиск — первая причина показывается рядом с кнопкой.
   const problems = [
@@ -144,6 +151,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         targetMode: target.rowCount > 0 ? setup.targetMode : null,
         columns: [...targetColumns],
         mapping,
+        copies: setup.copies.map(({ from, to }) => ({ from, to })),
         checks,
       }
     : null;
@@ -172,7 +180,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         lists={all}
         value={source}
         // Варианты поиска и отбор строк относятся к колонкам исходного списка — у другого всё сначала.
-        onChange={(id) => patch({ sourceId: id, variants: null, filter: { start: null, count: null, cond: null }, markColumnId: null })}
+        onChange={(id) => patch({ sourceId: id, variants: null, filter: { start: null, count: null, cond: null }, markColumnId: null, copies: [] })}
         side={source ? (
           <RowFilterBox
             columns={source.columns}
@@ -204,19 +212,26 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         hint={t('Куда записывать найденное. Только списки, которые вы можете изменять.')}
         lists={writable}
         value={target}
-        // Выбор «очистить / дописать», колонки и атрибуты текстовых списков относятся к конкретному списку.
+        // Выбор «очистить / дописать», колонки, переносы и атрибуты текстовых списков относятся к конкретному списку.
         // У другого списка колонки свои: условия фильтра по колонкам остаются на месте, но колонку надо выбрать заново.
-        onChange={(id) => patch({ targetId: id, targetMode: null, targetColumns: null, mapping: {}, checks: resetCheckColumns(setup.checks) })}
+        onChange={(id) => patch({ targetId: id, targetMode: null, targetColumns: null, mapping: {}, copies: [], checks: resetCheckColumns(setup.checks) })}
         disabledId={source?.id}
       >
         {sameList && <Note tone="danger">{t('Исходный список и список результатов не могут быть одним и тем же списком.')}</Note>}
         {target && !sameList && target.columns.length > 0 && (
           <>
-            <ColumnToggle columns={target.columns} value={targetColumns} onChange={(v) => patch({ targetColumns: v })} />
+            <ColumnToggle columns={target.columns} copied={copiedColumns} value={targetColumns} onChange={(v) => patch({ targetColumns: v })} />
             <TextListMapping
               columns={chosenColumns.filter((c) => c.type === LIST_TEXTLIST)}
               mapping={mapping}
               onChange={(id, field) => patch({ mapping: { ...setup.mapping, [id]: field } })}
+            />
+            <SourceCopies
+              source={source?.columns ?? null}
+              target={target.columns}
+              value={setup.copies}
+              onAdd={() => source && patch({ copies: [...setup.copies, newCopyDraft(source.columns, unfilled)] })}
+              onChange={(copies) => patch({ copies })}
             />
             {unfilled.length > 0 && (
               <Note tone="ok">{t('Поиск не заполняет и оставит пустыми: {names}.', { names: unfilled.map((c) => `«${columnTitle(c)}»`).join(', ') })}</Note>
@@ -603,6 +618,80 @@ function TextListMapping({ columns, mapping, onChange }: {
   );
 }
 
+/**
+ * Колонки результата, которые берутся из исходного списка: слева — колонка исходного списка, справа — куда. Каждая
+ * найденная строка получает значения той строки исходного списка, по которой она найдена. source = null — исходный
+ * список ещё не выбран.
+ */
+function SourceCopies({ source, target, value, onAdd, onChange }: {
+  source: ListColumn[] | null;
+  target: ListColumn[];
+  value: ListCopyDraft[];
+  onAdd: () => void;
+  onChange: (next: ListCopyDraft[]) => void;
+}) {
+  const option = (c: ListColumn) => ({ value: c.id, label: columnTitle(c), icon: attrGlyph(c.type) });
+  const edit = (id: string, p: Partial<ListCopyDraft>) => onChange(value.map((x) => (x.id === id ? { ...x, ...p } : x)));
+  return (
+    <div className="mt-4">
+      {value.length > 0 && (
+        <>
+          <div className="mb-2 flex items-center gap-2 font-mono text-xs text-dim">
+            <ArrowUpFromLine size={13} className="text-mint" /> {t('Из исходного списка без изменений — колонка исходного списка и колонка результата:')}
+          </div>
+          <div className="space-y-2">
+            {value.map((x) => {
+              const from = source?.find((c) => c.id === x.from);
+              const to = target.find((c) => c.id === x.to);
+              // Куда можно взять: подходящего типа и не занятые другим переносом.
+              const free = target.filter((c) => (!from || listCopyFits(from.type, c.type)) && !value.some((y) => y.id !== x.id && y.to === c.id));
+              return (
+                <div key={x.id} className="flex items-center gap-2">
+                  <GlyphSelect
+                    value={x.from}
+                    onChange={(id) => {
+                      const next = source?.find((c) => c.id === id);
+                      edit(x.id, { from: id, ...(next && to && !listCopyFits(next.type, to.type) ? { to: '' } : {}) });
+                    }}
+                    className={clsx('h-9 min-w-0 max-w-80 flex-1', !from && 'border-danger!')}
+                    placeholder={t('— исходный список —')}
+                    items={(source ?? []).map(option)}
+                  />
+                  <ArrowRight size={15} className="shrink-0 text-mute" />
+                  <GlyphSelect
+                    value={x.to}
+                    onChange={(id) => edit(x.id, { to: id })}
+                    className={clsx('h-9 min-w-0 max-w-80 flex-1', !to && 'border-danger!')}
+                    placeholder={t('— список результатов —')}
+                    items={free.map(option)}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onChange(value.filter((y) => y.id !== x.id))}
+                    title={t('Не брать эту колонку')}
+                    className="cursor-pointer text-mute transition hover:text-danger"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+      <Button
+        size="sm"
+        className={clsx(value.length > 0 && 'mt-2')}
+        onClick={onAdd}
+        disabled={!source || value.length >= target.length}
+        title={source ? t('Перенести колонку исходного списка в каждую найденную по его строке строку результата') : t('Сначала выберите исходный список')}
+      >
+        <Plus size={14} /> {t('Взять из исходного списка')}
+      </Button>
+    </div>
+  );
+}
+
 function ListPicker({
   title, icon, hint, lists, value, onChange, disabledId, side, children,
 }: {
@@ -794,8 +883,17 @@ function RowFilterBox({ columns, rowCount, value, onChange, mark, onMark, canEdi
   );
 }
 
-/** Колонки списка результатов кнопками: в какие из них пишет поиск; изначально все, «Все» включает или снимает разом. */
-function ColumnToggle({ columns, value, onChange }: { columns: ListColumn[]; value: ReadonlySet<string>; onChange: (ids: Set<string>) => void }) {
+/**
+ * Колонки списка результатов кнопками: в какие из них пишет поиск; изначально все, «Все» включает или снимает разом.
+ * copied — берутся из исходного списка: поиск в них не пишет, поэтому кнопок у них нет.
+ */
+function ColumnToggle({ columns: target, copied, value, onChange }: {
+  columns: ListColumn[];
+  copied: readonly ListColumn[];
+  value: ReadonlySet<string>;
+  onChange: (ids: Set<string>) => void;
+}) {
+  const columns = target.filter((c) => !copied.includes(c));
   const all = columns.every((c) => value.has(c.id));
   const toggle = (id: string) => {
     const next = new Set(value);

@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
-  LIST_MAX_ROWS, LIST_TEXTLIST, aggregateLeakTuples, chosenListVariants, findKind, listChecksProblem, listConditionValid, listMarkColumns, listResultColumns, listRowPasses,
+  LIST_MAX_ROWS, LIST_TEXTLIST, aggregateLeakTuples, chosenListVariants, findKind, listCheckColumns, listChecksProblem, listCopiesProblem, listConditionValid, listMarkColumns, listResultColumns, listRowPasses,
   newId,
   planListRows, rawSearchPath, searchParams,
-  type LeakCard, type ListResultColumn, type ListRow, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
+  type LeakCard, type ListColumn, type ListResultColumn, type ListRow, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
 } from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig, config } from '../config.ts';
@@ -27,7 +27,7 @@ import type { StepEnd, StepFailed, StepHandler, StepRun, StepUnit } from '../tas
 // запись строк и ход — всегда сайт (ListSearchRun.apply). Перезапуск сервера задание не обрывает: ход записывается
 // после каждой строки исходного списка, задание продолжается со следующей.
 //   params   — принятый запрос, названия списков и колонки результата на момент запуска;
-//   plan     — снимок отобранных строк исходного списка с их поисками: правки списка на идущий поиск не влияют;
+//   plan     — снимок отобранных строк исходного списка с их поисками и переносимыми ячейками: правки списка на идущий поиск не влияют;
 //   progress — счётчики страницы; done — он же номер следующей строки плана.
 // Строка, на которой задание оборвалось, после продолжения ищется заново: id строк результата выводятся из
 // (задание, строка, номер), вставка с занятым id ничего не добавляет — дублей нет.
@@ -52,6 +52,8 @@ interface Params {
   targetTitle: string;
   /** Колонки списка результатов, которые заполняет поиск, — как они были при запуске. */
   cols: ListResultColumn[];
+  /** Колонки списка результатов, которые берутся из исходного списка (req.copies), — тоже как при запуске; у старых заданий нет. */
+  copied?: Pick<ListColumn, 'id' | 'type'>[];
 }
 
 /** tasks.progress задания: счётчики страницы. */
@@ -163,11 +165,11 @@ async function current(deps: Deps, userId: string, p: Params, token: string): Pr
  * Колонки, с которыми поиск запущен, ещё на месте? Удалённую или сменившую тип хранилище молча пропустило бы: строки
  * легли бы без части найденного, а счётчики росли бы, как будто всё записано.
  */
-function columnsChanged({ req, cols }: Params, source: DataListHead, target: DataListHead): string | null {
+function columnsChanged({ req, cols, copied = [] }: Params, source: DataListHead, target: DataListHead): string | null {
   const lost = cols.some((c) => {
     const type = target.columns.find((x) => x.id === c.id)?.type;
     return c.multi ? type !== LIST_TEXTLIST : type !== c.field;
-  });
+  }) || copied.some((c) => target.columns.find((x) => x.id === c.id)?.type !== c.type);
   if (lost) return 'В списке результатов удалили или изменили колонку, в которую пишет поиск, — поиск списком остановлен';
   if (req.markColumnId && !listMarkColumns(source.columns).some((c) => c.id === req.markColumnId)) {
     return 'В исходном списке удалили или изменили колонку отметки — поиск списком остановлен';
@@ -304,7 +306,7 @@ class ListSearchRun implements StepRun {
       at = now;
     };
     t.rows++;
-    const { req, cols } = task.params as Params;
+    const { req, cols, copied = [] } = task.params as Params;
     const row = this.rows[seq];
     if (seq !== v.done || !row) throw new Error(`результат шага ${seq}, а ожидается ${v.done}`);
     const { outcomes } = GatewayResult.parse(result);
@@ -351,7 +353,10 @@ class ListSearchRun implements StepRun {
     lap('fold');
     // Фильтр строк результата: возраст считается на момент записи строки.
     const now = new Date();
-    const found = folded.filter((cells) => listRowPasses(cells, req.checks, cols, now));
+    // Ячейки из исходного списка — до фильтра: условия применимы и к ним.
+    const found = folded
+      .map((cells) => ({ ...cells, ...row.copied }))
+      .filter((cells) => listRowPasses(cells, req.checks, listCheckColumns(cols, copied), now));
     v.rejected += folded.length - found.length;
     lap('filter');
     const { rowCount } = await this.sweepRetry(deps, target, row.pos);
@@ -448,22 +453,27 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
     if (!listMarkColumns(source.columns).some((c) => c.id === req.markColumnId)) throw bad('колонки-флага для отметки обработанных строк нет в исходном списке');
     if (!can(user.id, 'edit', source)) throw bad('исходный список недоступен для правки — поставить флаг в нём нельзя');
   }
-  const cols = listResultColumns(target.columns, new Set(req.columns), req.mapping);
+  const copiesProblem = listCopiesProblem(req.copies, source.columns, target.columns);
+  if (copiesProblem === 'column') throw bad('колонки, которую надо взять из исходного списка, нет в одном из списков');
+  if (copiesProblem === 'type') throw bad('флаг и цветовую метку можно взять только в колонку того же типа');
+  if (copiesProblem === 'twice') throw bad('в одну колонку списка результатов взяты две колонки исходного');
+  const copied = target.columns.filter((c) => req.copies.some((x) => x.to === c.id)).map(({ id, type }) => ({ id, type }));
+  const cols = listResultColumns(target.columns, new Set(req.columns), req.mapping, req.copies);
   if (!cols.length) throw bad('в списке результатов нет колонок, которые заполняет поиск');
-  const checksProblem = listChecksProblem(req.checks, cols);
+  const checksProblem = listChecksProblem(req.checks, listCheckColumns(cols, copied));
   if (checksProblem === 'age') throw bad('для условия по возрасту в списке результатов нужна колонка даты рождения');
   if (checksProblem === 'column') throw bad('условие фильтра ссылается на колонку, которую поиск не заполняет');
   if (target.rows.length && !req.targetMode) throw bad('список результатов не пуст');
 
   // Строки без значения для отмеченных вариантов и не прошедшие условие в поиск не идут.
-  const { rows, skipped } = planListRows(source.rows, req.filter, variants);
+  const { rows, skipped } = planListRows(source.rows, req.filter, variants, req.copies, target.columns);
   if (!rows.length) throw new ListSearchRefused('LIST_SEARCH_NO_ROWS');
 
   const token = await deps.bot.getApiToken(user.tgId);
   if (!token) throw new ListSearchRefused('NO_API_TOKEN');
 
 
-  const params: Params = { req, sourceTitle: source.title, targetTitle: target.title, cols };
+  const params: Params = { req, sourceTitle: source.title, targetTitle: target.title, cols, copied };
   const progress: Progress = { ...ZERO, total: rows.length, skipped };
   // На связи воркер владельца (или общий) — сайт даёт ему фору; не взял никто — исполнит сам.
   const headStart = appConfig.workers.enabled && appConfig.api.enabled && (await deps.workers.online(user.id, CAPABILITY, WORKER_ONLINE_MS));
@@ -479,7 +489,7 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   }).catch((e: unknown) => {
     throw e instanceof TaskBusy ? busy() : e;
   });
-  console.log(`list-search ${task.id}: в очереди — строк ${rows.length} (пропущено отбором ${skipped}), вариантов ${variants.length}, колонок ${cols.length}${headStart ? '; фора воркеру' : ''}`);
+  console.log(`list-search ${task.id}: в очереди — строк ${rows.length} (пропущено отбором ${skipped}), вариантов ${variants.length}, колонок ${cols.length}${copied.length ? ` + ${copied.length} из исходного` : ''}${headStart ? '; фора воркеру' : ''}`);
   wakeTasks();
   if (headStart) setTimeout(wakeTasks, WORKER_HEAD_START_MS + 500).unref();
   return view(task);

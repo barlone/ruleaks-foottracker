@@ -2,7 +2,7 @@ import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
 import {
   FUZZY_MODE_IDS, GEO_RADIUS_MAX_M, GEO_RADIUS_PATH, SEARCH_KINDS, STEP2_FIELDS, STEP2_KINDS, SearchSectionSchema, TG_MODE_IDS,
-  checkFulltext, checkMask, detectKind, nameQueryProblem, rawSearchPath, geoQuery, findFuzzyMode, findKind, findTgMode, normalizePlateMask, parseTgUser, tgNameProblem, removeSavedValues, restoreSavedValues, searchParams,
+  checkFulltext, checkMask, detectKind, nameQueryProblem, rawSearchPath, geoQuery, findFuzzyMode, findKind, findTgMode, isTgGroupId, normalizePlateMask, parseTgUser, TG_GROUP_ID_PROBLEM, tgNameProblem, removeSavedValues, restoreSavedValues, searchParams,
   AttrPdfRequest, AttrXlsxRequest, TgPdfRequest, type LeakCard, type SearchJob, type SearchSection,
 } from '@ft/shared';
 import { appConfig } from '../config.ts';
@@ -71,7 +71,7 @@ async function token(ctx: Ctx): Promise<string> {
 /** Пользователь Telegram из ID / @ника / телефона — как _parse_identifier и _resolve_tgid_* бота. */
 async function resolveTgUser(ctx: Ctx, tok: string, raw: string): Promise<{ tgid: string; via: string } | { candidates: string[] } | { error: string }> {
   const parsed = parseTgUser(raw);
-  if (!parsed) return { error: 'Укажите Telegram ID, @ник или телефон' };
+  if (!parsed) return { error: isTgGroupId(raw) ? TG_GROUP_ID_PROBLEM : 'Укажите Telegram ID, @ник или телефон' };
   if (parsed.kind === 'tgid') return { tgid: parsed.value, via: 'id' };
   if (parsed.kind === 'nik') {
     const ids = await ctx.deps.gateway.tgIdsByNik(tok, parsed.value);

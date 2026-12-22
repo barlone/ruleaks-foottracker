@@ -189,7 +189,7 @@ async function writePackage(
     const { key: _k, ...job } = s;
     // Незавершённую задачу опрашивать некому — в снимке она «не завершена».
     const done = job.state === 'running' ? { state: 'failed' as const, error: 'Поиск не был завершён на момент экспорта' } : {};
-    conv.searchIds.set(s.key, await deps.searches.importSnapshot(userId, { ...job, result: job.result ?? null, ...done }));
+    conv.searchIds.set(s.key, await deps.searches.importSnapshot(userId, { ...job, startedAt: createdAt(job.startedAt), result: job.result ?? null, ...done }));
   }
 
   // Досье: сначала id всех (на них ссылаются тексты, участники групп, узлы графа), потом содержимое.
@@ -278,7 +278,7 @@ function isoDate(v: string): string | null {
   const t = Date.parse(v);
   return Number.isFinite(t) && t > -62_135_600_000_000 && t < 253_402_300_800_000 ? new Date(t).toISOString() : null;
 }
-/** Время создания записи: нечитаемое — время импорта. */
+/** Время создания записи или запуска поиска: нечитаемое — время импорта. */
 const createdAt = (v: string) => isoDate(v) ?? new Date().toISOString();
 
 /** Перевод из формата файла в объекты базы: ключи файла → id, файлы изображений → data URL. */

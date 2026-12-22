@@ -40,6 +40,7 @@ export function googleErrorText(e: unknown): string {
     case 'AUTH': return 'Google отклонил служебный аккаунт сайта — поиск недоступен, пока администратор не обновит доступ';
     case 'BLOCKED': return 'Google временно ограничил запросы с этого сервера — повторите позже';
     case 'TIMEOUT': return 'Google не ответил вовремя — повторите поиск';
+    case 'GEOCODER': return 'Служба адресов по координатам не ответила — точка найдена, но адреса нет';
     default: return 'Google ответил не так, как ожидалось — возможно, сервис изменился';
   }
 }

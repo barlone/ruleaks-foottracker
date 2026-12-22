@@ -138,6 +138,8 @@ function RelationDialog({
   const types = trpc.relations.types.useQuery(undefined, { enabled: open });
   const [otherId, setOtherId] = useState('');
   const [picked, setPicked] = useState<Picked>(new Map());
+  /** Типы, удалённые из словаря в этом окне: в group (снимок на момент открытия) они ещё есть. */
+  const [removed, setRemoved] = useState<string[]>([]);
   const [newType, setNewType] = useState('');
   const onError = (e: unknown) => toast(errorText(e), 'error');
   const editing = !!group;
@@ -145,6 +147,7 @@ function RelationDialog({
   // При открытии: новая связь — пусто; правка — персона и текущие связи с пояснениями обеих сторон.
   useEffect(() => {
     if (!open) return;
+    setRemoved([]);
     setNewType('');
     setOtherId(group?.other.id ?? '');
     setPicked(new Map(group?.rels.map((r) => [r.typeId, { note: r.note ?? '', otherNote: r.otherNote ?? '' }]) ?? []));
@@ -167,7 +170,10 @@ function RelationDialog({
     onError,
   });
   const removeType = trpc.relations.removeType.useMutation({
-    onSuccess: () => {
+    onSuccess: (_r, { id }) => {
+      // Удалённый тип нельзя оставить отмеченным: сохранение с ним сервер отвергнет.
+      setPicked((prev) => new Map([...prev].filter(([x]) => x !== id)));
+      setRemoved((prev) => [...prev, id]);
       void utils.relations.types.invalidate();
       onDone();
     },
@@ -190,7 +196,7 @@ function RelationDialog({
   const list = [
     ...(types.data ?? []),
     ...(group?.rels ?? []).filter((r) => !types.data?.some((x) => x.id === r.typeId)).map((r) => ({ id: r.typeId, ownerId: '', text: r.typeText })),
-  ];
+  ].filter((x) => !removed.includes(x.id));
   // Предопределённые типы (ownerId = null) переводятся при показе; хранятся и сравниваются по-русски.
   const shownText = (x: { ownerId: string | null; text: string }) => (x.ownerId === null ? t(x.text) : x.text);
   const norm = normalizeRelationText(newType);

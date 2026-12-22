@@ -951,9 +951,14 @@ export function findTgMode(id: string): TgMode | undefined {
   return TG_MODES.find((m) => m.id === id);
 }
 
-/** Как в боте (_parse_identifier): Telegram ID, @ник или телефон (телефон → tgid через raw-поиск). */
+/** ID группы или канала («-100…», «-123…»): без минуса это был бы ID постороннего человека. */
+export const isTgGroupId = (raw: string) => /^[-−–]\s*\d[\d\s]*$/.test(raw.trim());
+export const TG_GROUP_ID_PROBLEM = 'Это ID группы или канала, а нужен ID пользователя';
+
+/** Как в боте (_parse_identifier): Telegram ID, @ник или телефон (телефон → tgid через raw-поиск); ID групп — отказ. */
 export function parseTgUser(raw: string): { kind: 'tgid' | 'nik' | 'phone'; value: string } | null {
   const v = raw.trim();
+  if (isTgGroupId(v)) return null;
   const digits = v.replace(/[\s\-()+]/g, '');
   if (/^(\+7|8)/.test(v.replace(/\s/g, '')) && /^(7|8)\d{10}$/.test(digits)) return { kind: 'phone', value: `7${digits.slice(1)}` };
   if (/^\d{5,15}$/.test(digits)) return { kind: 'tgid', value: digits };

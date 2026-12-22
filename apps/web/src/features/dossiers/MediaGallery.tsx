@@ -14,6 +14,7 @@ import { ConfirmDeleteBtn, Dialog } from '../../components/ui.tsx';
 import { PdfFrame, PdfThumb } from '../../components/PdfPreview.tsx';
 import { t } from '../../lib/i18n.ts';
 import { albumLabel } from './labels.ts';
+import { showOrder, type SaveOrder } from './order.ts';
 
 type Media = Extract<DossierItem, { type: 'media' }>;
 
@@ -27,7 +28,7 @@ export function MediaGallery({
   items: Media[];
   editable: boolean;
   coverUrl: string | null;
-  onReorder: (orderedIds: string[]) => void;
+  onReorder: SaveOrder;
   onRemove: (id: string) => void;
   onCover: (url: string) => void;
   /** Правка подписи, альбома и источника (сама картинка не меняется). */
@@ -49,8 +50,7 @@ export function MediaGallery({
   function onDragEnd(e: DragEndEvent) {
     if (!e.over || e.active.id === e.over.id) return;
     const next = arrayMove(ids, ids.indexOf(String(e.active.id)), ids.indexOf(String(e.over.id)));
-    setOrder(next);
-    onReorder(next);
+    showOrder(next, setOrder, onReorder);
   }
 
   return (

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { ImportError, MAX_IMPORT_BYTES, MAX_TOTAL_BYTES, MAX_UNPACKED } from '../../export/read.ts';
+import { IDLE_MS } from '../../export/uploads.ts';
 import { parsePackage } from '../../export/parse.ts';
 import { applyPackage, previewPackage } from '../../export/import.ts';
 import type { Deps } from '../../ports.ts';
@@ -7,6 +8,8 @@ import { tx, type Db } from './db.ts';
 
 type Receipt = Awaited<ReturnType<typeof applyPackage>>;
 type Upload = { size: number; parts: number; versions: string | null; result: Receipt | null };
+/** Не хватает места — уступают загрузки, к которым не обращались дольше IDLE_MS (export/uploads.ts). */
+const IDLE = `expires_at < clock_timestamp() + interval '30 minutes' - interval '${IDLE_MS / 1000} seconds'`;
 const EXPIRES = "clock_timestamp() + interval '30 minutes'";
 
 /** В БД остаются исходные части FTX и версия плана. Пароль и расшифрованный пакет не сохраняются. */
@@ -30,14 +33,31 @@ export class PgUploads {
       if (row.parts >= 1024) throw new ImportError('IMPORT_BUSY');
       if (row.size + chunk.length > MAX_IMPORT_BYTES) throw new ImportError('FILE_TOO_LARGE');
       const { rows } = await c.query('SELECT coalesce(sum(size),0) AS used FROM import_uploads');
-      if (Number(rows[0].used) + chunk.length > MAX_TOTAL_BYTES - MAX_UNPACKED) throw new ImportError('IMPORT_BUSY');
+      await this.makeRoom(c, id, Number(rows[0].used) + chunk.length - (MAX_TOTAL_BYTES - MAX_UNPACKED));
       await c.query('INSERT INTO import_chunks VALUES ($1,$2,$3)', [id, row.parts, chunk]);
       await c.query(`UPDATE import_uploads SET parts=parts+1, size=size+$2, expires_at=${EXPIRES} WHERE id=$1`, [id, chunk.length]);
       return id;
     });
   }
 
+  /** over — сколько байт не хватает. Строку, которую сейчас завершает импорт, не ждём и не трогаем (SKIP LOCKED). */
+  private async makeRoom(c: Db, keep: string, over: number) {
+    if (over <= 0) return;
+    const idle = await c.query<{ id: string; size: number }>(
+      `SELECT id, size FROM import_uploads WHERE id <> $1 AND size > 0 AND ${IDLE} ORDER BY expires_at FOR UPDATE SKIP LOCKED`, [keep]);
+    const drop: string[] = [];
+    for (const r of idle.rows) {
+      if (over <= 0) break;
+      drop.push(r.id);
+      over -= r.size;
+    }
+    if (over > 0) throw new ImportError('IMPORT_BUSY');
+    await c.query('DELETE FROM import_uploads WHERE id = ANY($1::text[])', [drop]);
+  }
+
   private async load(user: string, id: string) {
+    // Проверка и запись большого файла идут минутами: обращение отмечается сразу, чтобы загрузку не сочли брошенной.
+    await this.db.query(`UPDATE import_uploads SET expires_at=${EXPIRES} WHERE id=$1 AND user_id=$2 AND expires_at > clock_timestamp()`, [id, user]);
     // Один снимок на метаданные и содержимое, даже если в это время начата другая загрузка.
     const { rows } = await this.db.query<Upload & { data: Buffer | null }>(
       `SELECT u.parts, u.versions, u.result, c.data FROM import_uploads u

@@ -434,6 +434,8 @@ export interface GoogleDalReport {
   packages: GoogleDalPackage[];
   /** Сколько активов опрошено и за сколько кругов. */
   scanned: number;
+  /** Сколько из опрошенных не ответили (таймаут, сбой API): их связей в отчёте нет. В прежних отчётах поля нет. */
+  failed?: number;
   rounds: number;
   /** Обход остановлен по пределу числа активов. */
   truncated: boolean;

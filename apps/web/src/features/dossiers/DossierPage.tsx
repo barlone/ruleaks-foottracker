@@ -45,6 +45,7 @@ import { MediaGallery } from './MediaGallery.tsx';
 import { CoverBox } from './PhotosDialog.tsx';
 import { PostsCard } from './PostsCard.tsx';
 import { PHOTO_ALBUM, PLATFORM_LABELS, attrLabelOf, platformLabel } from './labels.ts';
+import { showOrder, type SaveOrder } from './order.ts';
 import { RelationsCard } from './RelationsCard.tsx';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
@@ -126,6 +127,7 @@ export function DossierPage() {
   });
   const removeItem = trpc.dossiers.removeItem.useMutation(onDone);
   const reorder = trpc.dossiers.reorderItems.useMutation(onDone);
+  const saveOrder = (orderedIds: string[]) => reorder.mutateAsync({ id, orderedIds }).then(() => true, () => false);
   const setVisibility = trpc.dossiers.setVisibility.useMutation(onDone);
   const share = trpc.dossiers.share.useMutation(onDone);
   const unshare = trpc.dossiers.unshare.useMutation(onDone);
@@ -323,7 +325,7 @@ export function DossierPage() {
                 items={media}
                 editable={editable}
                 coverUrl={d.coverMediaUrl}
-                onReorder={(ids) => reorder.mutate({ id, orderedIds: ids })}
+                onReorder={saveOrder}
                 onRemove={(itemId) => removeItem.mutate({ id, itemId })}
                 onCover={(url) => update.mutate({ id, version: d.version, patch: { coverMediaUrl: url } })}
                 onEdit={setEditingMedia}
@@ -365,7 +367,7 @@ export function DossierPage() {
               <NotesList
                 notes={items('note')}
                 editable={editable}
-                onReorder={(ids) => reorder.mutate({ id, orderedIds: ids })}
+                onReorder={saveOrder}
                 onSave={(n, markdown) => updateItem.mutateAsync({ id, item: { ...n, markdown }, base: itemStamp(n) }).then(() => undefined)}
                 onCollapse={(n, collapsed) => setView.mutate({ id, itemId: n.id, view: { collapsed } })}
                 onRemove={(itemId) => removeItem.mutate({ id, itemId })}
@@ -383,7 +385,7 @@ export function DossierPage() {
             <AttributesList
               items={items('attribute')}
               editable={editable}
-              onReorder={(ids) => reorder.mutate({ id, orderedIds: ids })}
+              onReorder={saveOrder}
               onEdit={setEditingAttr}
               onRemove={(itemId) => removeItem.mutate({ id, itemId })}
               onColor={(a, color) => setView.mutate({ id, itemId: a.id, view: { color: color ?? null } })}
@@ -495,7 +497,7 @@ export function DossierPage() {
 function AttributesList({ items, editable, onReorder, onEdit, onRemove, onColor, onLink }: {
   items: Of<'attribute'>[];
   editable: boolean;
-  onReorder: (orderedIds: string[]) => void;
+  onReorder: SaveOrder;
   onEdit: (a: Of<'attribute'>) => void;
   onRemove: (itemId: string) => void;
   onColor: (a: Of<'attribute'>, color: string | undefined) => void;
@@ -530,8 +532,7 @@ function AttributesList({ items, editable, onReorder, onEdit, onRemove, onColor,
   function onDragEnd(e: DragEndEvent) {
     if (!e.over || e.active.id === e.over.id) return;
     const next = arrayMove(ids, ids.indexOf(String(e.active.id)), ids.indexOf(String(e.over.id)));
-    setOrder(next);
-    onReorder(next);
+    showOrder(next, setOrder, onReorder);
   }
 
   return (
@@ -731,7 +732,7 @@ function RepeatSearchLink({ section, kind, query, deep }: { section: SearchSecti
 function NotesList({ notes, editable, onReorder, onSave, onCollapse, onRemove }: {
   notes: Of<'note'>[];
   editable: boolean;
-  onReorder: (orderedIds: string[]) => void;
+  onReorder: SaveOrder;
   onSave: (note: Of<'note'>, markdown: string) => Promise<void>;
   /** Запомнить в заметке, что она свёрнута или развёрнута. */
   onCollapse: (note: Of<'note'>, collapsed: boolean) => void;
@@ -748,8 +749,7 @@ function NotesList({ notes, editable, onReorder, onSave, onCollapse, onRemove }:
     setDragging(false);
     if (!e.over || e.active.id === e.over.id) return;
     const next = arrayMove(ids, ids.indexOf(String(e.active.id)), ids.indexOf(String(e.over.id)));
-    setOrder(next);
-    onReorder(next);
+    showOrder(next, setOrder, onReorder);
   }
 
   return (

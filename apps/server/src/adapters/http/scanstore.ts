@@ -16,11 +16,11 @@ const META_CACHE_MAX = 5000;
 class HttpImageStore implements ImageStore {
   constructor(private cfg: Cfg, private what: string, private root: string, private section: string) {}
 
-  protected async get(path: string, headers: Record<string, string> = {}): Promise<Response> {
+  protected async get(path: string, headers: Record<string, string> = {}, signal = AbortSignal.timeout(this.cfg.timeoutMs)): Promise<Response> {
     try {
       return await fetch(this.cfg.url + path, {
         headers: { Authorization: `Bearer ${this.cfg.token}`, ...headers },
-        signal: AbortSignal.timeout(this.cfg.timeoutMs),
+        signal,
         // Go ServeMux отвечает редиректом на «неправильный» путь — это ошибка, а не другой ресурс.
         redirect: 'manual',
       });
@@ -39,16 +39,43 @@ class HttpImageStore implements ImageStore {
   async image(id: string, cond: { ifNoneMatch?: string }): Promise<ScanImage> {
     const headers: Record<string, string> = { Accept: 'image/jpeg' };
     if (cond.ifNoneMatch) headers['If-None-Match'] = cond.ifNoneMatch;
-    const res = await this.get(`${this.root}/${id}`, headers);
+    // Срок — на ответ хранилища и на каждый следующий кусок картинки, а не на всю передачу: большой скан по
+    // медленной связи качается дольше.
+    const ctrl = new AbortController();
+    const wait = () => setTimeout(() => ctrl.abort(new DOMException(`${this.what} молчит`, 'TimeoutError')), this.cfg.timeoutMs);
+    const timer = wait();
+    let res: Response;
+    try {
+      res = await this.get(`${this.root}/${id}`, headers, ctrl.signal);
+    } finally {
+      clearTimeout(timer);
+    }
     if (res.status === 304) return { status: 'not-modified', etag: res.headers.get('etag') };
     if (res.status === 404 || res.status === 422) {
       await res.body?.cancel();
       return { status: 'not-found' };
     }
-    if (!res.ok || !res.body) return this.fail(res);
+    if (!res.ok || !res.body) {
+      const t = wait();
+      return this.fail(res).finally(() => clearTimeout(t));
+    }
+    const reader = res.body.getReader();
     return {
       status: 'ok',
-      body: res.body,
+      // Таймер идёт, только пока ждём хранилище: медленный читатель передачу не обрывает.
+      body: new ReadableStream<Uint8Array>({
+        async pull(c) {
+          const t = wait();
+          try {
+            const { done, value } = await reader.read();
+            if (done) c.close();
+            else c.enqueue(value);
+          } finally {
+            clearTimeout(t);
+          }
+        },
+        cancel: (why) => reader.cancel(why),
+      }, { highWaterMark: 0 }),
       contentType: res.headers.get('content-type') ?? 'image/jpeg',
       length: res.headers.get('content-length'),
       etag: res.headers.get('etag'),

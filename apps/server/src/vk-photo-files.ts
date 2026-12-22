@@ -36,7 +36,7 @@ export function registerVkPhotoFiles(app: FastifyInstance, deps: Deps) {
     // Обрыв посреди картинки — тот же отказ, что и нет ответа.
     const body = await readBytes(res, MAX_BYTES).catch(() => null);
     if (!body) return reply.code(502).send();
-    // Адрес с подписью неизменен, пока жив процесс: браузеру можно хранить картинку.
+    // В кэше браузера картинка не остаётся: по ней видно, кого искали (в самом поиске по VK истории тоже нет).
     return reply
       .header('Content-Type', type)
       .header('Cache-Control', 'private, no-store')

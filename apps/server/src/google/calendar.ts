@@ -30,9 +30,10 @@ export async function publicCalendar(session: GoogleSession, email: string, prof
   const res = await session.webApi('calendar', `${API}/${id}`, ctx);
   const cal = obj(await bodyJson(res, ctx));
   if (cal.error) {
-    // Закрытый календарь — 404 notFound; остальное — сбой, а не «календаря нет».
+    // Закрытый календарь — 404 notFound; остальное — сбой, а не «календаря нет». 403 — отказ в этом календаре, а не
+    // служебному аккаунту: непринятый вход — 401, его разбирает webApi.
     if (res.status === 404) return NONE;
-    throw new GoogleError(res.status === 403 ? 'AUTH' : 'HTTP', `Календарь: HTTP ${res.status} ${String(obj(cal.error).message ?? '')}`);
+    throw new GoogleError('HTTP', `Календарь: HTTP ${res.status} ${String(obj(cal.error).message ?? '')}`);
   }
 
   // get_events, шаблон max_from_beginning — все страницы.

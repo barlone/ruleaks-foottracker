@@ -73,6 +73,7 @@ server {
         location /trpc/ {
             proxy_pass              http://<IP LXC>:8080;
             client_max_body_size    16m;
+            proxy_read_timeout      660s;                   # большой PDF-отчёт; то же значение в nginx LXC
         }
 
         # Архивы страниц (PDF, WACZ — десятки МБ) и подключение Google Диска.

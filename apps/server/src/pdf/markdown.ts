@@ -1,5 +1,6 @@
 import { Marked, type Token, type Tokens } from 'marked';
 import type { Content } from 'pdfmake/interfaces';
+import { codePoint } from '../codePoint.ts';
 import { BARE_URL_TOKENIZER, MARK_CLOSE_RE, MARK_OPEN_RE, highlightPaperColor } from '@ft/shared';
 
 // Markdown (формат всех длинных текстов сайта) → блоки pdfmake. Поддерживается то, что умеет редактор и GFM:
@@ -21,8 +22,8 @@ type Inline = { text: string | Inline[]; bold?: boolean; italics?: boolean; deco
 
 const LINK = '#1a6fb5';
 
-/** В Roboto нет эмодзи — вместо них были бы пустые квадраты. */
-export const clean = (s: string) => s.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}]/gu, '');
+/** В Roboto нет эмодзи — вместо них были бы пустые квадраты. ©, ®, ™ и ‼ Юникод тоже относит к эмодзи, но в Roboto они есть. */
+export const clean = (s: string) => s.replace(/(?![©®™‼])[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}]/gu, '');
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
 
@@ -32,8 +33,7 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
  */
 const decode = (s: string) => s.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]+));/gi, (all, dec?: string, hex?: string, name?: string) => {
   if (name) return ENTITIES[name.toLowerCase()] ?? all;
-  const code = dec ? Number(dec) : parseInt(hex!, 16);
-  return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '\ufffd';
+  return codePoint(dec ? Number(dec) : parseInt(hex!, 16));
 });
 
 function inline(tokens: Token[] | undefined, ctx: MdContext, base: Omit<Inline, 'text'> = {}): Inline[] {
@@ -80,9 +80,14 @@ function inline(tokens: Token[] | undefined, ctx: MdContext, base: Omit<Inline, 
         else out.push(...inline(l.tokens, ctx, style));
         break;
       }
-      case 'image':
-        out.push({ ...style, text: (t as Tokens.Image).text ? `[${clean(decode((t as Tokens.Image).text))}]` : '' });
+      case 'image': {
+        const { href, text } = t as Tokens.Image;
+        const alt = clean(decode(text)).trim();
+        // Картинка по внешней ссылке в отчёт не загружается — вместо неё ссылка, а не пустое место.
+        if (/^https?:/i.test(href)) out.push({ ...style, text: `[${alt || 'изображение по ссылке'}]`, link: decode(href), color: LINK, decoration: 'underline' });
+        else out.push({ ...style, text: alt ? `[${alt}]` : '' });
         break;
+      }
       case 'text': {
         const x = t as Tokens.Text;
         if (x.tokens?.length) out.push(...inline(x.tokens, ctx, style));

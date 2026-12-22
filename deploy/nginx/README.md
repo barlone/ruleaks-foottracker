@@ -26,6 +26,8 @@
    - на уровне `server` — для `/trpc/`, `/geo/`, `/scans/`, `/site-archive/`, `/user-files/`, `/worker/`;
    - **и внутрь каждого `location` со своим `add_header`** (у нас `location /` с `Cache-Control`): nginx не наследует
      `add_header` с уровня выше, если в `location` есть хоть один свой. Это самая частая ошибка — проверить шагом 5.
+   - в `location /assets/` у `Cache-Control` **не должно быть `always`**: иначе ответ 404 во время сборки запоминается на год;
+   - в `location /trpc/` (и в LXC, и на гипервизоре) — `proxy_read_timeout 660s` для больших PDF-отчётов.
 4. `sudo nginx -t && sudo systemctl reload nginx`
 5. Проверка:
    ```bash

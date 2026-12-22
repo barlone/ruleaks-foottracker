@@ -83,7 +83,7 @@ export function pickAttr(job: SearchJob, req: Pick<AttrPdfRequest, 'only' | 'fie
   const rows = job.deep ? liveRows.filter((r) => take(deepField(r.prm), r.val)) : [];
 
   const parts = [
-    only ? `только отмеченные значения (${only.size})` : 'весь результат',
+    only ? `только отмеченные значения (${[...only].filter((k) => !fields || fields.has(k.slice(0, k.indexOf(':')))).length})` : 'весь результат',
     fields ? `атрибуты: ${[...fields].map((f) => (isLeakImageField(f) ? LEAK_IMAGE_LABELS[f] : fieldLabel(f))).join(', ')}` : '',
   ];
   return {

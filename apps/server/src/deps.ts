@@ -7,7 +7,7 @@ import { localGuard, pgGuard, standaloneGuard, standalonePath } from './auth-gua
 import type { AppConfig } from '@ft/config';
 import { tx, type Db } from './adapters/postgres/db.ts';
 import { memoryAtomic } from './adapters/memory/atomic.ts';
-import { alert } from './alerting.ts';
+import { alert, finalAlert } from './alerting.ts';
 import type { Deps, UserAccessRepo, WriteScope } from './ports.ts';
 import { MemoryBotBridge } from './adapters/memory/bot.ts';
 import { MemoryGateway } from './adapters/memory/gateway.ts';
@@ -161,8 +161,9 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
   try {
     const { client } = await openClient(d, 'foottracker-instance');
     release = await projectInstance(client, () => {
-      log('[project-db] Потеряна блокировка экземпляра, сервер остановлен');
-      process.exit(1);
+      const what = 'Сервер остановлен: потеряна связь с БД сайта, а с ней — блокировка экземпляра';
+      log(`[project-db] ${what}`);
+      void finalAlert(what).finally(() => process.exit(1));
     });
     await transientSearches.recover();
     await sweep();

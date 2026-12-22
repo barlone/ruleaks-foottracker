@@ -16,23 +16,43 @@ export function ColorMark({ value, editable, onChange, className }: {
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  // Свой цвет: пока его водят по системной палитре, меняется только образец; записывается он, когда палитру закрыли.
+  const [draft, setDraft] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const applyDraft = useRef(() => {});
+  applyDraft.current = () => {
+    setDraft(null);
+    setOpen(false);
+    if (draft && draft !== value) onChange(draft);
+  };
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+      if (!ref.current?.contains(e.target as Node)) applyDraft.current();
     };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    // onChange у React — это событие input, на каждое движение; закрытие палитры сообщает только родное change.
+    const el = input.current;
+    const onPicked = () => applyDraft.current();
+    el?.addEventListener('change', onPicked);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setDraft(null);
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
+      el?.removeEventListener('change', onPicked);
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
 
   if (!editable && !value) return null;
+  const own = draft ?? (value && !TAG_COLORS.includes(value as (typeof TAG_COLORS)[number]) ? value : undefined);
   const pick = (c: string | undefined) => {
+    setDraft(null);
     setOpen(false);
     if (c !== value) onChange(c);
   };
@@ -42,7 +62,7 @@ export function ColorMark({ value, editable, onChange, className }: {
       <button
         type="button"
         disabled={!editable}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => (open ? applyDraft.current() : setOpen(true))}
         title={editable ? (value ? t('Изменить цвет метки') : t('Пометить цветом')) : undefined}
         // Пустой круг виден только при наведении на строку (как «править» и «удалить») и пока открыта палитра.
         className={clsx(
@@ -69,11 +89,11 @@ export function ColorMark({ value, editable, onChange, className }: {
             title={t('Свой цвет')}
             className={clsx(
               'relative size-6 cursor-pointer rounded-md border border-dashed border-text/40',
-              value && !TAG_COLORS.includes(value as (typeof TAG_COLORS)[number]) && 'ring-2 ring-mint ring-offset-2 ring-offset-panel',
+              own && 'ring-2 ring-mint ring-offset-2 ring-offset-panel',
             )}
-            style={value && !TAG_COLORS.includes(value as (typeof TAG_COLORS)[number]) ? { background: value } : undefined}
+            style={own ? { background: own } : undefined}
           >
-            <input type="color" value={value ?? '#2ee0ac'} onChange={(e) => pick(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" />
+            <input ref={input} type="color" value={draft ?? value ?? '#2ee0ac'} onChange={(e) => setDraft(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" />
           </label>
           <button
             type="button"

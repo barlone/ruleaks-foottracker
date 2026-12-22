@@ -57,16 +57,14 @@ export async function reverseGeocode(baseUrl: string, lat: number, lon: number, 
     res = await fetch(url, { headers: { 'User-Agent': GEOCODER_UA, Accept: 'application/json' }, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.timeoutMs)]) });
   } catch (e) {
     if (ctx.signal.aborted) throw e;
-    const name = (e as Error)?.name;
-    throw new GoogleError(name === 'TimeoutError' ? 'TIMEOUT' : 'HTTP', `Геокодер: ${(e as Error)?.message ?? String(e)}`);
+    throw new GoogleError('GEOCODER', `Геокодер: ${(e as Error)?.message ?? String(e)}`);
   }
-  if (res.status === 429) throw new GoogleError('BLOCKED', 'Геокодер: слишком частые запросы');
-  if (!res.ok) throw new GoogleError('HTTP', `Геокодер: HTTP ${res.status}`);
+  if (!res.ok) throw new GoogleError('GEOCODER', `Геокодер: HTTP ${res.status}`);
   let data: Json;
   try {
     data = obj(await res.json());
   } catch {
-    throw new GoogleError('PARSE', 'Геокодер: ответ не JSON');
+    throw new GoogleError('GEOCODER', 'Геокодер: ответ не JSON');
   }
   const display = text(data.display_name);
   if (data.error || !display) return null;

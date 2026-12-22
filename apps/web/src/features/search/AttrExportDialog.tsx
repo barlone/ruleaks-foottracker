@@ -96,6 +96,9 @@ export function AttrExportDialog({
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filter = useFilter && fields.length ? fields : undefined;
+  // Отмеченные значения, которые оставит фильтр (ключ — «поле:значение», отбор тот же, что на сервере в pickAttr).
+  const taken = filter ? selected.filter((k) => filter.includes(k.slice(0, k.indexOf(':')))).length : selected.length;
+  const nothing = selected.length > 0 && !taken;
   // Картинки не отмечаются: с отметками их в выгрузке нет; фильтр без них их тоже убирает.
   const available = (f: LeakImageField) => format === 'pdf' && images[f] > 0 && !selected.length && (!filter || filter.includes(f));
   const scansAvailable = available('scans');
@@ -107,7 +110,7 @@ export function AttrExportDialog({
   const fileName = (safeName(name.replace(new RegExp(`\\${ext}$`, 'i'), '')) || defaultName(job.section, job.query)) + ext;
 
   const submit = async () => {
-    if (mismatch || pending) return;
+    if (mismatch || pending || nothing) return;
     const pick = {
       jobId: job.id,
       only: selected.length ? selected : undefined,
@@ -157,7 +160,7 @@ export function AttrExportDialog({
         <div className="space-y-2 rounded-lg border border-line-soft bg-bg-soft px-3 py-2.5 text-sm">
           <div>
             {t('В файл войдут:')}{' '}
-            <span className="text-mint">{selected.length ? t('только отмеченные значения ({n})', { n: selected.length }) : t('все найденные значения')}</span>
+            <span className="text-mint">{selected.length ? t('только отмеченные значения ({n})', { n: taken }) : t('все найденные значения')}</span>
           </div>
           {fields.length > 0 && (
             <Check checked={useFilter} onChange={setUseFilter}>
@@ -175,6 +178,7 @@ export function AttrExportDialog({
               </span>
             </Check>
           )}
+          {nothing && <p className="text-xs text-warn">{t('Фильтр не оставил ни одного отмеченного значения — выключите его здесь или измените отметки.')}</p>}
         </div>
 
         {format === 'xlsx' ? (
@@ -245,7 +249,7 @@ export function AttrExportDialog({
 
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>{t('Отмена')}</Button>
-          <Button type="submit" variant="primary" disabled={mismatch || pending}>
+          <Button type="submit" variant="primary" disabled={mismatch || pending || nothing}>
             {pending ? <Spinner className="border-mint-ink/30 border-t-mint-ink" /> : format === 'pdf' ? <FileText size={15} /> : <FileSpreadsheet size={15} />}
             {format === 'pdf' ? t('Сформировать PDF') : t('Сформировать Excel')}
           </Button>

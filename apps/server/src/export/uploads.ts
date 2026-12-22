@@ -17,6 +17,12 @@ const TTL_MS = 30 * 60_000;
 export { MAX_IMPORT_BYTES, MAX_TOTAL_BYTES };
 /** Незавершённых импортов у одного пользователя: новая загрузка вытесняет прежнюю. */
 const PER_USER = 1;
+/**
+ * Брошенная загрузка (окно закрыли, вкладку забыли) хранится до TTL_MS, но место занимает, только пока оно никому не
+ * нужно: не хватает другим — прежде всего уходит то, к чему не обращались IDLE_MS. Вернётся её хозяин —
+ * UPLOAD_EXPIRED, файл загружают заново.
+ */
+export const IDLE_MS = 5 * 60_000;
 /** Забытые загрузки убираются и без обращений к хранилищу. */
 const SWEEP_MS = 60_000;
 
@@ -41,8 +47,24 @@ function sweep() {
 
 setInterval(sweep, SWEEP_MS).unref();
 
+/** Есть ли место ещё под bytes; нет — освобождается за счёт брошенных загрузок, если их хватит. keep — не трогать. */
+function makeRoom(bytes: number, limit: number, keep?: string): boolean {
+  let over = totalBytes() + bytes - limit;
+  if (over <= 0) return true;
+  const drop: string[] = [];
+  for (const [id, u] of [...uploads].sort((a, b) => a[1].touched - b[1].touched)) {
+    if (over <= 0 || Date.now() - u.touched < IDLE_MS) break;
+    if (id === keep || u.busy || !u.size) continue;
+    drop.push(id);
+    over -= u.size;
+  }
+  if (over > 0) return false;
+  for (const id of drop) uploads.delete(id);
+  return true;
+}
+
 // Оставляем место для распаковки хотя бы одной загрузки, даже когда все ждут проверки.
-const canAppend = (bytes: number) => totalBytes() + bytes <= MAX_TOTAL_BYTES - MAX_UNPACKED;
+const canAppend = (bytes: number, keep?: string) => makeRoom(bytes, MAX_TOTAL_BYTES - MAX_UNPACKED, keep);
 const totalBytes = () => [...uploads.values()].reduce((n, u) => n + u.size, 0);
 
 /** Добавить часть файла; без uploadId — начать новую загрузку. */
@@ -57,7 +79,7 @@ export function appendChunk(userId: string, uploadId: string | undefined, chunk:
       uploads.delete(uploadId);
       throw new ImportError('FILE_TOO_LARGE');
     }
-    if (!canAppend(chunk.length)) {
+    if (!canAppend(chunk.length, uploadId)) {
       uploads.delete(uploadId);
       throw new ImportError('IMPORT_BUSY');
     }
@@ -100,7 +122,7 @@ export async function inspectUpload(deps: Deps, userId: string, id: string, pass
   if (u.result) throw new ImportError('UPLOAD_EXPIRED');
   if (u.plan) return u.plan.preview;
   const original = u.size;
-  if (totalBytes() + MAX_UNPACKED > MAX_TOTAL_BYTES) throw new ImportError('IMPORT_BUSY');
+  if (!makeRoom(MAX_UNPACKED, MAX_TOTAL_BYTES, id)) throw new ImportError('IMPORT_BUSY');
   u.busy = true;
   u.size += MAX_UNPACKED;
   try {
@@ -108,7 +130,7 @@ export async function inspectUpload(deps: Deps, userId: string, id: string, pass
     const media = [...pkg.media.values()].reduce((n, m) => n + m.bytes.length, 0);
     // Резерв для строк и объектов JSON, кроме самих бинарных вложений.
     const retained = Math.max(original, media + 3 * (pkg.unpackedBytes - media));
-    if (totalBytes() - u.size + retained > MAX_TOTAL_BYTES) throw new ImportError('IMPORT_BUSY');
+    if (!makeRoom(retained - u.size, MAX_TOTAL_BYTES, id)) throw new ImportError('IMPORT_BUSY');
     u.size = Math.max(u.size, retained);
     const plan = await previewPackage(deps, userId, pkg);
     u.chunks = [];

@@ -159,12 +159,14 @@ export function CommentList({
   paginate?: boolean;
 }) {
   const byId = useMemo(() => new Map(groups.map((g) => [g.grp_id, g])), [groups]);
-  const [group, setGroup] = useState<number | null>(null);
+  const [picked, setGroup] = useState<number | null>(null);
   const counts = useMemo(() => {
     const m = new Map<number, number>();
     for (const c of comments) m.set(c.grp_id, (m.get(c.grp_id) ?? 0) + 1);
     return m;
   }, [comments]);
+  // Комментарии сменились (другая страница многопользовательского списка), и выбранной группы среди них нет — показываются все.
+  const group = picked !== null && counts.has(picked) ? picked : null;
   const sorted = useMemo(() => (paginate ? newestFirst(comments) : comments), [comments, paginate]);
   const [query, setQuery] = useState('');
   // Отложенное значение: набор в поле не ждёт перерисовки сотен сообщений.

@@ -1,6 +1,7 @@
 import { LIST_TEXTLIST, listColumnTitle, listColumnTypeLabel, textListItems, type DataList } from '@ft/shared';
 import { exportFileName } from '../export/build.ts';
 import { APP } from '../pdf/theme.ts';
+import { breather } from '../breathe.ts';
 import { writeXlsx, type XCell, type XSheet, type XStyle } from './xlsx.ts';
 
 // Excel по списку («Списки»). Лист «Список» — таблица как на вкладке «Данные»: колонка списка = колонка листа,
@@ -19,12 +20,8 @@ const S = {
 
 const cell = (v: string, s?: XStyle): XCell => ({ v, s });
 
-/** Ширина колонки по самой длинной строке значений: от 10 до 60 символов. */
-function widthOf(texts: string[]): number {
-  let max = 0;
-  for (const t of texts) for (const line of t.split('\n')) max = Math.max(max, line.length);
-  return Math.min(60, Math.max(10, max + 2));
-}
+/** Самая длинная строка значения. */
+const longest = (text: string) => text.split('\n').reduce((n, line) => Math.max(n, line.length), 0);
 
 export async function listXlsx(list: DataList, req: { timeZone: string }) {
   let tz = 'UTC';
@@ -38,23 +35,28 @@ export async function listXlsx(list: DataList, req: { timeZone: string }) {
   const { columns } = list;
   const titles = columns.map(listColumnTitle);
   const textOf = (type: string, v: string) => (type === LIST_TEXTLIST ? textListItems(v).join('\n') : v);
+  const rows: XSheet['rows'] = [titles.map((title) => cell(title, S.head))];
+  const lengths = titles.map((title) => title.length);
+  // До 100 000 строк: сборка идёт с перерывами (breathe.ts), как и запись листа в xlsx.ts.
+  const breathe = breather();
+  for (const [n, r] of list.rows.entries()) {
+    if (n % 200 === 0) await breathe();
+    rows.push(columns.map((c, i) => {
+      const v = r.cells[c.id] ?? '';
+      if (c.type === 'flag') return v ? cell('да', S.value) : null;
+      // Метка — пустая ячейка с заливкой; значение в хранилище — '#rrggbb'.
+      if (c.type === 'color') return v ? cell('', { fill: v.slice(1).toUpperCase() }) : null;
+      if (!v) return null;
+      const text = textOf(c.type, v);
+      lengths[i] = Math.max(lengths[i]!, longest(text));
+      return cell(text, S.value);
+    }));
+  }
   const data: XSheet = {
     name: 'Список',
-    cols: columns.map((c, i) =>
-      c.type === 'flag' || c.type === 'color' ? Math.max(10, titles[i]!.length + 4) : widthOf([titles[i]!, ...list.rows.map((r) => textOf(c.type, r.cells[c.id] ?? ''))]),
-    ),
-    rows: [
-      titles.map((title) => cell(title, S.head)),
-      ...list.rows.map((r) =>
-        columns.map((c) => {
-          const v = r.cells[c.id] ?? '';
-          if (c.type === 'flag') return v ? cell('да', S.value) : null;
-          // Метка — пустая ячейка с заливкой; значение в хранилище — '#rrggbb'.
-          if (c.type === 'color') return v ? cell('', { fill: v.slice(1).toUpperCase() }) : null;
-          return v ? cell(textOf(c.type, v), S.value) : null;
-        }),
-      ),
-    ],
+    // Ширина колонки — по самой длинной строке значений: от 10 до 60 символов.
+    cols: columns.map((c, i) => (c.type === 'flag' || c.type === 'color' ? Math.max(10, titles[i]!.length + 4) : Math.min(60, Math.max(10, lengths[i]! + 2)))),
+    rows,
     freeze: { rows: 1, cols: 0 },
     autoFilter: columns.length > 0,
   };

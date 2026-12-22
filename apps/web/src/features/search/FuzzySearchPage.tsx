@@ -62,7 +62,7 @@ export function FuzzySearchPage() {
   }
 
   useRunOnMount(
-    () => launch({ section: 'fuzzy', mode: params.mode as FuzzyModeId, value: params.q!, vehicpart: params.vehicpart }),
+    () => launch({ section: 'fuzzy', mode, value: params.q!, vehicpart: params.vehicpart }),
     !!(params.q && params.mode && !params.job),
     !!me.data?.access.active,
   );

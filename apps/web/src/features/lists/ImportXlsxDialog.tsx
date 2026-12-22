@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_CELL, LIST_MAX_COLUMNS, LIST_MAX_ROWS, newId } from '@ft/shared';
 import { ProcessDialog } from '../../components/ProgressDialog.tsx';
@@ -36,6 +36,10 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
   /** null — сопоставление по умолчанию (по заголовкам). */
   const [chosen, setChosen] = useState<ImportTarget[] | null>(null);
 
+  // Большая книга читается долго: закрытое окно чтение прекращает.
+  const reader = useRef<AbortController | null>(null);
+  useEffect(() => () => reader.current?.abort(), []);
+
   const sheet = sheets?.[sheetAt];
   const hasHeader = sheet ? header ?? guessHeader(sheet) : false;
   const cols = useMemo(() => (sheet ? fileColumns(sheet, hasHeader) : []), [sheet, hasHeader]);
@@ -51,11 +55,13 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
     if (!file) return;
     if (file.size > MAX_FILE) return setError(t('Файл больше 30 МБ'));
     setReading(true);
+    const ctrl = (reader.current = new AbortController());
     try {
-      const found = await readXlsx(file);
+      const found = await readXlsx(file, ctrl.signal);
       if (found.length) setSheets(found);
       else setError(t('В книге нет данных'));
     } catch (e) {
+      if (ctrl.signal.aborted) return;
       setError(e instanceof BadXlsx ? t('Файл не читается как книга Excel. Нужен формат .xlsx (старый .xls откройте в Excel и сохраните как .xlsx)') : errorText(e));
     } finally {
       setReading(false);

@@ -10,9 +10,14 @@ import { Ext, None } from './GoogleParts.tsx';
 const via = (leakedBy: string | null) => (leakedBy ? <span className="font-mono text-[11px] text-mute">{t('через {source}', { source: leakedBy })}</span> : <Tag tone="dim">{t('цель')}</Tag>);
 
 export function GoogleDalResult({ report }: { report: GoogleDalReport }) {
-  if (!report.found) return <Empty>{t('Связей не найдено: у цели нет опубликованных Digital Asset Links.')}</Empty>;
+  // Не ответившие запросы — и при пустом итоге: «связей нет» тогда может быть неправдой.
+  const failed = !!report.failed && (
+    <WarnNote>{t('Не ответили {failed} из {scanned} опрошенных активов — их связей в отчёте нет. Повторите поиск позже.', { failed: report.failed, scanned: report.scanned })}</WarnNote>
+  );
+  if (!report.found) return <>{failed}<Empty>{t('Связей не найдено: у цели нет опубликованных Digital Asset Links.')}</Empty></>;
   return (
     <>
+      {failed}
       {report.truncated && (
         <WarnNote>{t('Обход остановлен на пределе: опрошено {scanned} активов за {rounds} кругов — граф связей больше, показана его часть.', { scanned: report.scanned, rounds: report.rounds })}</WarnNote>
       )}

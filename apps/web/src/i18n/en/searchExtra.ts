@@ -158,6 +158,8 @@ const en: Record<string, string> = {
   'через {source}': 'via {source}',
   'цель': 'target',
   'Связей не найдено: у цели нет опубликованных Digital Asset Links.': 'No links found: the target has no published Digital Asset Links.',
+  'Не ответили {failed} из {scanned} опрошенных активов — их связей в отчёте нет. Повторите поиск позже.':
+    '{failed} of {scanned} queried assets did not answer — their links are missing from the report. Repeat the search later.',
   'Обход остановлен на пределе: опрошено {scanned} активов за {rounds} кругов — граф связей больше, показана его часть.':
     'Crawl stopped at the limit: {scanned} assets queried in {rounds} rounds — the link graph is larger, only part of it is shown.',
   'Сайты: {n}': 'Sites: {n}',

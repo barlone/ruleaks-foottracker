@@ -256,8 +256,25 @@ export class Report {
         });
         // PDF в отчёт не встраивается — только перечисляется.
         const docs = list.filter(isPdfMedia).map((m) => clean(m.caption || 'без подписи'));
+        // Файл по внешней ссылке (в том числе с Google Диска) сервер не скачивает, а файла хранилища могло не оказаться на
+        // месте: такие медиа тоже перечисляются — молча пропасть из отчёта они не должны.
+        const absent = list.filter((m) => !isPdfMedia(m) && !this.image(m.url, [160, 150]));
+        const missing: Content[] = absent.length ? [{
+          stack: [
+            { text: 'Не вошли в отчёт — открываются по ссылке или недоступны:', bold: true },
+            ...absent.map((m): Content => {
+              const href = m.embedUrl ?? m.url;
+              const name = clean(m.caption || 'без подписи');
+              return /^https?:/i.test(href) ? { text: [`• ${name} — `, { text: href, link: href, color: '#1a6fb5' }] } : { text: `• ${name}` };
+            }),
+          ],
+          style: 'small',
+          margin: [0, 0, 0, 6],
+        }] : [];
         if (!cells.length) {
-          if (docs.length) out.push(h2(title), { text: [{ text: 'Документы PDF: ', bold: true }, docs.join('; ')], style: 'small' });
+          if (docs.length || missing.length) out.push(h2(title));
+          if (docs.length) out.push({ text: [{ text: 'Документы PDF: ', bold: true }, docs.join('; ')], style: 'small' });
+          out.push(...missing);
           continue;
         }
         const rows: Content[] = [];
@@ -270,6 +287,7 @@ export class Report {
         // неразрывными быть не могут — pdfmake потерял бы весь ряд.
         out.push({ stack: [h2(title), rows[0]!], unbreakable: fits(rows[0]!) }, ...rows.slice(1));
         if (docs.length) out.push({ text: [{ text: 'Документы PDF: ', bold: true }, docs.join('; ')], style: 'small', margin: [0, 0, 0, 6] });
+        out.push(...missing);
       }
     }
 

@@ -102,7 +102,7 @@ export const fuzzySearchRoute = createRoute({
 export const dossiersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/dossiers',
-  validateSearch: z.object({ scope: z.enum(['all', 'mine', 'shared']).optional() }),
+  validateSearch: z.object({ scope: z.enum(['all', 'mine', 'shared']).optional().catch(undefined) }),
   component: DossiersPage,
 });
 
@@ -119,7 +119,7 @@ export const dossierRoute = createRoute({
 export const investigationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/investigations',
-  validateSearch: z.object({ scope: z.enum(['all', 'mine', 'shared', 'public']).optional() }),
+  validateSearch: z.object({ scope: z.enum(['all', 'mine', 'shared', 'public']).optional().catch(undefined) }),
   component: InvestigationsPage,
 });
 
@@ -134,7 +134,7 @@ export const investigationRoute = createRoute({
 export const listsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/lists',
-  validateSearch: z.object({ scope: z.enum(['all', 'mine', 'shared']).optional() }),
+  validateSearch: z.object({ scope: z.enum(['all', 'mine', 'shared']).optional().catch(undefined) }),
   component: ListsPage,
 });
 

@@ -4,7 +4,8 @@ import { connect } from 'node:http2';
 // сообщает о капче и о недействительных cookie), таймаут на запрос, отмена задания и список разрешённых хостов.
 
 // NOTFOUND — gRPC-статус 5 (Requested entity was not found): для поиска игрока это «профиля нет», а не сбой.
-export type GoogleErrorCode = 'AUTH' | 'BLOCKED' | 'TIMEOUT' | 'HTTP' | 'PARSE' | 'NOTFOUND';
+// GEOCODER — сбой службы адресов (Nominatim): это не Google, и к служебному аккаунту он отношения не имеет.
+export type GoogleErrorCode = 'AUTH' | 'BLOCKED' | 'TIMEOUT' | 'HTTP' | 'PARSE' | 'NOTFOUND' | 'GEOCODER';
 
 /** Ошибка запроса к Google. message — подробности для журнала сервера; пользователю показывается текст по code. */
 export class GoogleError extends Error {

@@ -78,6 +78,29 @@ export function countValues(root: unknown, limit: number): number {
   return n;
 }
 
+/**
+ * Убирает символ U+0000 из строк разобранного JSON: PostgreSQL не принимает его ни в text, ни в jsonb, и импорт падал бы
+ * посреди записи. Объект правится на месте; без рекурсии, как countValues.
+ */
+export function stripNul(root: unknown): unknown {
+  if (typeof root === 'string') return root.replaceAll('\0', '');
+  const stack: unknown[] = [root];
+  while (stack.length) {
+    const v = stack.pop() as Record<string, unknown> | null;
+    if (!v || typeof v !== 'object') continue;
+    for (const k of Object.keys(v)) {
+      let x = v[k];
+      if (typeof x === 'string' && x.includes('\0')) x = v[k] = x.replaceAll('\0', '');
+      if (k.includes('\0')) {
+        delete v[k];
+        v[k.replaceAll('\0', '')] = x;
+      }
+      if (x && typeof x === 'object') stack.push(x);
+    }
+  }
+  return root;
+}
+
 const isFile = (e: Entry): e is FileEntry => !e.directory;
 
 const tooLarge = () => new ImportError('FILE_TOO_LARGE', 'распакованный объём больше предела');
@@ -160,14 +183,18 @@ export async function readPackage(bytes: Uint8Array, password: string): Promise<
       const e = byName.get(path);
       if (!e) throw new ImportError('BAD_FILE', `нет ${path}`);
       let value: unknown;
+      let hasNul: boolean;
       try {
-        value = JSON.parse(path === 'meta.info' ? metaText : await textOf(e, pwd));
+        const text = path === 'meta.info' ? metaText : await textOf(e, pwd);
+        value = JSON.parse(text);
+        hasNul = text.includes('\\u0000');
       } catch (err) {
         if (err instanceof ImportError) throw err;
         throw new ImportError('BAD_FILE', `не читается ${path}`);
       }
       values -= countValues(value, values);
       if (values < 0) throw tooLarge();
+      if (hasNul) value = stripNul(value);
       const r = schema.safeParse(value);
       if (!r.success) throw new ImportError('BAD_FILE', `${path}: ${r.error.issues[0]?.message ?? 'неверный формат'}`);
       return r.data;

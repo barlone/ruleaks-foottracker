@@ -1,4 +1,5 @@
-import { TextReader, Uint8ArrayWriter, ZipWriter, configure } from '@zip.js/zip.js';
+import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter, configure } from '@zip.js/zip.js';
+import { breather } from '../breathe.ts';
 
 // Минимальный писатель .xlsx (Office Open XML): листы со строковыми ячейками, стили (шрифт, заливка, верхняя
 // черта, перенос), ширины колонок, закреплённая шапка, автофильтр, объединённые ячейки. Своя реализация вместо
@@ -44,6 +45,8 @@ export interface XSheet {
 
 /** Ячейка больше не вмещает (ограничение Excel). */
 const CELL_MAX = 32_767;
+/** Строк листа между перерывами. */
+const CHUNK = 200;
 
 const esc = (s: string) =>
   s
@@ -125,8 +128,12 @@ class Styles {
   }
 }
 
-function sheetXml(sh: XSheet, styles: Styles): string {
-  const width = Math.max(sh.cols.length, ...sh.rows.map((r) => r.length), 1);
+/** Ширина листа в колонках. Циклом: у Math.max(...) от сотен тысяч строк кончился бы стек. */
+const widthOf = (sh: XSheet) => sh.rows.reduce((w, r) => Math.max(w, r.length), Math.max(sh.cols.length, 1));
+
+/** Лист частями в UTF-8: длинный собирается с перерывами (breathe.ts). */
+async function sheetXml(sh: XSheet, styles: Styles): Promise<Uint8Array> {
+  const width = widthOf(sh);
   const last = `${colName(width - 1)}${Math.max(sh.rows.length, 1)}`;
   const f = sh.freeze && (sh.freeze.rows || sh.freeze.cols) ? sh.freeze : null;
   const pane = f
@@ -136,34 +143,41 @@ function sheetXml(sh: XSheet, styles: Styles): string {
   const cols = sh.cols.length
     ? `<cols>${sh.cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
     : '';
-  const rows = sh.rows
-    .map((row, r) => {
-      const cells = row
-        .map((c, i) => {
-          if (!c) return '';
-          const ref = `${colName(i)}${r + 1}`;
-          const s = styles.id(c.s);
-          const sAttr = s ? ` s="${s}"` : '';
-          if (!c.v) return s ? `<c r="${ref}"${sAttr}/>` : '';
-          return `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${esc(c.v.slice(0, CELL_MAX))}</t></is></c>`;
-        })
-        .join('');
-      return `<row r="${r + 1}">${cells}</row>`;
-    })
-    .join('');
+  const rowXml = (row: (XCell | null)[], r: number) => {
+    const cells = row
+      .map((c, i) => {
+        if (!c) return '';
+        const ref = `${colName(i)}${r + 1}`;
+        const s = styles.id(c.s);
+        const sAttr = s ? ` s="${s}"` : '';
+        if (!c.v) return s ? `<c r="${ref}"${sAttr}/>` : '';
+        return `<c r="${ref}"${sAttr} t="inlineStr"><is><t xml:space="preserve">${esc(c.v.slice(0, CELL_MAX))}</t></is></c>`;
+      })
+      .join('');
+    return `<row r="${r + 1}">${cells}</row>`;
+  };
   const merges = sh.merges?.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '';
-  return (
+  const parts: Buffer[] = [Buffer.from(
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
     `<dimension ref="A1:${last}"/>` +
     `<sheetViews><sheetView workbookViewId="0">${pane}</sheetView></sheetViews>` +
     '<sheetFormatPr defaultRowHeight="15"/>' +
     cols +
-    `<sheetData>${rows}</sheetData>` +
+    '<sheetData>',
+  )];
+  const breathe = breather();
+  for (let i = 0; i < sh.rows.length; i += CHUNK) {
+    parts.push(Buffer.from(sh.rows.slice(i, i + CHUNK).map((row, j) => rowXml(row, i + j)).join('')));
+    await breathe();
+  }
+  parts.push(Buffer.from(
+    '</sheetData>' +
     (sh.autoFilter ? `<autoFilter ref="A1:${last}"/>` : '') +
     merges +
-    '</worksheet>'
-  );
+    '</worksheet>',
+  ));
+  return Buffer.concat(parts);
 }
 
 /** Книга из листов → байты .xlsx. */
@@ -171,16 +185,16 @@ export async function writeXlsx(sheets: XSheet[], meta: { title: string; creator
   const styles = new Styles();
   const used = new Set<string>();
   const named = sheets.map((s) => ({ ...s, name: sheetName(s.name, used) }));
-  const sheetFiles = named.map((s) => sheetXml(s, styles));
-  const width = (s: XSheet) => Math.max(s.cols.length, ...s.rows.map((r) => r.length), 1);
+  const sheetFiles: Uint8Array[] = [];
+  for (const s of named) sheetFiles.push(await sheetXml(s, styles));
   const filters = named
     .map((s, i) => (s.autoFilter
-      ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${esc(s.name)}'!$A$1:$${colName(width(s) - 1)}$${Math.max(s.rows.length, 1)}</definedName>`
+      ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${esc(s.name)}'!$A$1:$${colName(widthOf(s) - 1)}$${Math.max(s.rows.length, 1)}</definedName>`
       : ''))
     .join('');
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
 
-  const files: [string, string][] = [
+  const files: [string, string | Uint8Array][] = [
     [
       '[Content_Types].xml',
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
@@ -226,12 +240,12 @@ export async function writeXlsx(sheets: XSheet[], meta: { title: string; creator
         `<Relationship Id="rId${named.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
         '</Relationships>',
     ],
-    ...sheetFiles.map((xml, i) => [`xl/worksheets/sheet${i + 1}.xml`, xml] as [string, string]),
+    ...sheetFiles.map((xml, i) => [`xl/worksheets/sheet${i + 1}.xml`, xml] as [string, Uint8Array]),
     // Стили — после листов: их набор складывается, пока листы пишутся.
     ['xl/styles.xml', styles.xml()],
   ];
 
   const writer = new ZipWriter(new Uint8ArrayWriter(), { dataDescriptor: false });
-  for (const [path, xml] of files) await writer.add(path, new TextReader(xml));
+  for (const [path, xml] of files) await writer.add(path, new Uint8ArrayReader(typeof xml === 'string' ? Buffer.from(xml) : xml));
   return writer.close();
 }

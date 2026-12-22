@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { AtSign, CalendarDays, Clock, FileText, MessageSquare, Reply, ReplyAll, Send, SmilePlus, TextSearch, UserRound, UserSearch, type LucideIcon } from 'lucide-react';
 import {
-  TG_MODES, checkFulltext, findTgMode, fulltextHighlight, parseTgUser, tgNameProblem,
+  TG_MODES, checkFulltext, findTgMode, fulltextHighlight, isTgGroupId, parseTgUser, TG_GROUP_ID_PROBLEM, tgNameProblem,
   type TgComment, type TgGroup, type TgModeId, type TgMonthActivity, type TgNamesResult, type TgNamesSource, type TgUser, type TgUserMsgs, type TgWeekActivity,
 } from '@ft/shared';
 import { Button, Card, Empty, Input, Spinner, Tag } from '../../components/ui.tsx';
@@ -13,7 +13,7 @@ import { currentLang, locale, t, tn, tx } from '../../lib/i18n.ts';
 import { TgPdfDialog } from './TgPdfDialog.tsx';
 import { AddToDossierDialog, type PendingPost, type PendingValue } from './AddToDossierDialog.tsx';
 import { JobStatus, ModeTabs, ResultBar, SearchLayout } from './common.tsx';
-import { useRunOnMount, useSearchJob } from './job.ts';
+import { useFormOfJob, useRunOnMount, useSearchJob } from './job.ts';
 import { CommentList, MonthActivity, MultiUserList, NamedUserList, WeekActivity } from './TgResults.tsx';
 import { ckey, commentToPost, commentsPeriod } from './tgPosts.ts';
 import { TrackButton } from '../trackings/TrackButton.tsx';
@@ -58,13 +58,12 @@ export function TgSearchPage() {
     onSuccess: () => void utils.search.recent.invalidate({ section: 'tg' }),
   });
   const job = useSearchJob(jobId);
+  const started = useRef<string | null>(null);
   // Открыли поиск из истории — вкладка режима и поле запроса как у него.
-  const shownJob = job.data;
-  useEffect(() => {
-    if (!shownJob) return;
-    if (findTgMode(shownJob.kind)) setMode(shownJob.kind as TgModeId);
-    setValue(shownJob.query);
-  }, [shownJob?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useFormOfJob(job.data, started, (j) => {
+    if (findTgMode(j.kind)) setMode(j.kind as TgModeId);
+    setValue(j.query);
+  });
 
   function run(m: TgModeId = mode, v = value) {
     if (start.isPending || !v.trim()) return; // двойной щелчок по кандидату не начинает два поиска
@@ -72,11 +71,15 @@ export function TgSearchPage() {
     setValue(v);
     void navigate({ search: { mode: m, q: v } });
     start.mutate({ section: 'tg', mode: m, value: v.trim() }, {
-      onSuccess: (j) => void navigate({ search: (prev) => ({ ...prev, job: j.id }), replace: true }),
+      onSuccess: (j) => {
+        started.current = j.id;
+        void navigate({ search: (prev) => ({ ...prev, job: j.id }), replace: true });
+      },
     });
   }
 
-  useRunOnMount(() => run(params.mode as TgModeId, params.q!), !!(params.q && params.mode && !params.job), !!me.data?.access.active);
+  // mode — уже проверенный: неизвестный вид из адреса заменён обычным.
+  useRunOnMount(() => run(mode, params.q!), !!(params.q && params.mode && !params.job), !!me.data?.access.active);
 
   const badName = info.input === 'name' && value.trim() ? tgNameProblem(value) : null;
   const who = info.input === 'user' && value.trim() ? parseTgUser(value) : null;
@@ -152,7 +155,7 @@ export function TgSearchPage() {
               who ? (
                 <Tag>{who.kind === 'tgid' ? 'Telegram ID' : who.kind === 'nik' ? <><AtSign size={11} />{t('ник → ID')}</> : t('телефон → ID')}</Tag>
               ) : (
-                <Tag tone="warn">{t('нужен Telegram ID, @ник или телефон')}</Tag>
+                <Tag tone="warn">{isTgGroupId(value) ? t(TG_GROUP_ID_PROBLEM) : t('нужен Telegram ID, @ник или телефон')}</Tag>
               )
             )}
             {badName && <Tag tone="warn">{t(badName)}</Tag>}

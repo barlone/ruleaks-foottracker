@@ -1,6 +1,6 @@
 import type { DalQuery, GoogleDalPackage, GoogleDalReport, GoogleDalSite } from '@ft/shared';
 import { WEB_HEADERS } from './knowledge.ts';
-import { apiError, bodyJson, gfetch, query, type Ctx } from './net.ts';
+import { apiError, bodyJson, gfetch, GoogleError, query, type Ctx } from './net.ts';
 
 // modules/spiderdal.py + apis/digitalassetslinks.py + helpers/playstore.py: «паук» по Digital Asset Links. Сайты и
 // Android-приложения объявляют связи друг с другом (/.well-known/assetlinks.json); открытый API Google
@@ -51,7 +51,10 @@ async function pool<T>(items: T[], n: number, ctx: Ctx, fn: (item: T, ctx: Ctx) 
   ctx.signal.throwIfAborted();
 }
 
-/** apis/digitalassetslinks.py list_statements. Ошибка API (нет файла связей, неверный ввод) — пустой список, как у GHunt. */
+/**
+ * apis/digitalassetslinks.py list_statements. Ошибка API (нет файла связей, неверный ввод) — пустой список, как у GHunt;
+ * сбой самого API (5xx) и капча бросаются.
+ */
 async function listStatements(a: Asset, ctx: Ctx): Promise<Json[]> {
   const params: Record<string, string> = a.site
     ? { 'source.web.site': a.site }
@@ -60,7 +63,7 @@ async function listStatements(a: Asset, ctx: Ctx): Promise<Json[]> {
   const data = obj(await bodyJson(res, ctx));
   const err = apiError(data, res.status, 'Digital Asset Links');
   if (err) {
-    if (err.code === 'BLOCKED') throw err;
+    if (err.code === 'BLOCKED' || res.status >= 500) throw err;
     return [];
   }
   return arr(data.statements);
@@ -95,6 +98,8 @@ export async function spiderDal(q: DalQuery, query_: string, ctx: Ctx, onPhase: 
   let rounds = 0;
   let scanned = 0;
   let truncated = false;
+  // Активы, о связях которых узнать не удалось (таймаут, сбой API): обход из-за них не бросаем, число — в отчёте.
+  const failures: GoogleError[] = [];
 
   onPhase('crawl');
   while (targets.length) {
@@ -105,7 +110,16 @@ export async function spiderDal(q: DalQuery, query_: string, ctx: Ctx, onPhase: 
     }
     scanned += targets.length;
     await pool(targets, CONCURRENCY, ctx, async (t, ctx) => {
-      const statements = await listStatements(t, ctx);
+      let statements: Json[];
+      try {
+        statements = await listStatements(t, ctx);
+      } catch (e) {
+        // Отмена и капча останавливают всё: дальше отвечать не будут.
+        if (ctx.signal.aborted || !(e instanceof GoogleError) || e.code === 'BLOCKED') throw e;
+        failures.push(e);
+        visited.add(keyOf(t));
+        return;
+      }
       for (const st of statements) {
         const target = obj(st.target);
         const web = text(obj(target.web).site)?.replace(/^\.+|\.+$/g, '');
@@ -133,6 +147,9 @@ export async function spiderDal(q: DalQuery, query_: string, ctx: Ctx, onPhase: 
     }
   }
 
+  // Не ответил ни один запрос — это сбой, а не «связей нет».
+  if (failures.length && failures.length === scanned) throw failures[0]!;
+
   // Пакеты — по имени, с отпечатками; затем проверка в Google Play.
   const byName = new Map<string, GoogleDalPackage>();
   for (const p of pkgs.values()) {
@@ -149,5 +166,5 @@ export async function spiderDal(q: DalQuery, query_: string, ctx: Ctx, onPhase: 
   }
 
   const siteList: GoogleDalSite[] = [...sites.entries()].map(([site, v]) => ({ site, leakedBy: v.leakedBy }));
-  return { mode: 'spiderdal', query: query_, found: siteList.length + packages.length > 0, sites: siteList, packages, scanned, rounds, truncated, demo: false };
+  return { mode: 'spiderdal', query: query_, found: siteList.length + packages.length > 0, sites: siteList, packages, scanned, failed: failures.length, rounds, truncated, demo: false };
 }

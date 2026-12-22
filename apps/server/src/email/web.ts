@@ -1,4 +1,5 @@
 import type { EmailWeb, WebMention } from '@ft/shared';
+import { codePoint } from '../codePoint.ts';
 import { BROWSER_USER_AGENT, readText, statusError, xfetch, type Ctx } from './http.ts';
 
 // Упоминания адреса в вебе — модуль googlesearch MOSINT (v3/pkg/scrape/googlesearch: выдача Google по
@@ -11,8 +12,8 @@ const MAX_HITS = 20;
 function decode(s: string): string {
   return s
     .replace(/<[^>]+>/g, '')
-    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => codePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d: string) => codePoint(Number(d)))
     .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ')
     .trim();

@@ -58,6 +58,7 @@ const en: Record<string, string> = {
   'Изображения загружаются из хранилища': 'Images are being loaded from the storage',
   'Имя файла': 'File name',
   'В файл войдут:': 'The file will contain:',
+  'Фильтр не оставил ни одного отмеченного значения — выключите его здесь или измените отметки.': 'The filter leaves none of the selected values — turn it off here or change the selection.',
   'только отмеченные значения ({n})': 'only the selected values ({n})',
   'все найденные значения': 'all values found',
   'Только атрибуты из фильтра:': 'Only the attributes from the filter:',

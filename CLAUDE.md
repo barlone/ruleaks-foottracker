@@ -63,7 +63,8 @@ unknown keys are logged as warnings.
 by the bot's link; the old name `bot-db` is a startup error, a leftover `[bot-db]` section a warning),
 `none` (solo, no login — every request runs as the single solo user; loopback only) or `password-sha256` (one user,
 `auth.password` checks sha256 against `password-sha256`, fail limit per IP (5/min) and per process (60/min, so rotating
-or spoofed addresses don't help; it also bounds the `fails` map, swept by a timer); the hash is mixed into the cookie-signing
+or spoofed addresses don't help; `auth-guard.ts`: the attempts live in the `auth_guard` table, without `[project-db]` in a
+local SQLite file, so a restart does not reset them); the hash is mixed into the cookie-signing
 secret so a password change ends all sessions, and only the solo user's sessions are accepted). In both solo modes
 `SoloBridge` (`adapters/solo.ts`) replaces the bot: access is always active/unlimited, the API token is `[api] token`,
 `dev-login` is forced off, and `deps.soloUserId` is upserted at startup from `user-tg-id`/`user-name`.
@@ -135,7 +136,7 @@ network error / 5xx / 429 retried (5 s, 30 s), a 4xx not; one key goes out at mo
 arrive as a count; the text is prefixed with `foottracker@<host>` and the time. `finalAlert()` is the last call
 before `process.exit` and waits for the queue (≤ 3 s). Alerted: unhandled tRPC errors (`trpc:<procedure>`), 5xx of the
 other routes, `uncaughtException` / `unhandledRejection` and a failed start (the process then exits), pool errors of
-both databases, the gateway being down / timing out / answering 503 or non-JSON, a broken step-2 search, the scan
+the site DB, losing the instance lock (the session that holds it — the server then exits), the gateway being down / timing out / answering 503 or non-JSON, a broken step-2 search, the scan
 store failing, the Google service account refused (`AUTH`) or blocked (`BLOCKED`). Not alerted: user-level refusals
 (4xx, subscription, bad input) and a normal stop by signal — `tsx watch` restarts would flood the chat. An alert goes
 to Telegram's servers, so it carries the procedure name and the error text only — never the request input, a
@@ -260,7 +261,8 @@ obvious from the schema:
   a PDF (`MEDIA_DATA_URL_RE`). The gallery shows a document tile (`components/PdfPreview.tsx` `PdfThumb`) and opens
   `PdfFrame`: the data URL becomes a `blob:` of type `application/pdf` after a `%PDF-` signature check and goes to an
   iframe (browser viewer) — hence `frame-src blob:` in the nginx CSP. A PDF cannot be the cover, is not in the image
-  lightbox, and the PDF report only lists it by caption.
+  lightbox, and the PDF report only lists it by caption — like every media file it cannot embed (an external URL, a file
+  missing from the storage), under «Не вошли в отчёт».
 - Dossiers/investigations are soft-deleted (`deleted_at`); search history "clear" deletes the rows with their results.
   A search attached to a dossier as a snapshot is `pinned`: it is only hidden (`hidden_at`), its `saved` copy dropped.
   It stays while a live dossier refers to it: removing the item or the dossier calls `releaseSnapshots`
@@ -288,7 +290,9 @@ derived from the user's export password (empty if none) by `export/password.ts`.
 (`d1`, `n1`, `s1`…), tags/relation types as text, data-URL images as `media/` files, Markdown dossier links as `ft:d1`.
 The salt/iterations and the JSON shape are part of the format: changing them means a new `version.vN`, not an edit
 of v1. Dossiers/investigations carry a cross-database `uid` (column, not the PK) written to the file.
-Import (`routers/imports.ts`: `upload` chunks → `inspect` → `commit`; files wait in server memory, `export/uploads.ts`)
+Import (`routers/imports.ts`: `upload` chunks → `inspect` → `commit`; the file waits up to 30 minutes in `import_uploads` / `import_chunks` —
+`adapters/postgres/uploads.ts`, the package is parsed again on commit — or, without `[project-db]`, in server memory, `export/uploads.ts`; when the
+common budget is short, uploads untouched for `IDLE_MS` = 5 min give way)
 matches objects by `uid` among the importer's own live objects and fully overwrites them (`replaceContent` in the
 repos; the dialog lists them first), otherwise creates private copies with that `uid`. tRPC reserves procedure names
 like `apply`/`call`. Details: ARCHITECTURE.md §7.1.
@@ -296,7 +300,7 @@ Overwriting keeps what the file does not carry (`export/merge.ts`): group member
 page archives (the link keeps its id — archive files are bound to it), attribute colours and pairs, collapsed notes,
 links to dossiers outside the file; a new item field that is not exported must be added there. The file is parsed in
 a worker thread (`export/parse.ts`), all its JSON is capped at 32 MiB and 3 million values (`MAX_JSON_*` in `read.ts`,
-the exporter checks the same); a file holds at most `MAX_RECORDS` = 50 000 rows to insert (`countRecords`). Items, facts and
+the exporter checks the same), NUL is removed from its strings (`stripNul`), unreadable dates become the import time; a file holds at most `MAX_RECORDS` = 50 000 rows to insert (`countRecords`). Items, facts and
 hypotheses are written in batches (`inChunks` in `adapters/postgres/db.ts` + `jsonb_to_recordset`), never a query per row.
 
 ### PDF report
@@ -329,7 +333,7 @@ strips emoji instead. Keep messages longer than a page breakable: an `unbreakabl
 Three sections mirror the bot's menu: `attr` (`/search`, `/deepsearch`), `tg` (`/tgsearch`, Telegram comments
 service `/tgcmnts/v1/*`), `fuzzy` (`/regsearch`, glob masks). `routers/search.ts` builds the gateway path/params from
 the `@ft/shared` catalogs, resolves a Telegram user from ID / @nick (`search_ids.bynik`; several IDs → job state
-`choose`) / phone (raw phone search → first `tgids`), and stores each job as a snapshot (`SearchJob`, with per-section
+`choose`; a group / channel ID, i.e. a negative number, is refused — `isTgGroupId`) / phone (raw phone search → first `tgids`), and stores each job as a snapshot (`SearchJob`, with per-section
 history and `clearHistory`). The gateway keeps results only minutes, hence snapshots.
 
 Telegram mode `byname` («Пользователи по имени», `search/tgNames.ts`): the gateway's `search_ids.byname` (API 17, inline,
@@ -527,8 +531,8 @@ registrations, a TypeScript port of three OSINT tools (`apps/server/src/pages/`)
 
 `jobs.ts` runs all checks for a query (nickname sites + e-mail sites) through `concurrency` workers; each `SiteResult`
 carries `by: 'username' | 'email'`, shown in the UI as «по нику» / «по e-mail». Jobs live in server memory (one running
-per user, `MAX_RUNNING` per process → `PAGES_BUSY`, finished jobs live an hour → the section's own «История», nothing in
-the DB). The browser never talks to the sites (CORS); `pages.job` is polled every second while `running` and returns
+per user, `MAX_RUNNING` per process → `PAGES_BUSY`, finished jobs live an hour → the section's own «История»; with
+`[project-db]` the start and the outcome are kept in `transient_searches`, `adapters/postgres/transient-searches.ts`, so a finished job survives a restart and an unfinished one becomes cancelled). The browser never talks to the sites (CORS); `pages.job` is polled every second while `running` and returns
 only `found` until the job ends. `pages.config` is `null` when `[config] pages-search = false`. Verdicts are heuristic
 (a site that answers 200 for any input gives a false «найдено»; WAF pages → «защита от ботов»), and the site lists age —
 refresh them periodically. Found pages go to a dossier's «Соцсети и ссылки» via `AddPagesDialog` (the `by` reaches the
@@ -557,7 +561,8 @@ modules (`GOOGLE_MODES` in `@ft/shared` `google.ts`, with input parsers `parseGa
   the coordinates leave to it). The UI shows the point on the geo-search map and links to a leak search in that radius
   (only when `[config] geo-search` is on).
 - **spiderdal** (`ghunt spiderdal`, `dal.ts`): BFS over Digital Asset Links statements (keyless), site + `www.` variant;
-  unlike GHunt it is capped (`MAX_ASSETS` 150, `MAX_ROUNDS` 8 → `truncated`), then a Google Play HEAD per package
+  unlike GHunt it is capped (`MAX_ASSETS` 150, `MAX_ROUNDS` 8 → `truncated`), an asset that did not answer is
+  only counted (`failed`; all of them — an error, a captcha stops the crawl), then a Google Play HEAD per package
   (404 = private app).
 
 Every part after the fatal first request is a `GoogleSection` (`ok` / `error` / `skipped`), so one failing does not sink
@@ -587,7 +592,7 @@ to «Поиск по Google» (hidden when that section is off).
   current `/a/default-user`, which GHunt's hash does not match).
 - **`net.ts`**: `gfetch` never follows redirects (a redirect to `/sorry` = captcha → `BLOCKED`), enforces an allowlist
   of Google hosts and a per-request timeout; `apiError` maps a Google `{"error": …}` body to a `GoogleError`. Codes
-  (`AUTH`, `BLOCKED`, `TIMEOUT`, `HTTP`, `PARSE`, `NOTFOUND`) map to generic Russian texts for the user
+  (`AUTH`, `BLOCKED`, `TIMEOUT`, `HTTP`, `PARSE`, `NOTFOUND`, `GEOCODER` — Nominatim, not Google; only `AUTH` / `BLOCKED` raise an alert about the service account) map to generic Russian texts for the user
   (`googleErrorText`); `AUTH` at login means an explicit refusal only (`loginError` in `session.ts`) — a 5xx or an empty
   answer is `HTTP`, so a Google outage raises no «new master token» alert. Google's actual answer goes to the server log as `google: …`. The profile-photo URL comes from
   Google's response, so it is fetched through `pages/outbound.ts`.
@@ -596,7 +601,7 @@ to «Поиск по Google» (hidden when that section is off).
   instead validated by its real use — `webApi` retries once on 401, dropping and regenerating cookies. Cookies are
   cached `COOKIE_TTL` (30 min). Play Games search returns gRPC NOT_FOUND (status 5) when the account has no player
   profile — mapped to `NOTFOUND` and treated as «no profile», not an error.
-- **`jobs.ts`**: in-memory jobs like the pages search (an hour of «История», polled every second, shown in
+- **`jobs.ts`**: jobs like the pages search (run in memory, kept in `transient_searches`; an hour of «История», polled every second, shown in
   `ProgressDialog` by step), but strictly sequential (`googleSlot`) with `min-interval-sec` between runs, keyless modes included —
   one account and one server IP, and Google answers bursts with captchas and account locks. One unfinished job per user
   (a new search cancels it — in solo mode everyone is the same user), `MAX_PENDING` per process → `GOOGLE_BUSY`.
@@ -655,7 +660,7 @@ Parts (`EMAIL_PARTS`, each an `EmailSection`: `ok` / `error` / `skipped` with a 
 
 `email/http.ts`: `xfetch` (global fetch, `redirect: 'manual'`, timeout + cancel, fixed hosts only), body size cap,
 `EmailError` codes (`AUTH`, `LIMIT`, `TIMEOUT`, `HTTP`, `PARSE`, `NET`) → generic Russian texts (`emailErrorText`);
-details go to the log as `email: <part> — …`. `email/jobs.ts`: in-memory jobs like pages (one running per user,
+details go to the log as `email: <part> — …`. `email/jobs.ts`: jobs like pages (run in memory, kept in `transient_searches`; one running per user,
 `MAX_RUNNING` → `EMAIL_BUSY`, an hour of «История» with a hit count); the view carries per-part state + note
 («Регистрации на сайтах: 12 из 15») and the report only once finished. Keys never reach the browser —
 `email.config` returns only which parts are available. Verified live only with `info@example.com`; the keyed services
@@ -730,7 +735,7 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   A result body may be 64 MiB (`RESULT_BODY_LIMIT`); outcome `code: 413` = did not fit, not a gateway failure.
   A personal worker (`owner_id`) claims only its owner's tasks, a shared one (`owner_id NULL`) any — so only an admin
   (`users.isAdmin`, or the solo user) pairs or revokes a shared one (`routers/workers.ts`: `config` → null when
-  off, `list`, `pair` → one-time code kept 10 min in memory by `adapters/worker-pairings.ts`, `revoke`).
+  off, `list`, `pair` → one-time code kept 10 min in `worker_pairings`, in memory without `[project-db]`, by `adapters/worker-pairings.ts`, `revoke`).
   Routing: if a worker for the owner was seen within `WORKER_ONLINE_MS` (60 s), the task is queued with
   `site_after = now + 30 s` and the site's own runner (`claim(…, { site: true })`) skips it until then; a released
   task goes back with `site_after = now`. The worker gets the owner's gateway token in `context` and calls the
@@ -956,10 +961,12 @@ text-list column takes the width of the attribute guessed from its title — `gu
 header border (double click fits the content, «Сбросить ширины» returns the defaults) and the widths are remembered
 per list in localStorage `ft.list.widths.<list id>` (`useColumnWidths`) — a per-browser view setting, not list data. `lists.exportXlsx` (authed, read access;
 «Excel» button in the list header) → `xlsx/listBook.ts`: the whole list as a sheet (text cells, flag = «да», colour
-mark = cell fill) plus an «О списке» sheet. Import («Импорт» button, editors only → `ImportXlsxDialog.tsx`) is
+mark = cell fill) plus an «О списке» sheet; long loops of
+the xlsx writer yield to other requests through `breather()` (`breathe.ts`). Import («Импорт» button, editors only → `ImportXlsxDialog.tsx`) is
 browser-only, no new procedures and no library: `xlsxRead.ts` reads the `.xlsx` (own ZIP reader +
 `DecompressionStream('deflate-raw')` + `DOMParser`; shared/inline strings, numbers, dates by cell format, booleans,
-solid cell fills), `importXlsx.ts` maps file columns to list columns (`defaultTargets` by header = column title, a
+solid cell fills; sheets and shared strings are unpacked and parsed in 1 MiB portions with pauses — `elements` — under
+book-wide limits on bytes and rows, so an inflated file cannot hang the tab), `importXlsx.ts` maps file columns to list columns (`defaultTargets` by header = column title, a
 list without columns gets new columns typed by header/content; `planImport`), the dialog lets the user pick per file
 column an existing column, a new column of a type, or skip; then `saveColumns` (new columns) + `addRows` in chunks
 of 1000 inside `useProcess`. Rows are only appended; an exported file imports back without manual mapping.

@@ -160,7 +160,8 @@ export function errorText(e: unknown): string {
     const known = MESSAGES[e.message];
     return known ? t(known) : tx(e.message);
   }
-  if (e instanceof Error) return tx(e.message);
+  // Код бывает и в обычной ошибке — её создаёт сама страница (конфликт версий в редакторе графа).
+  if (e instanceof Error) return MESSAGES[e.message] ? t(MESSAGES[e.message]!) : tx(e.message);
   return String(e);
 }
 

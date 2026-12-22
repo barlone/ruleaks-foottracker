@@ -56,6 +56,7 @@ const en: Record<string, string> = {
 
   // apps/server/src/routers/search.ts
   'Укажите Telegram ID, @ник или телефон': 'Enter a Telegram ID, @nickname or phone number',
+  'Это ID группы или канала, а нужен ID пользователя': 'This is a group or channel ID; a user ID is needed',
   'Пользователь @{nick} не найден': 'User @{nick} not found',
   'Не удалось найти пользователя Telegram с таким номером телефона': 'No Telegram user found with this phone number',
   'тел. {phone}': 'phone {phone}',
@@ -100,6 +101,7 @@ const en: Record<string, string> = {
   'Внутренняя ошибка поиска по Google': 'Internal Google search error',
   'Google отклонил служебный аккаунт сайта — поиск недоступен, пока администратор не обновит доступ':
     'Google rejected the site’s service account — search is unavailable until the administrator renews access',
+  'Служба адресов по координатам не ответила — точка найдена, но адреса нет': 'The address-by-coordinates service did not answer — the point is found, but there is no address',
   'Google временно ограничил запросы с этого сервера — повторите позже': 'Google is temporarily limiting requests from this server — try again later',
   'Google не ответил вовремя — повторите поиск': 'Google did not respond in time — run the search again',
   'Google ответил не так, как ожидалось — возможно, сервис изменился': 'Google answered unexpectedly — the service may have changed',

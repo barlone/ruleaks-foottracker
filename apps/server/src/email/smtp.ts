@@ -235,14 +235,18 @@ const fixed = (verdict: MailboxVerdict, reason: MailboxReason): EmailMailbox =>
 export async function checkMailbox(email: string, domain: string, dns: EmailDns, opts: SmtpOptions): Promise<EmailMailbox> {
   if (!dns.exists) return fixed('missing', 'no-domain');
   if (dns.nullMx) return fixed('missing', 'null-mx');
-  // Без MX почта идёт на адрес самого домена (RFC 5321 §5.1).
-  const hosts = dns.mx.length ? [...dns.mx].sort((a, b) => a.priority - b.priority).slice(0, 2).map((m) => m.host) : dns.a.length ? [domain] : [];
+  // Без MX почта идёт на адрес самого домена, IPv4 или IPv6 (RFC 5321 §5.1).
+  const hosts = dns.mx.length ? [...dns.mx].sort((a, b) => a.priority - b.priority).slice(0, 2).map((m) => m.host) : dns.a.length || dns.aaaa.length ? [domain] : [];
   if (!hosts.length) return fixed('missing', 'no-mx');
   // Имя и адрес — из разобранного parseEmail; на всякий случай не пускаем в команду ничего, что её разорвёт.
   if (/[\s<>]/.test(email) || /[\s<>]/.test(opts.helo) || /[\s<>]/.test(opts.from)) throw new Error('недопустимые символы в адресе или настройках SMTP');
 
   const resolver = new Resolver({ timeout: Math.min(opts.timeoutMs, 5000), tries: 2 });
-  const resolve = opts.resolve ?? ((h: string) => resolver.resolve4(h).catch(() => [] as string[]));
+  // IPv6 — только когда IPv4 у сервера нет: у нашего сервера его может не быть вовсе.
+  const resolve = opts.resolve ?? (async (h: string) => {
+    const v4 = await resolver.resolve4(h).catch(() => [] as string[]);
+    return v4.length || opts.signal.aborted ? v4 : resolver.resolve6(h).catch(() => [] as string[]);
+  });
   let last: EmailMailbox = { ...fixed('unknown', 'no-connect'), mx: hosts[0]! };
 
   for (const host of hosts) {

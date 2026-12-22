@@ -1,11 +1,14 @@
-import { marked, type Token, type Tokens } from 'marked';
+import { Marked, type Token, type Tokens } from 'marked';
 import type { Content } from 'pdfmake/interfaces';
-import { MARK_CLOSE_RE, MARK_OPEN_RE, highlightPaperColor } from '@ft/shared';
+import { BARE_URL_TOKENIZER, MARK_CLOSE_RE, MARK_OPEN_RE, highlightPaperColor } from '@ft/shared';
 
 // Markdown (формат всех длинных текстов сайта) → блоки pdfmake. Поддерживается то, что умеет редактор и GFM:
 // заголовки, абзацы, списки, цитаты, код, таблицы, линии, жирный/курсив/зачёркнутый, ссылки, изображения,
 // выделение цветом (<mark data-color="…">, см. @ft/shared highlight.ts).
 // Ссылка [@Имя](/dossiers/<id>) ведёт к разделу этого досье в отчёте, если он есть, иначе остаётся текстом.
+
+// Голый адрес с «_» на конце — целиком ссылка (@ft/shared bareUrl.ts).
+const marked = new Marked({ gfm: true, breaks: true, tokenizer: BARE_URL_TOKENIZER });
 
 export interface MdContext {
   /** Внутренняя ссылка сайта → id раздела отчёта (linkToDestination) или null. */
@@ -177,5 +180,5 @@ function blocks(tokens: Token[], ctx: MdContext): Content[] {
 
 export function markdownToPdf(md: string, ctx: MdContext): Content[] {
   if (!md.trim()) return [];
-  return blocks(marked.lexer(md, { gfm: true, breaks: true }), ctx);
+  return blocks(marked.lexer(md), ctx);
 }

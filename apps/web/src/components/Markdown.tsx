@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link } from '@tanstack/react-router';
 import clsx from 'clsx';
-import { MARK_CLOSE_RE, MARK_OPEN_RE, highlightKey } from '@ft/shared';
+import { MARK_CLOSE_RE, MARK_OPEN_RE, highlightKey, urlUnderscores } from '@ft/shared';
 import { PlainEditor } from './PlainEditor.tsx';
 import { Spinner, WarnNote } from './ui.tsx';
 import { t } from '../lib/i18n.ts';
@@ -15,7 +15,10 @@ import type { MarkdownEditorProps } from './MarkdownEditor.tsx';
 
 // Выделение цветом хранится как <mark data-color="yellow">…</mark> (@ft/shared highlight.ts).
 
-interface MdNode { type: string; value?: string; children?: MdNode[]; data?: Record<string, unknown> }
+interface MdNode {
+  type: string; value?: string; url?: string; children?: MdNode[]; data?: Record<string, unknown>;
+  position?: { start: { offset?: number }; end: { offset?: number } };
+}
 
 /**
  * remark-плагин показа: пара html-узлов <mark …> … </mark> внутри одного абзаца становится элементом mark.
@@ -46,6 +49,26 @@ function remarkHighlight() {
   return (tree: unknown) => walk(tree as MdNode);
 }
 
+/** remark-плагин показа: «_» на конце голого адреса возвращаются в ссылку (@ft/shared bareUrl.ts). */
+function remarkBareUrl() {
+  const walk = (node: MdNode) => {
+    node.children?.forEach((link, i, all) => {
+      walk(link);
+      const text = link.type === 'link' && link.children?.length === 1 ? link.children[0]! : null;
+      const next = all[i + 1];
+      if (!text || text.type !== 'text' || !text.value || text.value !== link.url || next?.type !== 'text') return;
+      // Голый адрес занимает в тексте ровно свою длину; [адрес](адрес) — длиннее, его не трогаем.
+      if ((link.position?.end.offset ?? 0) - (link.position?.start.offset ?? 0) !== text.value.length) return;
+      const lost = urlUnderscores(next.value ?? '');
+      if (!lost) return;
+      link.url += lost;
+      text.value += lost;
+      next.value = next.value!.slice(lost.length);
+    });
+  };
+  return (tree: unknown) => walk(tree as MdNode);
+}
+
 /** Под открытым редактором: текст тем временем изменил кто-то другой. Показывает, что сохранение заменит. */
 export function ChangedNote({ current }: { current: string }) {
   return (
@@ -64,7 +87,7 @@ export function MarkdownView({ source, className }: { source: string; className?
   return (
     <div className={clsx('md', className)}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkHighlight]}
+        remarkPlugins={[remarkGfm, remarkBareUrl, remarkHighlight]}
         components={{
           a: ({ href, children }) =>
             href?.startsWith('/') ? (

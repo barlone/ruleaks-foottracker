@@ -116,6 +116,7 @@ const en: Record<string, string> = {
   'Шаблонов пока нет. Настройте колонки и нажмите «Сохранить как шаблон».': 'No templates yet. Set up the columns and press “Save as template”.',
   '{n} ячейка обрезана до {max} знаков.|{n} ячейки обрезаны до {max} знаков.|{n} ячеек обрезано до {max} знаков.': '{n} cell was cut to {max} characters.|{n} cells were cut to {max} characters.',
   '{n} ячейка длиннее {max} знаков — лишнее будет отброшено|{n} ячейки длиннее {max} знаков — лишнее будет отброшено|{n} ячеек длиннее {max} знаков — лишнее будет отброшено': '{n} cell is longer than {max} characters — the excess will be dropped|{n} cells are longer than {max} characters — the excess will be dropped',
+  'Структура изменена, но не сохранена': 'The structure has unsaved changes',
 };
 
 export default en;

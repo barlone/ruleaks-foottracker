@@ -15,19 +15,27 @@ import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { attrGlyph } from '../../lib/attrGlyphs.ts';
 import { useRowQueue } from './rowQueue.ts';
 import { StructureTemplateButtons } from './StructureTemplates.tsx';
-import { columnTitle, columnTypeLabel, type ListData } from './lists.ts';
+import { columnTitle, columnTypeLabel, draftColumns, draftDirty, type ListData, type ListDraft } from './lists.ts';
 
 // Вкладка «Структура»: колонки списка — название, тип, порядок. Правки копятся в черновике и уходят на сервер
-// одной кнопкой: удаление колонки и смена типа на флаг / метку (или с них) стирают её значения.
+// одной кнопкой: удаление колонки и смена типа на флаг / метку (или с них) стирают её значения. Черновик хранит
+// страница списка (ListPage): переход на «Данные» и обратно его не теряет.
 
-export function StructureTab({ list, editable, onOpenData }: { list: ListData; editable: boolean; onOpenData: () => void }) {
+export function StructureTab({ list, editable, draft: saved, onDraft, onOpenData }: {
+  list: ListData;
+  editable: boolean;
+  draft: ListDraft | null;
+  onDraft: (d: ListDraft | null) => void;
+  onOpenData: () => void;
+}) {
   const utils = trpc.useUtils();
   const queue = useRowQueue(list.id);
-  const [draft, setDraft] = useState<ListColumn[] | null>(null);
+  const draft = saved && draftColumns(saved, list.columns);
+  const setDraft = (columns: ListColumn[] | null) => onDraft(columns && { columns, known: list.columns.map((c) => c.id) });
   /** Только что добавленная колонка: фокус — в её название. */
   const [focusId, setFocusId] = useState<string | null>(null);
   const columns = draft ?? list.columns;
-  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(list.columns);
+  const dirty = draftDirty(saved, list.columns);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const save = trpc.lists.saveColumns.useMutation({

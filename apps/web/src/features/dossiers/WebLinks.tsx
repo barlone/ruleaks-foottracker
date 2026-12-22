@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Archive, Camera, ExternalLink, Globe, Pencil, Plus, ScanEye, X } from 'lucide-react';
 import { DOSSIER_MEDIA_MAX_BYTES, MEDIA_FILE_MAX_BYTES, dossierMediaBytes, fmtBytes, isArchiveActive, type DossierItem } from '@ft/shared';
 import { Button, Card, ConfirmDeleteBtn, Dialog, Empty, Field, FilePicker, Input, Spinner } from '../../components/ui.tsx';
@@ -82,12 +82,21 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
     onSuccess: (job) => {
       setPreviewFor(null);
       setPreviewId(job.id);
+      // Сразу в список, а загрузка, начатая раньше, отменяется: нет задания в списке — значит, его нет и на сервере.
+      void utils.siteArchive.list.cancel({ dossierId });
+      utils.siteArchive.list.setData({ dossierId }, (l) => [job, ...(l ?? []).filter((j) => j.id !== job.id)]);
       void refresh();
     },
     onError: (e) => toast(errorText(e), 'error'),
   });
   const previewing = previewId ? jobs.find((j) => j.id === previewId) ?? null : null;
+  // Задания живут в памяти сервера: после его перезапуска ждать нечего — сказать об этом и вернуть кнопки.
+  const jobLost = () => toast(codeText('ARCHIVE_JOB_LOST'), 'error');
   useEffect(() => {
+    if (previewId && !previewing) {
+      setPreviewId(null);
+      jobLost();
+    }
     if (!previewing || isArchiveActive(previewing.state)) return;
     setPreviewId(null);
     if (previewing.state === 'done') {
@@ -100,15 +109,21 @@ export function WebLinksCard({ dossierId, links, items, editable, archive, watch
       dismiss.mutate({ id: previewing.id });
     }
     // playerLink и dismiss — мутации react-query, стабильны по смыслу
-  }, [previewing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [previewId, previewing]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Наблюдаемое задание закончилось — окно ожидания сменяется итогом.
+  // Наблюдаемое задание закончилось — окно ожидания сменяется итогом. Пропало из списка, в котором уже было, — потеряно.
+  const seen = useRef<string | null>(null);
   useEffect(() => {
+    if (watched) seen.current = watched.id;
+    else if (watching && seen.current === watching) {
+      onWatch(null);
+      jobLost();
+    }
     if (watched && !isArchiveActive(watched.state)) {
       onWatch(null);
       setResultId(watched.id);
     }
-  }, [watched, onWatch]);
+  }, [watching, watched, onWatch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Архив сохранён — в досье появилась запись (LinkArchive): перечитать досье и занятое место на сервере.
   const savedKey = jobs.filter((j) => j.drive.status === 'saved').map((j) => j.id).join(',');

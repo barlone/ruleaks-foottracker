@@ -140,6 +140,8 @@ export class MemorySearches implements SearchRepo {
       .slice(0, limit)
       .map(strip);
   }
+  /** Закрепления здесь нет: очистка истории удаляет всё, скрытые снимки импорта тоже. */
+  async release() {}
   async clear(userId: string, section: SearchSection) {
     let n = 0;
     for (const [id, s] of this.map) {

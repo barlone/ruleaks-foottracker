@@ -17,7 +17,7 @@ import { DataTab } from './DataTab.tsx';
 import { ImportXlsxDialog } from './ImportXlsxDialog.tsx';
 import { useListQuery, useRowQueue } from './rowQueue.ts';
 import { StructureTab } from './StructureTab.tsx';
-import type { ListData } from './lists.ts';
+import { draftDirty, type ListData, type ListDraft } from './lists.ts';
 
 // Страница списка: шапка, как у расследования (доступ, название, теги, описание), и вкладки
 // «Структура» (колонки и их типы) и «Данные» (таблица).
@@ -62,6 +62,8 @@ export function ListPage() {
   /** base — описание на момент открытия редактора: изменилось — перед сохранением предупреждаем. */
   const [editDesc, setEditDesc] = useState<{ text: string; base: string } | null>(null);
   const [showDesc, setShowDesc] = useState(false);
+  /** Несохранённая структура (StructureTab): живёт здесь, чтобы переключение вкладок её не теряло. */
+  const [draft, setDraft] = useState<ListDraft | null>(null);
 
   if (q.isLoading) return <div className="grid h-64 place-items-center"><Spinner /></div>;
   if (q.error || !q.data) return <div className="p-6"><Empty>{errorText(q.error)}</Empty></div>;
@@ -160,13 +162,16 @@ export function ListPage() {
             >
               <Icon size={15} /> {t(label)}
               <span className="font-mono text-[10px] text-mute">{tabId === 'structure' ? list.columns.length : list.rows.length}</span>
+              {tabId === 'structure' && editable && draftDirty(draft, list.columns) && (
+                <span title={t('Структура изменена, но не сохранена')} className="size-1.5 rounded-full bg-warn" />
+              )}
             </button>
           ))}
         </nav>
       </header>
 
       <div className="min-h-0 flex-1">
-        {tab === 'structure' && <StructureTab list={list} editable={editable} onOpenData={() => void navigate({ search: { tab: 'data' } })} />}
+        {tab === 'structure' && <StructureTab list={list} editable={editable} draft={draft} onDraft={setDraft} onOpenData={() => void navigate({ search: { tab: 'data' } })} />}
         {tab === 'data' && <DataTab list={list} editable={editable} onOpenStructure={() => void navigate({ search: { tab: 'structure' } })} />}
       </div>
 

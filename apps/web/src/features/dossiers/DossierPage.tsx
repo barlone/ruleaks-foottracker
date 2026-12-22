@@ -35,7 +35,8 @@ import { PdfThumb } from '../../components/PdfPreview.tsx';
 import { bigMediaText, useBigMedia } from './bigMedia.ts';
 import { clipboardImage, imageDataUrl, pastedImage } from '../../lib/shotImage.ts';
 import { trpc, type RouterInputs } from '../../lib/trpc.ts';
-import { errorText } from '../../lib/errors.ts';
+import { errorCode, errorText } from '../../lib/errors.ts';
+import { linkUrl } from '../../lib/linkUrl.ts';
 import { fmtDate, fmtBytes } from '../../lib/format.ts';
 import { guessPlatform } from '../../lib/platform.ts';
 import { t, tx } from '../../lib/i18n.ts';
@@ -145,9 +146,39 @@ export function DossierPage() {
   const startArchive = trpc.siteArchive.start.useMutation();
   const [watchingArchive, setWatchingArchive] = useState<string | null>(null);
 
+  /** Досье, созданное для этой группы, но ещё не включённое в неё: повтор включает его, а не заводит второе такое же. */
+  const newMember = useRef<{ id: string; title: string } | null>(null);
+
   if (q.isLoading) return <div className="grid h-64 place-items-center"><Spinner /></div>;
   if (q.error || !q.data) return <div className="p-6"><Empty>{errorText(q.error)}</Empty></div>;
   const d = q.data;
+  // Новая персона сразу включается в группу; переход в неё — с возвратом в эту группу.
+  const createMember = async (title: string) => {
+    if (newMember.current?.title !== title) {
+      newMember.current = { id: (await createDossier.mutateAsync({ kind: 'person', title, summaryMd: '' })).id, title };
+    }
+    const created = newMember.current!.id;
+    try {
+      for (let attempt = 1, group: Pick<typeof d, 'version' | 'memberIds'> = d; !group.memberIds.includes(created); attempt++) {
+        try {
+          await utils.client.dossiers.update.mutate({ id, version: group.version, patch: { memberIds: [...group.memberIds, created] } });
+          break;
+        } catch (e) {
+          // Группу тем временем изменили — включаем в неё по свежей версии, чужая правка остаётся.
+          if (errorCode(e) !== 'VERSION_CONFLICT' || attempt >= 3) throw e;
+          group = await utils.client.dossiers.get.query({ id });
+        }
+      }
+    } catch (e) {
+      void utils.dossiers.invalidate();
+      // Созданного досье уже нет (удалили в другой вкладке) — следующая попытка заведёт новое.
+      if (errorCode(e) === 'BAD_MEMBERS') newMember.current = null;
+      throw new Error(t('Досье «{title}» создано, но в группу не включено ({why}). Нажмите «Создать» ещё раз, чтобы включить его', { title, why: errorText(e) }));
+    }
+    newMember.current = null;
+    void utils.dossiers.invalidate();
+    void navigate({ to: '/dossiers/$id', params: { id: created }, search: { from: id } });
+  };
   const editable = d.role !== 'viewer' && !!me.data?.access.active;
   const items = <T extends DossierItem['type']>(t: T) => d.items.filter((i): i is Of<T> => i.type === t);
   // archive — форматы архива новой ссылки: после сохранения ставится задание и открывается окно ожидания.
@@ -271,12 +302,7 @@ export function DossierPage() {
                 editable={editable}
                 selfId={d.id}
                 onChange={(memberIds) => update.mutate({ id, version: d.version, patch: { memberIds } })}
-                onCreate={async (title) => {
-                  // Новая персона сразу включается в группу; переход в неё — с возвратом в эту группу.
-                  const created = await createDossier.mutateAsync({ kind: 'person', title, summaryMd: '' });
-                  await update.mutateAsync({ id, version: d.version, patch: { memberIds: [...d.memberIds, created.id] } });
-                  void navigate({ to: '/dossiers/$id', params: { id: created.id }, search: { from: id } });
-                }}
+                onCreate={createMember}
               />
             </Card>
           )}
@@ -1268,7 +1294,7 @@ function EditLinkForm({ link, existing, onSave }: { link: Of<'link'>; existing: 
   const [source, setSource] = useState<SourceDraft>({ ...rest, ref: rest.ref ?? '' });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const url = value.trim() ? (/^https?:\/\//.test(value.trim()) ? value.trim() : `https://${value.trim()}`) : '';
+  const url = linkUrl(value);
   // Сам правящийся элемент дубликатом не считается — иначе любая правка подписи упёрлась бы в предупреждение.
   const duplicate = url ? findDuplicate(existing.filter((i) => i.id !== link.id), { type: 'link', url }) : undefined;
 
@@ -1357,7 +1383,7 @@ function AddItemForm({ dossierId, kind, existing, archive, drive, onAdd }: { dos
   // Предупреждение сразу при вводе; окончательно дубликат не пропустит сервер (досье мог изменить другой пользователь).
   const duplicate = kind === 'attribute'
     ? findDuplicate(existing, { type: 'attribute', key, label: attrLabel, value })
-    : (kind === 'link' || kind === 'weblink') && value.trim() ? findDuplicate(existing, { type: 'link', url: value }) : undefined;
+    : (kind === 'link' || kind === 'weblink') && value.trim() ? findDuplicate(existing, { type: 'link', url: linkUrl(value) }) : undefined;
 
   // Повторное нажатие «Добавить», пока идёт запрос, завело бы второй такой же элемент (заметку, пост).
   const [adding, setAdding] = useState(false);
@@ -1370,17 +1396,17 @@ function AddItemForm({ dossierId, kind, existing, archive, drive, onAdd }: { dos
       if (kind === 'attribute') {
         await onAdd({ type: 'attribute', key, label: attrLabel, value, source: src });
       } else if (kind === 'link') {
-        const url = /^https?:\/\//.test(value) ? value : `https://${value}`;
+        const url = linkUrl(value);
         await onAdd({ type: 'link', url, title: title || undefined, platform: guessPlatform(url), source: src });
       } else if (kind === 'weblink') {
-        const url = /^https?:\/\//.test(value) ? value : `https://${value}`;
+        const url = linkUrl(value);
         await onAdd({ type: 'link', kind: 'web', url, title: title || undefined, platform: 'web', source: src }, archive ? {
           formats: archiveFormats, channel: archiveChannel, target: archiveTarget.value,
           workerId: archiveTarget.value === 'worker' ? archiveTarget.workerId ?? undefined : undefined,
         } : undefined);
       } else if (kind === 'media') {
         // Ссылка Диска хранится как миниатюра (картинка, кадр видео) и, для видео, адрес плеера.
-        const url = driveId ? driveImageUrl(driveId) : value;
+        const url = driveId ? driveImageUrl(driveId) : value.trim();
         // Видео и PDF с Диска открываются его плеером; встроенный PDF — просмотрщиком браузера.
         const embedUrl = driveId && mediaKind !== 'image' ? drivePreviewUrl(driveId) : undefined;
         const format = isPdfUrl(value) || (driveId && mediaKind === 'pdf') ? ('pdf' as const) : undefined;

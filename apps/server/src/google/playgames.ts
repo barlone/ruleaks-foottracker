@@ -1,6 +1,6 @@
 import type { GooglePlayer } from '@ft/shared';
 import { androidUserAgent, PLAYGAMES_APP, PLAYGATEWAY_EXT, WEB_HEADERS } from './knowledge.ts';
-import { bodyJson, gfetch, GoogleError, grpcUnary, query, type Ctx } from './net.ts';
+import { apiError, bodyJson, gfetch, GoogleError, grpcUnary, query, type Ctx } from './net.ts';
 import { all, dig, field, str } from './proto.ts';
 import type { GoogleSession } from './session.ts';
 
@@ -67,13 +67,17 @@ async function searchPlayer(session: GoogleSession, text_: string, ctx: Ctx): Pr
     .filter((c) => c.id);
 }
 
-async function gamesApi(session: GoogleSession, ctx: Ctx, path: string, params: Record<string, string | boolean> = {}, method: 'GET' | 'POST' = 'GET'): Promise<Json> {
+export async function gamesApi(session: GoogleSession, ctx: Ctx, path: string, params: Record<string, string | boolean> = {}, method: 'GET' | 'POST' = 'GET'): Promise<Json> {
   const q = query(params);
   return withToken(session, ctx, async (token) => {
     const res = await gfetch(`${GAMES_API}/${path}${q ? `?${q}` : ''}`, { method, headers: { ...WEB_HEADERS, Authorization: `OAuth ${token}` } }, ctx);
     const data = obj(await bodyJson(res, ctx));
-    if (res.status === 401) throw new GoogleError('AUTH', `Play Игры: HTTP 401 ${String(obj(data.error).message ?? '')}`);
-    return data;
+    const err = apiError(data, res.status, 'Play Игры');
+    if (!err) return data;
+    // Нет такого профиля или списка — пустой ответ, а не сбой.
+    if (err.code === 'NOTFOUND') return {};
+    // 403 — отказ этого API (лимит, доступ приложения), а не негодный мастер-токен: AUTH — только на 401.
+    throw err.code === 'AUTH' && res.status !== 401 ? new GoogleError('HTTP', err.message) : err;
   });
 }
 

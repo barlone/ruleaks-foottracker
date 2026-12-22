@@ -207,6 +207,8 @@ async function writePackage(
     conv.investigationId = m.investigation?.id
       ?? (await deps.investigations.create({ ownerId: userId, title: inv.title, descriptionMd: '', uid: inv.uid })).id;
   }
+  /** Снимки поиска из прежнего содержимого перезаписанных досье. */
+  const snapshots: string[] = [];
   for (const d of pkg.dossiers) {
     const dossierId = conv.dossierIds.get(d.key)!;
     const { tags, ...fromFile } = conv.dossier(d);
@@ -216,6 +218,7 @@ async function writePackage(
       const previous = await deps.dossiers.get(dossierId);
       const merged = previous && keepDossier(previous, fromFile, d, inFile);
       if (merged) converted = merged.content;
+      snapshots.push(...previous?.items.flatMap((i) => (i.type === 'snapshot' ? [i.searchId] : [])) ?? []);
       const ids = previous?.items.flatMap((i) => {
         if (merged?.kept.has(i.id)) return [];
         if (i.type === 'link') return (i.archives ?? []).flatMap((a) => a.files.flatMap((f) => f.storeId ?? []));
@@ -230,6 +233,7 @@ async function writePackage(
     await deps.dossiers.replaceContent(dossierId, { ...content, tagIds: await tagIds(tags) }, userId);
     for (const [n, f] of files) await deps.archiveStore.adopt(f.id, userId, content.items[n]!.id, dossierId);
   }
+  if (snapshots.length) await deps.searches.release(snapshots);
 
   // Связи между персонами файла: у перезаписанных досье прежние заменяются файловыми.
   for (const r of m.relations) await deps.relations.remove(r.id);

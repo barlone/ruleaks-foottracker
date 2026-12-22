@@ -45,6 +45,8 @@ const OVERSCAN = 12;
 
 type Cell = { row: string; col: string };
 
+const cutText = (n: number) => tn(n, '{n} ячейка обрезана до {max} знаков.|{n} ячейки обрезаны до {max} знаков.|{n} ячеек обрезано до {max} знаков.', { max: LIST_MAX_CELL });
+
 /** Щелчок / клавиша пришли из поля ввода (правка ячейки, свой цвет метки), а не из самой таблицы. */
 const inField = (el: EventTarget) => ['INPUT', 'TEXTAREA'].includes((el as HTMLElement).tagName);
 
@@ -144,7 +146,10 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     if (!e) return;
     editRef.current = null;
     setEdit(null);
-    if (normalizeListCell(typeOf(e.col), e.value) !== valueOf(e)) ops.setCells([{ rowId: e.row, columnId: e.col, value: e.value }]);
+    // На сервер — уже приведённое значение: длиннее предела он отказал бы, и пропала бы вся правка.
+    const value = normalizeListCell(typeOf(e.col), e.value);
+    if (value !== valueOf(e)) ops.setCells([{ rowId: e.row, columnId: e.col, value }]);
+    if (listCellCut(typeOf(e.col), e.value)) toast(cutText(1), 'error');
   };
   const cancel = () => {
     editRef.current = null;
@@ -207,7 +212,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     // Новые строки встают в конец списка; при включённом поиске по таблице их может быть не видно.
     const hidden = fresh.length && query.trim() ? ` ${tn(fresh.length, '{n} новая строка — в конце списка, поиск по таблице может её скрывать.|{n} новые строки — в конце списка, поиск по таблице может их скрывать.|{n} новых строк — в конце списка, поиск по таблице может их скрывать.')}` : '';
     const note = (cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '')
-      + (long ? ` ${tn(long, '{n} ячейка обрезана до {max} знаков.|{n} ячейки обрезаны до {max} знаков.|{n} ячеек обрезано до {max} знаков.', { max: LIST_MAX_CELL })}` : '') + hidden;
+      + (long ? ` ${cutText(long)}` : '') + hidden;
     toast(tn(table.length, 'Вставлена {n} строка|Вставлены {n} строки|Вставлено {n} строк') + note);
   };
 

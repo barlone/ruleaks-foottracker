@@ -1,11 +1,12 @@
 import type { LeakImageField, SearchJob, SearchSection } from '@ft/shared';
 import { isUuid } from '@ft/shared';
 import type { SearchJobInternals, SearchRepo } from '../../ports.ts';
-import { json, type Db } from './db.ts';
+import { json, tx, type Db, type Tx } from './db.ts';
 
 // История поиска и снимки ответов шлюза (таблица search_jobs).
-// «Очистить историю» скрывает записи (hidden_at), а не удаляет: снимки, прикреплённые к досье (pinned), нужны дальше.
-// Сохранённые для редактирования данные (saved — правленая копия result) при очистке удаляются.
+// «Очистить историю» удаляет записи; снимки, прикреплённые к досье (pinned), только скрывает (hidden_at): они нужны
+// дальше. Сохранённые для редактирования данные (saved — правленая копия result) при очистке удаляются.
+// Снимок держится, пока на него ссылается хотя бы одно неудалённое досье; убрали последнее — releaseSnapshots.
 
 interface Row {
   id: string;
@@ -45,8 +46,37 @@ const toJob = (r: Row): SearchJob => ({
   ...(r.has_saved ? { saved: true } : {}),
 });
 
+/** Снимки, на которые ссылаются неудалённые досье, из числа $1 (uuid[]). */
+const IN_DOSSIERS = `SELECT lower(i.data->>'searchId') FROM dossier_items i JOIN dossiers d ON d.id = i.dossier_id AND d.deleted_at IS NULL
+  WHERE i.type = 'snapshot' AND lower(i.data->>'searchId') = ANY($1::uuid[]::text[])`;
+
+/**
+ * Снимки поиска, которые могли стать не нужны досье (элемент или досье удалили, импорт перезаписал). Ни одно досье на
+ * снимок больше не ссылается — уже убранный из истории удаляется вместе с ответом шлюза, видимый в ней становится
+ * обычным поиском. Сначала блокировка, потом проверка ссылок отдельным запросом: досье, в которое снимок добавляют
+ * в это же время, закрепляет его той же строкой (insertItems).
+ */
+export async function releaseSnapshots(c: Tx, ids: readonly (string | null | undefined)[]): Promise<void> {
+  const list = [...new Set(ids.filter((id): id is string => !!id && isUuid(id)))].map((id) => id.toLowerCase());
+  if (!list.length) return;
+  await c.query('SELECT id FROM search_jobs WHERE id = ANY($1::uuid[]) AND pinned ORDER BY id FOR UPDATE', [list]);
+  await c.query(
+    `WITH unused AS (
+       SELECT id FROM search_jobs WHERE id = ANY($1::uuid[]) AND pinned AND id::text NOT IN (${IN_DOSSIERS})
+     ), gone AS (
+       DELETE FROM search_jobs WHERE id IN (SELECT id FROM unused) AND hidden_at IS NOT NULL
+     )
+     UPDATE search_jobs SET pinned = false WHERE id IN (SELECT id FROM unused) AND hidden_at IS NULL`,
+    [list],
+  );
+}
+
 export class PgSearches implements SearchRepo {
   constructor(private db: Db) {}
+
+  async release(ids: string[]) {
+    await tx(this.db, (c) => releaseSnapshots(c, ids));
+  }
 
   async create(job: Omit<SearchJob, 'id'> & SearchJobInternals) {
     const finished = job.state === 'done' || job.state === 'failed';
@@ -151,17 +181,22 @@ export class PgSearches implements SearchRepo {
 
   async clear(userId: string, section: SearchSection) {
     // Запрос и найденное удаляются из базы, а не прячутся. Остаются только снимки, прикреплённые к досье: на них
-    // ссылается досье, из истории они лишь скрываются. Заодно уходит то, что прежние очистки только скрыли.
-    const r = await this.db.query<{ n: number }>(
-      `WITH gone AS (
-         DELETE FROM search_jobs WHERE user_id = $1 AND section = $2 AND NOT pinned RETURNING hidden_at
-       ), kept AS (
-         UPDATE search_jobs SET hidden_at = now(), saved = NULL
-         WHERE user_id = $1 AND section = $2 AND pinned AND hidden_at IS NULL RETURNING id
-       )
-       SELECT ((SELECT count(*) FROM gone WHERE hidden_at IS NULL) + (SELECT count(*) FROM kept))::int AS n`,
-      [userId, section],
-    );
-    return r.rows[0]!.n;
+    // ссылается досье, из истории они лишь скрываются. Заодно уходит то, что прежние очистки только скрыли, и снимки
+    // досье, которых больше нет.
+    return tx(this.db, async (c) => {
+      const pinned = await c.query<{ id: string }>('SELECT id FROM search_jobs WHERE user_id = $1 AND section = $2 AND pinned', [userId, section]);
+      await releaseSnapshots(c, pinned.rows.map((x) => x.id));
+      const r = await c.query<{ n: number }>(
+        `WITH gone AS (
+           DELETE FROM search_jobs WHERE user_id = $1 AND section = $2 AND NOT pinned RETURNING hidden_at
+         ), kept AS (
+           UPDATE search_jobs SET hidden_at = now(), saved = NULL
+           WHERE user_id = $1 AND section = $2 AND pinned AND hidden_at IS NULL RETURNING id
+         )
+         SELECT ((SELECT count(*) FROM gone WHERE hidden_at IS NULL) + (SELECT count(*) FROM kept))::int AS n`,
+        [userId, section],
+      );
+      return r.rows[0]!.n;
+    });
   }
 }

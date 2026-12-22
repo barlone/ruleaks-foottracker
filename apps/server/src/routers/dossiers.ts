@@ -138,22 +138,39 @@ async function checkServerMedia<T extends DossierItem>(deps: Deps, d: Dossier, i
  * Связанная пара атрибутов: родитель — атрибут того же досье, не подчинённый сам, типы — из ATTR_PAIRS
  * (ФИО + дата рождения, паспорт + прочее); у подчинённого нет своих детей.
  */
-function checkAttrParent(d: Dossier, item: DossierItem, selfId?: string) {
-  if (item.type !== 'attribute' || !item.parentId) return;
+function parentFits(d: Dossier, item: DossierItem): boolean {
+  if (item.type !== 'attribute' || !item.parentId) return true;
   const parent = d.items.find((i) => i.id === item.parentId);
-  const bad = !parent || parent.type !== 'attribute' || parent.parentId || parent.id === selfId
-    || !pairAllowed(parent.key, item.key)
-    || d.items.some((i) => i.type === 'attribute' && i.parentId === selfId);
-  if (bad) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_PARENT' });
+  return parent?.type === 'attribute' && !parent.parentId && parent.id !== item.id && pairAllowed(parent.key, item.key)
+    && !d.items.some((i) => i.type === 'attribute' && i.parentId === item.id);
+}
+
+function checkAttrParent(d: Dossier, item: DossierItem) {
+  if (!parentFits(d, item)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_PARENT' });
+}
+
+/**
+ * Правка атрибута и его пара. Сменили тип — прежняя связь теряет смысл: и своя, и у подчинённых, которым новый
+ * тип не подходит (detach — записать их без родителя). Отказ — только если просят новую негодную связь:
+ * сохранённую раньше негодную пару нельзя было бы поправить вообще.
+ */
+function relink(d: Dossier, item: DossierItem, before: DossierItem): { item: DossierItem; detach: DossierItem[] } {
+  if (item.type !== 'attribute') return { item, detach: [] };
+  const detach = d.items.flatMap((i) => (i.type === 'attribute' && i.parentId === item.id && !pairAllowed(item.key, i.key) ? [{ ...i, parentId: undefined }] : []));
+  const next = detach.length ? { ...d, items: d.items.map((i) => detach.find((x) => x.id === i.id) ?? i) } : d;
+  if (parentFits(next, item)) return { item, detach };
+  if (before.type === 'attribute' && before.parentId === item.parentId) return { item: { ...item, parentId: undefined }, detach };
+  throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_PARENT' });
 }
 
 /** Снимок для проверки прав, лимитов и дубликатов должен совпасть с заблокированной версией. */
-export async function saveItems(deps: Deps, d: Dossier, actor: string, items: DossierItem[], before?: DossierItem) {
+export async function saveItems(deps: Deps, d: Dossier, actor: string, items: DossierItem[], before?: DossierItem, detach: DossierItem[] = []) {
   const result = await deps.atomic({ kind: 'item', id: d.id }, async (tx) => {
     const current = await tx.dossiers.get(d.id);
     if (!current || !can(actor, 'edit', current)) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
     if (current.version !== d.version) throw new VersionConflict(current.version);
     const media = await checkServerMedia(tx, current, items);
+    for (const i of detach) await tx.dossiers.updateItem(d.id, i);
     const saved = before ? await tx.dossiers.updateItem(d.id, media.items[0]!) : await tx.dossiers.addItems(d.id, media.items, actor);
     for (const a of media.attach) await tx.archiveStore.attach(a.fileId, a.itemId, d.id);
     const old = before?.type === 'media' ? serverMediaRef(before.url) : null;
@@ -289,12 +306,11 @@ export const dossiersRouter = router({
       throw new Conflict('DUPLICATE_ITEM');
     }
     // Вид и место правят отдельно (setItemView, reorderItems): в открытой давно форме они могли устареть.
-    const item = input.base === undefined ? input.item : { ...input.item, ...viewOf(before), position: before.position } as DossierItem;
+    const { item, detach } = relink(d, input.base === undefined ? input.item : { ...input.item, ...viewOf(before), position: before.position } as DossierItem, before);
     checkMediaLimits(d, [item], item.id);
-    checkAttrParent(d, item, item.id);
     // Архивы ссылки остаются те, что записал сервер.
     const linked = item.type === 'link' ? { ...withoutArchives(item), archives: before.type !== 'link' ? undefined : before.url === item.url ? before.archives : archivesOf(before.archives, before.url) } : item;
-    return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, [linked], before));
+    return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, [linked], before, detach));
   })),
 
   /**
@@ -314,9 +330,8 @@ export const dossiersRouter = router({
       const before = d.items.find((i) => i.id === itemId);
       if (!before || before.type !== ('collapsed' in view ? 'note' : 'attribute')) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_ID' });
       const patch = Object.fromEntries(Object.entries(view).map(([k, v]) => [k, v || undefined]));
-      const item = { ...before, ...patch } as DossierItem;
-      checkAttrParent(d, item, item.id);
-      return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, [item], before));
+      const { item, detach } = relink(d, { ...before, ...patch } as DossierItem, before);
+      return withRole(ctx, await saveItems(ctx.deps, d, ctx.user.id, [item], before, detach));
     })),
 
   removeItem: activeProcedure.input(z.object({ id: z.string(), itemId: z.string() })).mutation(async ({ ctx, input }) => {

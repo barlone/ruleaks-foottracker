@@ -500,6 +500,7 @@ const en: Record<string, string> = {
   'Удалить архив (файлы удаляются из папки воркера)': 'Delete the archive (the files are deleted from the worker folder)',
   'В папке воркера нет места для архива: освободите диск или поднимите предел «Архивы сайта — не больше» в настройках воркера': 'There is no room for the archive in the worker folder: free up disk space or raise the “Site archives — at most” limit in the worker settings',
   'PDF из этого файла не сделать: служба печатает WACZ не больше {max}': 'No PDF can be made from this file: the service prints WACZ files of at most {max}',
+  'Досье «{title}» создано, но в группу не включено ({why}). Нажмите «Создать» ещё раз, чтобы включить его': 'Dossier “{title}” was created but not added to the group ({why}). Press “Create” again to add it',
 };
 
 export default en;

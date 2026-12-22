@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { EditorContent, Mark, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { Markdown } from '@tiptap/markdown';
+import { Markdown, MarkdownManager } from '@tiptap/markdown';
 import Placeholder from '@tiptap/extension-placeholder';
 import Mention from '@tiptap/extension-mention';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
 import type { SuggestionKeyDownProps, SuggestionProps } from '@tiptap/suggestion';
 import clsx from 'clsx';
 import { Bold, Code, Heading2, Highlighter, Italic, List, ListChecks, ListOrdered, Quote, Strikethrough, X } from 'lucide-react';
-import { HIGHLIGHT_COLORS, HIGHLIGHT_DEFAULT, MARK_SPAN_RE, highlightKey, type HighlightKey } from '@ft/shared';
+import { BARE_URL_TOKENIZER, HIGHLIGHT_COLORS, HIGHLIGHT_DEFAULT, MARK_SPAN_RE, highlightKey, type HighlightKey } from '@ft/shared';
 import { trpc } from '../lib/trpc.ts';
 import { t } from '../lib/i18n.ts';
 import { MdImage, MdTable, losesText } from './mdRaw.ts';
@@ -16,6 +16,9 @@ import { PlainEditor } from './PlainEditor.tsx';
 
 // Редактор Markdown на TipTap. Сам файл нигде не импортируется напрямую: его подгружает обёртка MarkdownEditor
 // из Markdown.tsx — так TipTap не попадает в стартовый файл сайта.
+
+// Голый адрес с «_» на конце — целиком ссылка (@ft/shared bareUrl.ts). Разборщик marked у всех редакторов один и тот же.
+new MarkdownManager().instance.use({ tokenizer: BARE_URL_TOKENIZER });
 
 /** Марка TipTap: в редакторе — <mark data-color>, в Markdown — тот же тег; внутри остаётся обычная разметка. */
 const Highlight = Mark.create({

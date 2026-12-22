@@ -263,6 +263,11 @@ obvious from the schema:
   lightbox, and the PDF report only lists it by caption.
 - Dossiers/investigations are soft-deleted (`deleted_at`); search history "clear" deletes the rows with their results.
   A search attached to a dossier as a snapshot is `pinned`: it is only hidden (`hidden_at`), its `saved` copy dropped.
+  It stays while a live dossier refers to it: removing the item or the dossier calls `releaseSnapshots`
+  (`adapters/postgres/searches.ts`) — an unused hidden snapshot is deleted, a visible one becomes an ordinary search;
+  an import calls `searches.release` once at its end; «clear» also removes unused ones left from before.
+- `json()` in `adapters/postgres/db.ts` is the only way to a jsonb param: it also drops NUL and replaces lone surrogates,
+  which PostgreSQL refuses together with the whole value (they come in foreign answers).
 - Repos that write `created_by`/`granted_by` take an `actorId` argument (memory adapters ignore it).
 - Tags: `tag_texts` (shared, uppercase) → `tags` (per-user dictionary entry: text + color) → `dossier_tags` /
   `investigation_tags`. Objects carry `Tag[]` on read and take `patch.tagIds` on update; `checkTagIds`
@@ -937,7 +942,8 @@ are `ON CONFLICT DO NOTHING`, so a repeated request adds nothing), otherwise `ad
 restart, each user gets a fictional demo list on first access). The port takes `tagIds` like dossiers. Up to
 `LIST_MAX_ROWS` = 100 000 rows; `lists.get` still returns the whole list (no row paging — ~24 MB JSON at the limit).
 Web: `features/lists/` — `ListsPage` (like the investigations
-list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a button, warns about erased values; structure templates —
+list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a button, warns about erased values; the draft
+lives in `ListPage`, so switching tabs keeps it, a dot on the tab marks it, and columns added to the list meanwhile join it — `draftColumns`; structure templates —
 `StructureTemplates.tsx`: personal sets of column titles and types in `settings.listTemplates`, no table, ≤ 50;
 `applyListTemplate` in `@ft/shared` puts one into the draft, replacing the structure or adding the missing columns — a
 column with the same shown title and type keeps its id, hence its data),
@@ -1113,7 +1119,8 @@ is gone.
   via `reorderItems`; the importance order applies until the user reorders). Linked pairs: the chain button in the
   action row enters «link mode» — the other rows turn into bordered buttons, clicking one makes it the parent
   (`AttributeItem.parentId`, one level, checked by `checkAttrParent` in `routers/dossiers.ts` → `BAD_REQUEST
-  BAD_PARENT`; `removeItem` unlinks the children of a removed parent), the X / Esc cancels. Only the pairs in
+  BAD_PARENT`; `removeItem` unlinks the children of a removed parent; a type change that breaks the pair unlinks it on
+  either side — `relink`, which also drops a stored broken link instead of refusing the edit), the X / Esc cancels. Only the pairs in
   `ATTR_PAIRS` (`attrTypes.ts`: names + bdays, pasps + infos) can be linked. Children are shown right under the
   parent, indented, with a chain icon that unlinks, plus a pair line (`PairActions`): copy «parent child» and, for
   names + bdays, a name search. `color` and `parentId` are UI-only: not exported, not in PDF.
@@ -1210,6 +1217,10 @@ is gone.
   chunk, which eager pages with a create dialog would otherwise drag in. `MarkdownView` stays eager.
   If the chunk fails to load (a tab opened before a deploy asks for the old hashed file name, nginx answers 404), the
   wrapper falls back to `PlainEditor` — a textarea over the same Markdown with a note — instead of crashing the dialog.
+- A bare URL ending in `_` (`https://t.me/ivan_`): GFM cuts the underscores off, i.e. links to another person. The rule that
+  keeps them is `@ft/shared` `bareUrl.ts`, used in three places: the editor (marked tokenizer), `MarkdownView`
+  (`remarkBareUrl`) and `pdf/markdown.ts` (its own `Marked` instance — `marked.lexer(md, options)` ignores `marked.use`).
+- An address typed into a link field goes through `linkUrl` (`lib/linkUrl.ts`: trimmed, `https://` when there is no scheme).
 - TipTap silently drops Markdown it has no node for. `components/mdRaw.ts` has the nodes for tables (editable Markdown
   lines) and images (a chip; the file is not loaded); anything else lost on parsing (`losesText` compares the words of
   the text before and after) switches that editor to `PlainEditor`. A new extension must keep the text intact.

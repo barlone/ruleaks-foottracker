@@ -3,6 +3,7 @@ import type { Dossier, DossierItem, DossierSummary, Share, Tag } from '@ft/share
 import { DOSSIERS_SHOWN, isUuid } from '@ft/shared';
 import type { DossierAttr, DossierContent, DossierHead, DossierPatch, DossierRepo, ListFilter, Scope, UidMatch } from '../../ports.ts';
 import { inChunks, json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, mustUuid, newObjectId, notFound, reads, tx, type Db, type Tx } from './db.ts';
+import { releaseSnapshots } from './searches.ts';
 
 // Досье в PostgreSQL: dossiers + dossier_items (тело элемента — jsonb data по типу), dossier_members,
 // dossier_shares, media. Удаление мягкое (deleted_at).
@@ -322,10 +323,12 @@ export class PgDossiers implements DossierRepo {
     await tx(this.db, async (c) => {
       await lockAndBump(c, 'dossiers', id);
       if (!isUuid(itemId)) return;
-      const r = await c.query<{ media_id: string | null }>(
-        `DELETE FROM dossier_items WHERE id = $1 AND dossier_id = $2 RETURNING media_id`,
+      const r = await c.query<{ media_id: string | null; search_id: string | null }>(
+        `DELETE FROM dossier_items WHERE id = $1 AND dossier_id = $2
+         RETURNING media_id, CASE WHEN type = 'snapshot' THEN data->>'searchId' END AS search_id`,
         [itemId, id],
       );
+      await releaseSnapshots(c, [r.rows[0]?.search_id]);
       // Удалили изображение-обложку — обложки больше нет (если та же картинка не осталась другим элементом).
       const mediaId = r.rows[0]?.media_id;
       if (mediaId) {
@@ -373,6 +376,11 @@ export class PgDossiers implements DossierRepo {
 
   async remove(id: string) {
     if (!isUuid(id)) return;
-    await this.db.query(`UPDATE dossiers SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL`, [id]);
+    await tx(this.db, async (c) => {
+      const r = await c.query(`UPDATE dossiers SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL`, [id]);
+      if (!r.rowCount) return;
+      const used = await c.query<{ id: string }>(`SELECT data->>'searchId' AS id FROM dossier_items WHERE dossier_id = $1 AND type = 'snapshot'`, [id]);
+      await releaseSnapshots(c, used.rows.map((x) => x.id));
+    });
   }
 }

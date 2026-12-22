@@ -126,6 +126,19 @@ export function useColumnWidths(listId: string) {
 const ROWS_CHUNK = 2000;
 const CELLS_CHUNK = 20_000;
 
+/** Черновик структуры: колонки и id тех, что были в списке, когда его правили. */
+export interface ListDraft { columns: ListColumn[]; known: string[] }
+
+/** Колонки черновика; добавленные в список уже после него (импорт, другой редактор) — в конец, иначе сохранение стёрло бы их. */
+export function draftColumns(d: ListDraft, current: ListColumn[]): ListColumn[] {
+  const known = new Set([...d.known, ...d.columns.map((c) => c.id)]);
+  const fresh = current.filter((c) => !known.has(c.id));
+  return fresh.length ? [...d.columns, ...fresh] : d.columns;
+}
+
+export const draftDirty = (d: ListDraft | null, current: ListColumn[]): boolean =>
+  !!d && JSON.stringify(draftColumns(d, current)) !== JSON.stringify(current);
+
 /**
  * Правка строк списка. Кеш списка меняется сразу, запросы уходят на сервер по одному и по порядку (иначе две
  * правки одной ячейки могли бы прийти в обратном порядке — rowQueue.ts); большие вставки режутся на части.

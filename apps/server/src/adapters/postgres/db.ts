@@ -58,8 +58,17 @@ export function newObjectId(id: string): string {
 
 export const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 
-/** jsonb-параметр: node-postgres превращает JS-массивы в массивы PostgreSQL, поэтому сериализуем сами. */
-export const json = (v: unknown): string => JSON.stringify(v ?? null);
+/**
+ * jsonb-параметр: node-postgres превращает JS-массивы в массивы PostgreSQL, поэтому сериализуем сами. Знак NUL и половинки суррогатных пар PostgreSQL в jsonb отвергает вместе со всем
+ * значением, а приходят они из чужих ответов (сайты, шлюз): NUL выбрасывается, половинка становится «\ufffd».
+ * JSON.stringify пишет и то и другое escape-последовательностями; «\\\\u0000» — текст с обратной чертой, его не трогаем.
+ */
+export function json(v: unknown): string {
+  const s = JSON.stringify(v ?? null);
+  return /\\u(?:0000|d[89a-f])/.test(s)
+    ? s.replace(/\\(?:u([0-9a-f]{4})|.)/g, (m, hex?: string) => (hex === '0000' ? '' : hex && /^d[89a-f]/.test(hex) ? '\ufffd' : m))
+    : s;
+}
 
 /**
  * Строка внутри jsonb-параметра: одиночный суррогат (эмодзи, разрезанный пополам) jsonb отвергает, а обычный

@@ -286,7 +286,8 @@ async function hostIps(host: string, resolver: DnsResolver): Promise<string[] | 
 }
 
 /** Нельзя сказать, куда домен принимает почту: не получены MX, а без MX — и адрес самого домена. */
-export const mailHostsUnknown = (d: EmailDns) => d.failed.includes('MX') || (!d.nullMx && !d.mx.length && !d.a.length && d.failed.includes('A'));
+export const mailHostsUnknown = (d: EmailDns) =>
+  d.failed.includes('MX') || (!d.nullMx && !d.mx.length && !d.a.length && !d.aaaa.length && (d.failed.includes('A') || d.failed.includes('AAAA')));
 
 /** Серверы домена для геолокации: его адрес (A) и основной почтовый сервер (MX). Не узнать ни одного — ошибка DNS. */
 export async function ipTargets(domain: string, d: EmailDns, ctx: Ctx, resolver = newResolver(ctx)): Promise<IpTarget[]> {

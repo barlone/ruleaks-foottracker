@@ -10,6 +10,7 @@ export * from './attrTypes.ts';
 export * from './lists.ts';
 export * from './media.ts';
 export * from './highlight.ts';
+export * from './bareUrl.ts';
 export * from './graph.ts';
 export * from './id.ts';
 export * from './export.ts';

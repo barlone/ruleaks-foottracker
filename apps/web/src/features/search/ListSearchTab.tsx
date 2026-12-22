@@ -5,8 +5,8 @@ import clsx from 'clsx';
 import { AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, CheckCircle2, Columns3, ExternalLink, Filter, Group, ListFilter, ListOrdered, OctagonX, Plus, Search as SearchIcon, SearchCheck, Table2, Ungroup, X } from 'lucide-react';
 import {
   LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_SEARCH_KINDS, LIST_TEXTLIST, SEARCH_KINDS, TAG_COLORS, listCheckColumns, listChecksProblem, listConditionColumns, listConditionValid, listCopiesProblem, listCopyFits,
-  listMarkColumns, listResultColumns, listSearchActive, listSearchColumns, listSearchVariants,
-  type DataListSummary, type LeakField, type ListColumn, type ListRowFilter, type ListRowJoin, type ListSearchJobView, type ListSearchRequest, type ListSearchVariant, type ListTargetMode,
+  isPlainName, listMarkColumns, listResultColumns, listSearchActive, listSearchColumns, listSearchVariants,
+  type DataListSummary, type LeakField, type ListAmbiguity, type ListColumn, type ListRowFilter, type ListRowJoin, type ListSearchJobView, type ListSearchRequest, type ListSearchVariant, type ListTargetMode,
 } from '@ft/shared';
 import { ColorMark } from '../../components/ColorMark.tsx';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
@@ -146,6 +146,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         sourceId: source.id,
         targetId: target.id,
         variants: [...variants],
+        ambiguity: Object.fromEntries(Object.entries(setup.ambiguity).filter(([id]) => allVariants.some((v) => v.id === id && variants.has(id) && isPlainName(v)))),
         filter: setup.filter,
         markColumnId: setup.markColumnId,
         targetMode: target.rowCount > 0 ? setup.targetMode : null,
@@ -180,7 +181,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         lists={all}
         value={source}
         // Варианты поиска и отбор строк относятся к колонкам исходного списка — у другого всё сначала.
-        onChange={(id) => patch({ sourceId: id, variants: null, filter: { start: null, count: null, cond: null }, markColumnId: null, copies: [] })}
+        onChange={(id) => patch({ sourceId: id, variants: null, ambiguity: {}, filter: { start: null, count: null, cond: null }, markColumnId: null, copies: [] })}
         side={source ? (
           <RowFilterBox
             columns={source.columns}
@@ -202,7 +203,14 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
           </Note>
         )}
         {source && source.rowCount > 0 && allVariants.length > 0 && (
-          <VariantPicker columns={source.columns} variants={allVariants} value={variants} onChange={(v) => patch({ variants: v })} />
+          <VariantPicker
+            columns={source.columns}
+            variants={allVariants}
+            value={variants}
+            onChange={(v) => patch({ variants: v })}
+            ambiguity={setup.ambiguity}
+            onAmbiguity={(ambiguity) => patch({ ambiguity })}
+          />
         )}
       </ListPicker>
 
@@ -289,6 +297,7 @@ function jobStats(job: ListSearchJobView): string {
     t('найдено по {n}', { n: job.found }),
     t('записано строк: {n}', { n: job.written }),
     job.rejected ? t('отсеяно фильтром: {n}', { n: job.rejected }) : '',
+    job.ambiguous ? t('неоднозначных ФИО: {n}', { n: job.ambiguous }) : '',
     job.marked ? t('отмечено флагом: {n}', { n: job.marked }) : '',
     job.skipped ? t('пропущено: {n}', { n: job.skipped }) : '',
     job.truncated ? t('неполных ответов: {n}', { n: job.truncated }) : '',
@@ -930,12 +939,15 @@ function variantLabel(v: ListSearchVariant): string {
 
 /** Варианты поиска по колонкам исходного списка: каждый — отдельный поиск по каждой строке. */
 function VariantPicker({
-  columns, variants, value, onChange,
+  columns, variants, value, onChange, ambiguity, onAmbiguity,
 }: {
   columns: ListColumn[];
   variants: ListSearchVariant[];
   value: ReadonlySet<string>;
   onChange: (ids: Set<string>) => void;
+  /** Правила единственного варианта у «ФИО без даты»; у снятого варианта правило помнится, но не действует. */
+  ambiguity: Readonly<Record<string, ListAmbiguity>>;
+  onAmbiguity: (next: Record<string, ListAmbiguity>) => void;
 }) {
   const title = (id: string) => {
     const c = columns.find((x) => x.id === id);
@@ -959,31 +971,67 @@ function VariantPicker({
       </div>
       <div className="space-y-1.5">
         {variants.map((v) => (
-          <label key={v.id} className="flex cursor-pointer flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
-            <input type="checkbox" checked={value.has(v.id)} onChange={() => toggle(v.id)} className="accent-[var(--color-mint)] self-center" />
-            <span className="inline-flex items-center gap-1.5 self-center font-semibold">
-              <AttrGlyph kind={v.kind} size={14} className="text-mint" />
-              {v.withBday && <AttrGlyph field="bdays" size={14} className="-ml-0.5 text-mint" />}
-              {variantLabel(v)}
-            </span>
-            <span className="font-mono text-[11px] text-mute">
-              {tn(v.columns.length, 'колонка|колонки|колонок')} {v.columns.map(title).join(' + ')}
-            </span>
-            {v.withBday && (
-              <span className="w-full pl-6 text-xs text-mute">
-                {plainOn(v) ? t('Если в строке нет даты рождения, поиск идёт только по ФИО.') : t('Если в строке нет даты рождения, поиск по ФИО не идёт. Чтобы искать и такие строки, отметьте ещё «ФИО без даты рождения».')}
+          <div key={v.id} className="space-y-1.5">
+            <label className="flex cursor-pointer flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+              <input type="checkbox" checked={value.has(v.id)} onChange={() => toggle(v.id)} className="accent-[var(--color-mint)] self-center" />
+              <span className="inline-flex items-center gap-1.5 self-center font-semibold">
+                <AttrGlyph kind={v.kind} size={14} className="text-mint" />
+                {v.withBday && <AttrGlyph field="bdays" size={14} className="-ml-0.5 text-mint" />}
+                {variantLabel(v)}
               </span>
-            )}
-            {v.kind === 'name' && !v.withBday && (
-              <span className="w-full pl-6 text-xs text-mute">
-                {datedOn(v) && <>{t('Только по строкам, в которых нет даты рождения.')} </>}
-                {t('Без даты рождения совпадений обычно очень много; ФИО нужно полное или «фамилия + оба инициала».')}
+              <span className="font-mono text-[11px] text-mute">
+                {tn(v.columns.length, 'колонка|колонки|колонок')} {v.columns.map(title).join(' + ')}
               </span>
+              {v.withBday && (
+                <span className="w-full pl-6 text-xs text-mute">
+                  {plainOn(v) ? t('Если в строке нет даты рождения, поиск идёт только по ФИО.') : t('Если в строке нет даты рождения, поиск по ФИО не идёт. Чтобы искать и такие строки, отметьте ещё «ФИО без даты рождения».')}
+                </span>
+              )}
+              {v.kind === 'name' && !v.withBday && (
+                <span className="w-full pl-6 text-xs text-mute">
+                  {datedOn(v) && <>{t('Только по строкам, в которых нет даты рождения.')} </>}
+                  {t('Без даты рождения совпадений обычно очень много; ФИО нужно полное или «фамилия + оба инициала».')}
+                </span>
+              )}
+            </label>
+            {isPlainName(v) && (
+              <SingleRule
+                enabled={value.has(v.id)}
+                value={ambiguity[v.id] ?? null}
+                onChange={(rule) => {
+                  const { [v.id]: _old, ...rest } = ambiguity;
+                  onAmbiguity(rule ? { ...rest, [v.id]: rule } : rest);
+                }}
+              />
             )}
-          </label>
+          </div>
         ))}
       </div>
       {!value.size && <Note tone="danger">{t('Отметьте хотя бы один вариант поиска.')}</Note>}
+    </div>
+  );
+}
+
+/** Два вложенных чекбокса под «ФИО без даты»: писать только единственного человека и что делать, если он не один. */
+function SingleRule({ enabled, value, onChange }: { enabled: boolean; value: ListAmbiguity | null; onChange: (rule: ListAmbiguity | null) => void }) {
+  const single = enabled && value !== null;
+  const box = (on: boolean, able: boolean, title: string, hint: string, set: (on: boolean) => void) => (
+    <label className={clsx('flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm', able ? 'cursor-pointer' : 'opacity-50')}>
+      <input type="checkbox" checked={on} disabled={!able} onChange={(e) => set(e.target.checked)} className="accent-[var(--color-mint)] self-center" />
+      <span>{title}</span>
+      <span className="w-full pl-6 text-xs text-mute">{hint}</span>
+    </label>
+  );
+  return (
+    <div className="space-y-1.5 pl-6">
+      {box(single, enabled, t('Добавлять в результат при единственном варианте'),
+        t('Найденное по ФИО записывается, только если в нём один вариант «ФИО + дата рождения».'),
+        (on) => onChange(on ? 'skip' : null))}
+      <div className="pl-6">
+        {box(single && value === 'source', single, t('Добавлять только данные из исходного списка при неоднозначности'),
+          t('Если вариантов несколько или даты рождения нет ни в одной записи, добавится строка с ФИО и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.'),
+          (on) => onChange(on ? 'source' : 'skip'))}
+      </div>
     </div>
   );
 }

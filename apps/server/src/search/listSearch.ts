@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
-  LIST_MAX_ROWS, LIST_TEXTLIST, aggregateLeakTuples, chosenListVariants, findKind, listCheckColumns, listChecksProblem, listCopiesProblem, listConditionValid, listMarkColumns, listResultColumns, listRowPasses,
-  newId,
+  LIST_MAX_ROWS, LIST_TEXTLIST, aggregateLeakTuples, chosenListVariants, findKind, listCheckColumns, listChecksProblem, listCopiesProblem, listConditionValid, listMarkColumns, listNameCells, listResultColumns, listRowPasses,
+  isPlainName, newId, singlePerson,
   planListRows, rawSearchPath, searchParams,
-  type LeakCard, type ListColumn, type ListResultColumn, type ListRow, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
+  type LeakCard, type ListAmbiguity, type ListColumn, type ListResultColumn, type ListRow, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
 } from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig, config } from '../config.ts';
@@ -57,9 +57,9 @@ interface Params {
 }
 
 /** tasks.progress задания: счётчики страницы. */
-type Progress = Pick<ListSearchJobView, 'total' | 'done' | 'lastRow' | 'found' | 'written' | 'skipped' | 'rejected' | 'marked' | 'errors' | 'truncated'>;
+type Progress = Pick<ListSearchJobView, 'total' | 'done' | 'lastRow' | 'found' | 'written' | 'skipped' | 'rejected' | 'marked' | 'ambiguous' | 'errors' | 'truncated'>;
 
-const ZERO: Progress = { total: 0, done: 0, lastRow: null, found: 0, written: 0, skipped: 0, rejected: 0, marked: 0, errors: 0, truncated: 0 };
+const ZERO: Progress = { total: 0, done: 0, lastRow: null, found: 0, written: 0, skipped: 0, rejected: 0, marked: 0, ambiguous: 0, errors: 0, truncated: 0 };
 
 const progressOf = (task: Task): Progress => ({ ...ZERO, ...(task.progress as Partial<Progress> | null) });
 
@@ -316,6 +316,8 @@ class ListSearchRun implements StepRun {
     // Все ли поиски строки дали полный ответ: после сбоя шлюза или обрезанного ответа найденное по строке неполно, и «обработано» ей не ставится.
     // Отказ «неверные параметры» сбоем не считается — повтор ничего не изменит.
     let complete = true;
+    /** ФИО исходной строки, поиск по которому оказался неоднозначным (ListAmbiguity), и что с ним делать. */
+    let unclear: { name: string; rule: ListAmbiguity } | null = null;
     for (let i = 0; i < row.queries.length; i++) {
       // Запрос был, а ответа нет: исполнитель бросил шаг после сбоев (его предел maxFails считан на начало шага и
       // успехом внутри шага не сбрасывается). Поиск не выполнялся — строка неполна, это не «неверные параметры».
@@ -326,10 +328,26 @@ class ListSearchRun implements StepRun {
       }
       const res = outcomes[i] ?? { ok: false as const, error: `неизвестный вид поиска ${row.queries[i]!.kind}`, code: GATEWAY_BAD_PARAMS };
       if (res.ok) {
-        leaks.push(...leaksOf(res.body));
+        let got = leaksOf(res.body);
         this.fails = 0;
+        const cut = (res.body as { job?: { truncated?: unknown } } | null)?.job?.truncated === true;
+        // ФИО без даты рождения с правилом «только единственный вариант». У заданий, поставленных раньше, правил нет.
+        const query = row.queries[i]!;
+        const rule = req.ambiguity?.[query.variant];
+        if (rule) {
+          const person = singlePerson(got);
+          // По обрезанному ответу нельзя сказать, что человек один: остальные могли не поместиться.
+          if (person.state === 'single' && !cut) got = person.leaks;
+          else if (person.state !== 'none') {
+            unclear ??= { name: query.value, rule };
+            got = [];
+            // Несколько вариантов видно и в неполном ответе: полный ничего бы не изменил — строка не считается неполной.
+            if (person.state === 'many') continue;
+          }
+        }
+        leaks.push(...got);
         // Шлюз отдал не все записи (предел числа или времени): найденное пишется, но строка обработана не полностью.
-        if ((res.body as { job?: { truncated?: unknown } } | null)?.job?.truncated === true) {
+        if (cut) {
           v.truncated++;
           complete = false;
         }
@@ -350,6 +368,16 @@ class ListSearchRun implements StepRun {
     lap('parse');
     const folded = aggregateLeakTuples(leaks, cols);
     t.folded += folded.length;
+    const hits = folded.length;
+    if (unclear) {
+      v.ambiguous++;
+      // Данные исходного списка — отдельной строкой, только если другие поиски по этой строке ничего не дали: у
+      // найденных ими строк колонки из исходного списка и так заполнены.
+      if (unclear.rule === 'source' && !hits) {
+        const cells = listNameCells(unclear.name, cols);
+        if (Object.keys(cells).length || row.copied) folded.push(cells);
+      }
+    }
     lap('fold');
     // Фильтр строк результата: возраст считается на момент записи строки.
     const now = new Date();
@@ -372,7 +400,8 @@ class ListSearchRun implements StepRun {
       t.written += added.length;
       t.writes++;
       lap('write');
-      v.found++;
+      // Строка из одних данных исходного списка — не находка.
+      if (hits) v.found++;
     }
     // Всё найденное по строке записано (отсеянное фильтром в список и не должно попасть) — строка обработана.
     if (complete && req.markColumnId) {
@@ -448,6 +477,9 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
 
   const variants = chosenListVariants(source.columns, req.variants);
   if (!variants.length) throw bad('не выбран вариант поиска');
+  if (Object.keys(req.ambiguity).some((id) => !variants.some((v) => v.id === id && isPlainName(v)))) {
+    throw bad('правило единственного варианта задано не для отмеченного поиска по ФИО без даты рождения');
+  }
   if (req.filter.cond && !listConditionValid(source.columns, req.filter.cond.columnId)) throw bad('колонки условия допуска нет в исходном списке');
   if (req.markColumnId) {
     if (!listMarkColumns(source.columns).some((c) => c.id === req.markColumnId)) throw bad('колонки-флага для отметки обработанных строк нет в исходном списке');

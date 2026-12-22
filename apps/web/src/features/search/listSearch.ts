@@ -1,6 +1,6 @@
 import {
   LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_CHECK_WORDS_MAX, LIST_CHECK_WORD_MAX, LIST_ROW_FILTER_ALL, LIST_TEXTLIST, listCheckWords, listColumnTitle, listCopyFits, newId,
-  type ListColumn, type ListRowCheck, type ListRowFilter, type ListRowJoin, type ListSearchRequest, type ListTargetMode,
+  type ListAmbiguity, type ListColumn, type ListRowCheck, type ListRowFilter, type ListRowJoin, type ListSearchRequest, type ListTargetMode,
 } from '@ft/shared';
 import { guessListField } from '../lists/lists.ts';
 
@@ -12,6 +12,8 @@ export interface ListSetup {
   targetId: string;
   /** Отмеченные варианты поиска (ListSearchVariant.id); null — изначальные (defaultOn). */
   variants: Set<string> | null;
+  /** Вариант «ФИО без даты» → правило единственного варианта (ListAmbiguity); нет записи — писать всё найденное. */
+  ambiguity: Record<string, ListAmbiguity>;
   /** Какие строки исходного списка идут в поиск. */
   filter: ListRowFilter;
   /** Колонка-флаг исходного списка, которой отмечаются обработанные строки; null — не отмечать. */
@@ -103,6 +105,7 @@ export const setupFromRequest = (r: ListSearchRequest): ListSetup => ({
   sourceId: r.sourceId,
   targetId: r.targetId,
   variants: new Set(r.variants),
+  ambiguity: r.ambiguity,
   filter: r.filter,
   markColumnId: r.markColumnId,
   targetMode: r.targetMode,
@@ -177,7 +180,7 @@ export const resetCheckColumns = (list: readonly ListCheckDraft[]): ListCheckDra
   list.map((c) => (c.kind === 'group' ? { ...c, rules: resetCheckColumns(c.rules) } : c.kind === 'age' ? c : { ...c, columnId: '' }));
 
 export const EMPTY_LIST_SETUP: ListSetup = {
-  sourceId: '', targetId: '', variants: null, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, copies: [], checks: [],
+  sourceId: '', targetId: '', variants: null, ambiguity: {}, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, copies: [], checks: [],
 };
 
 /** Соответствие «текстовый список → поле шлюза» для всех таких колонок: выбор пользователя или догадка. */

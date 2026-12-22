@@ -79,12 +79,22 @@ export const ListColumnCopy = z.object({
 });
 export type ListColumnCopy = z.infer<typeof ListColumnCopy>;
 
+/**
+ * Правило для варианта «ФИО без даты рождения»: найденное по ФИО пишется, только если в ответе один вариант
+ * «ФИО + дата рождения» (singlePerson). При неоднозначности: skip — не писать ничего, source — одну строку из данных
+ * исходного списка (ФИО и колонки copies). Нет правила — пишется всё найденное.
+ */
+export const ListAmbiguity = z.enum(['skip', 'source']);
+export type ListAmbiguity = z.infer<typeof ListAmbiguity>;
+
 /** Запуск «Поиска списком» (listSearch.start). */
 export const ListSearchRequest = z.object({
   sourceId: Id,
   targetId: Id,
   /** Отмеченные варианты поиска — ListSearchVariant.id. */
   variants: z.array(z.string().max(120)).min(1).max(100),
+  /** Отмеченный вариант «ФИО без даты» → что делать, если людей с таким ФИО несколько; нет записи — писать всех. */
+  ambiguity: z.record(z.string().max(120), ListAmbiguity).default({}),
   /** Отбор строк исходного списка (ListRowFilter). */
   filter: z.object({
     start: z.number().int().min(1).nullable(),
@@ -140,6 +150,8 @@ export interface ListSearchJobView {
   skipped: number;
   /** Строк результата, отсеянных фильтром (в список не записаны). */
   rejected: number;
+  /** Строк, по которым ФИО без даты рождения оказалось неоднозначным (ListAmbiguity): найденное по нему не записано. */
+  ambiguous: number;
   /** Поисков, на которые шлюз ответил ошибкой. */
   errors: number;
   /** Поисков, на которые шлюз отдал не все записи (слишком много или не хватило времени). */
@@ -333,6 +345,9 @@ export function chosenListVariants(columns: readonly Pick<ListColumn, 'id' | 'ty
   const want = new Set(ids);
   return listSearchVariants(columns).filter((v) => want.has(v.id));
 }
+
+/** Вариант «ФИО без даты рождения» — только к нему применимо правило неоднозначности (ListAmbiguity). */
+export const isPlainName = (v: Pick<ListSearchVariant, 'kind' | 'withBday'>): boolean => v.kind === 'name' && !v.withBday;
 
 /** Колонки исходного списка, которыми можно отмечать обработанные строки, — флаги. */
 export const listMarkColumns = <T extends Pick<ListColumn, 'type'>>(columns: readonly T[]): T[] => columns.filter((c) => c.type === 'flag');
@@ -659,6 +674,67 @@ class GroupIndex {
     return best;
   }
 }
+
+/** Могут ли два написания ФИО быть одним человеком: слова совпадают по порядку, инициал подходит к слову на ту же букву. */
+function sameNameWords(x: readonly string[], y: readonly string[]): boolean {
+  const n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) {
+    const [a, b] = [x[i]!, y[i]!];
+    if (a !== b && !((a.length === 1 || b.length === 1) && a[0] === b[0])) return false;
+  }
+  return n > 0;
+}
+
+/**
+ * Один ли человек в ответе на поиск по ФИО без даты рождения. Считаются варианты «ФИО + дата рождения»:
+ *   none   — ничего не найдено;
+ *   single — вариант один: дата рождения во всех записях одна, а ФИО записей с датой не противоречат друг другу
+ *            (неполное ФИО и инициалы подходят к полному);
+ *   many   — вариантов несколько;
+ *   undated — записи есть, но ни в одной нет ФИО вместе с датой: сказать, сколько это людей, нельзя.
+ * При single leaks — записи этого человека: с его ФИО или без ФИО; запись без даты с чужим ФИО (поиск по инициалам)
+ * отброшена, а ФИО с инициалами заменено полным, иначе свёртка сочла бы его другим и дала вторую строку.
+ */
+export function singlePerson(leaks: readonly LeakCard[]): { state: 'none' | 'many' | 'undated' } | { state: 'single'; leaks: LeakCard[] } {
+  const filled = (values: readonly string[] | undefined) => (values ?? []).map((v) => v.trim()).filter(Boolean);
+  const words = (name: string) => nameTokens(attrValueKey('names', name));
+  let found = false;
+  let date: string | null = null;
+  /** Разные ФИО записей с датой: ключ → слова и написание. */
+  const names = new Map<string, { words: string[]; text: string }>();
+  for (const card of leaks) for (const t of card.tuples ?? []) {
+    found = true;
+    const dates = filled(t.bdays);
+    for (const d of dates) {
+      const key = valueKey('bdays', d);
+      if (date !== null && date !== key) return { state: 'many' };
+      date = key;
+    }
+    if (!dates.length) continue;
+    for (const text of filled(t.names)) {
+      const w = words(text);
+      const key = w.join(' ');
+      if (!w.length || names.has(key)) continue;
+      for (const x of names.values()) if (!sameNameWords(x.words, w)) return { state: 'many' };
+      names.set(key, { words: w, text });
+    }
+  }
+  if (!found) return { state: 'none' };
+  if (!names.size) return { state: 'undated' };
+  const size = (w: readonly string[]) => w.length * 1000 + w.join('').length;
+  const full = [...names.values()].reduce((a, b) => (size(b.words) > size(a.words) ? b : a));
+  const own = (t: LeakTuple): LeakTuple[] => {
+    const list = filled(t.names);
+    if (!list.length) return [t];
+    if (!list.some((n) => sameNameWords(words(n), full.words))) return [];
+    return [{ ...t, names: list.map((n) => (sameNameWords(words(n), full.words) && !samePrefix(words(n), full.words) ? full.text : n)) }];
+  };
+  return { state: 'single', leaks: leaks.map((card) => ({ ...card, tuples: (card.tuples ?? []).flatMap(own) })) };
+}
+
+/** Ячейки ФИО строки результата, составленной из исходного списка, — по тем же правилам, что и найденное поиском. */
+export const listNameCells = (name: string, cols: readonly ListResultColumn[]): Record<string, string> =>
+  aggregateLeakTuples([{ leak: '', tuples: [{ tuple: 0, names: [name] }] }], cols)[0] ?? {};
 
 /**
  * Записи утечек → строки списка результатов (ячейки по id колонки). leaks — всё найденное по одной строке

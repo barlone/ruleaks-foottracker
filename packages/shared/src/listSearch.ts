@@ -974,11 +974,29 @@ export const listPersonCells = (person: { name: string; date: string | null }, c
 /**
  * Записи утечек → строки списка результатов (ячейки по id колонки). leaks — всё найденное по одной строке
  * исходного списка; одна и та же запись (утечка + номер), пришедшая из двух поисков, учитывается один раз.
+ * one — наборы записей, о каждом из которых известно, что это один человек (singlePerson): набор даёт одну строку,
+ * даже если его записи противоречат друг другу (два ИНН) — в колонку-атрибут тогда идёт самое частое значение.
+ * Остальные записи присоединяются к такой строке по обычным правилам.
  * scan — для тестов: без указателя строк, полным перебором; итог обязан быть тем же.
  */
-export function aggregateLeakTuples(leaks: readonly LeakCard[], cols: readonly ListResultColumn[], scan = false): Record<string, string>[] {
+export function aggregateLeakTuples(
+  leaks: readonly LeakCard[], cols: readonly ListResultColumn[], { one = [], scan = false }: { one?: readonly (readonly LeakCard[])[]; scan?: boolean } = {},
+): Record<string, string>[] {
   const seen = new Set<string>();
   const tuples: Group[] = [];
+  for (const person of one) {
+    let whole: Group | null = null;
+    for (const card of person) for (const t of card.tuples ?? []) {
+      const id = `${card.leak}\n${t.tuple}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const g = groupOf(t, cols);
+      if (!g) continue;
+      if (whole) merge(whole, g);
+      else whole = g;
+    }
+    if (whole) tuples.push(whole);
+  }
   for (const card of leaks) for (const t of card.tuples ?? []) {
     const id = `${card.leak}\n${t.tuple}`;
     if (seen.has(id)) continue;

@@ -372,7 +372,7 @@ The page picks and checks the source list (any readable; not empty, with at leas
 plus «ФИО + дата рождения» for every names × bdays column pair (`listSearchVariants`; it skips a row
 without a date — `listRowQueries`; the separate «ФИО без даты» variant is off by default when a date column exists,
 and chosen together with the dated one it searches only the rows without a date; the `ambiguity` rule of either name variant — two nested checkboxes, `skip` | `source` per variant
-id — writes the finds only when the answer holds one «ФИО + дата рождения» (`singlePerson`; a cut answer or no dated
+id — writes the finds only when the answer holds one «ФИО + дата рождения», and then as exactly one row — `one` of `aggregateLeakTuples`, the most frequent value wins a conflict (`singlePerson`; a cut answer or no dated
 record is ambiguous too), otherwise nothing or one row of the source name (+ date of a dated search) + `copies`, counted in `ambiguous`), an optional
 row selection — start row, how many rows, admission condition by a flag or a colour-mark column (`ListRowFilter`,
 `planListRows`; rows failing the condition or having no value for the chosen variants are skipped and not counted; optional

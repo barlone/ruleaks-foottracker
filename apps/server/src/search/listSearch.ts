@@ -313,6 +313,8 @@ class ListSearchRun implements StepRun {
     const failed = (error: string): StepFailed => ({ state: 'failed', error, progress: this.progress() });
 
     const leaks: LeakCard[] = [];
+    /** Ответы поисков по ФИО, в каждом из которых один человек (правило единственного варианта): каждый — одной строкой. */
+    const persons: LeakCard[][] = [];
     // Все ли поиски строки дали полный ответ: после сбоя шлюза или обрезанного ответа найденное по строке неполно, и «обработано» ей не ставится.
     // Отказ «неверные параметры» сбоем не считается — повтор ничего не изменит.
     let complete = true;
@@ -337,8 +339,10 @@ class ListSearchRun implements StepRun {
         if (rule) {
           const person = singlePerson(got);
           // По обрезанному ответу нельзя сказать, что человек один: остальные могли не поместиться.
-          if (person.state === 'single' && !cut) got = person.leaks;
-          else if (person.state !== 'none') {
+          if (person.state === 'single' && !cut) {
+            persons.push(person.leaks);
+            got = [];
+          } else if (person.state !== 'none') {
             unclear ??= { query, rule };
             got = [];
             // Несколько вариантов видно и в неполном ответе: полный ничего бы не изменил — строка не считается неполной.
@@ -364,9 +368,9 @@ class ListSearchRun implements StepRun {
     }
 
     t.searches += row.queries.length;
-    for (const card of leaks) t.tuples += card.tuples?.length ?? 0;
+    for (const card of [...leaks, ...persons.flat()]) t.tuples += card.tuples?.length ?? 0;
     lap('parse');
-    const folded = aggregateLeakTuples(leaks, cols);
+    const folded = aggregateLeakTuples(leaks, cols, { one: persons });
     t.folded += folded.length;
     const hits = folded.length;
     if (unclear) {

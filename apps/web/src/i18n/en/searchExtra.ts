@@ -371,7 +371,7 @@ const en: Record<string, string> = {
   'Условие фильтра ссылается на колонку, которая останется незаполненной.': 'A filter condition refers to a column that will stay empty.',
   'отсеяно фильтром: {n}': 'filtered out: {n}',
   'Добавлять в результат при единственном варианте': 'Add to the results only when there is a single match',
-  'Найденное по ФИО записывается, только если в нём один вариант «ФИО + дата рождения».': 'What is found by name is written only if it contains one “full name + date of birth” combination.',
+  'Найденное по ФИО записывается, только если в нём один вариант «ФИО + дата рождения», — одной строкой: если в записях расходится, например, ИНН, берётся самое частое значение.': 'What is found by name is written only if it contains one “full name + date of birth” combination — as a single row: if the records disagree on, say, the INN, the most frequent value is taken.',
   'Добавлять только данные из исходного списка при неоднозначности': 'Add only the source list data when ambiguous',
   'Если вариантов несколько или даты рождения нет ни в одной записи, добавится строка с ФИО и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.': 'If there are several combinations, or no record has a date of birth, a row with the full name and the “Take from the source list” columns is added. Without this option nothing is added.',
   'Если вариантов несколько, добавится строка с ФИО, датой рождения и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.': 'If there are several combinations, a row with the full name, the date of birth and the “Take from the source list” columns is added. Without this option nothing is added.',

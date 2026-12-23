@@ -83,6 +83,14 @@ test('folding: merges follow the rules and thousands of records take a moment', 
     [['1', undefined], ['2', '26.10.1979']],
   );
 
+  // Записи одного человека (правило единственного варианта) — одной строкой и при разных ИНН: берётся самый частый.
+  const person = card([{ names: ['Краснов Иван'], inns: ['1'] }, { names: ['Краснов Иван Николаевич'], inns: ['2'], snilss: ['7'] }, { names: ['Иван Краснов'], inns: ['2'] }]);
+  assert.equal(aggregateLeakTuples(person, people).length, 2);
+  assert.deepEqual(aggregateLeakTuples([], people, { one: [person] }), [{ n: 'Краснов Иван Николаевич', i: '2', s: '7' }]);
+  // Найденное другим поиском присоединяется к этой строке по обычным правилам.
+  const other = [{ leak: 'y', tuples: [{ tuple: 0, names: ['Краснов Иван'], bdays: ['18.02.1988'] }, { tuple: 1, names: ['Петров Пётр'] }] }] as unknown as LeakCard[];
+  assert.deepEqual(aggregateLeakTuples(other, people, { one: [person] }).map((r) => [r.n, r.b]), [['Краснов Иван Николаевич', '18.02.1988'], ['Петров Пётр', undefined]]);
+
   // Указатель строк (отбор по ключам ФИО с перестановками и опечатками) не меняет итог полного перебора.
   let seed = 7;
   const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
@@ -94,7 +102,7 @@ test('folding: merges follow the rules and thousands of records take a moment', 
       bdays: rnd(3) ? [`0${1 + rnd(3)}.01.1980`] : undefined,
       inns: rnd(4) ? undefined : [String(rnd(5))],
     })));
-    assert.deepEqual(aggregateLeakTuples(leaks, people), aggregateLeakTuples(leaks, people, true));
+    assert.deepEqual(aggregateLeakTuples(leaks, people), aggregateLeakTuples(leaks, people, { scan: true }));
   }
 
   // Фамилии различаются не меньше чем в три буквы — иначе это было бы одно ФИО с ошибкой записи.

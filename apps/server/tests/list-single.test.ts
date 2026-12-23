@@ -91,6 +91,10 @@ test('list search writes a name without a date only when it is one person', asyn
     // Ничего не найдено — это не неоднозначность.
     assert.deepEqual((await run(rule, { leaks: [] })).rows, []);
   }
+  // Один человек — одна строка, даже если в утечках у него два ИНН; без правила таких строк две.
+  const twoInns = cards({ names: [IVAN], bdays: [D1], inns: ['500100732259'] }, { names: [IVAN], bdays: [D1], inns: ['500100732259'] }, { names: [IVAN], bdays: [D1], inns: ['7707083893'] });
+  assert.equal((await run({}, { leaks: twoInns })).rows.length, 2);
+  assert.deepEqual((await run(skip, { leaks: twoInns })).rows, [found]);
   const none = await run(skip, { leaks: two });
   assert.deepEqual(none.rows, []);
   assert.deepEqual([none.progress.ambiguous, none.progress.marked, none.progress.found], [1, 1, 0]);

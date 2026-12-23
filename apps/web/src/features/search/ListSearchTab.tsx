@@ -146,7 +146,8 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         sourceId: source.id,
         targetId: target.id,
         variants: [...variants],
-        ambiguity: Object.fromEntries(Object.entries(setup.ambiguity).filter(([id]) => allVariants.some((v) => v.id === id && variants.has(id) && isNameVariant(v)))),
+        // Правило в форме общее, в запросе — у каждого отмеченного поиска по ФИО.
+        ambiguity: setup.nameRule ? Object.fromEntries(allVariants.filter((v) => variants.has(v.id) && isNameVariant(v)).map((v) => [v.id, setup.nameRule!])) : {},
         filter: setup.filter,
         markColumnId: setup.markColumnId,
         targetMode: target.rowCount > 0 ? setup.targetMode : null,
@@ -181,7 +182,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         lists={all}
         value={source}
         // Варианты поиска и отбор строк относятся к колонкам исходного списка — у другого всё сначала.
-        onChange={(id) => patch({ sourceId: id, variants: null, ambiguity: {}, filter: { start: null, count: null, cond: null }, markColumnId: null, copies: [] })}
+        onChange={(id) => patch({ sourceId: id, variants: null, nameRule: null, filter: { start: null, count: null, cond: null }, markColumnId: null, copies: [] })}
         side={source ? (
           <RowFilterBox
             columns={source.columns}
@@ -208,8 +209,8 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
             variants={allVariants}
             value={variants}
             onChange={(v) => patch({ variants: v })}
-            ambiguity={setup.ambiguity}
-            onAmbiguity={(ambiguity) => patch({ ambiguity })}
+            nameRule={setup.nameRule}
+            onNameRule={(nameRule) => patch({ nameRule })}
           />
         )}
       </ListPicker>
@@ -939,15 +940,15 @@ function variantLabel(v: ListSearchVariant): string {
 
 /** Варианты поиска по колонкам исходного списка: каждый — отдельный поиск по каждой строке. */
 function VariantPicker({
-  columns, variants, value, onChange, ambiguity, onAmbiguity,
+  columns, variants, value, onChange, nameRule, onNameRule,
 }: {
   columns: ListColumn[];
   variants: ListSearchVariant[];
   value: ReadonlySet<string>;
   onChange: (ids: Set<string>) => void;
-  /** Правила единственного варианта у поисков по ФИО; у снятого варианта правило помнится, но не действует. */
-  ambiguity: Readonly<Record<string, ListAmbiguity>>;
-  onAmbiguity: (next: Record<string, ListAmbiguity>) => void;
+  /** Правило единственного варианта — общее для отмеченных поисков по ФИО; без них помнится, но не действует. */
+  nameRule: ListAmbiguity | null;
+  onNameRule: (rule: ListAmbiguity | null) => void;
 }) {
   const title = (id: string) => {
     const c = columns.find((x) => x.id === id);
@@ -964,6 +965,8 @@ function VariantPicker({
     variants.some((x) => x.kind === 'name' && x.withBday === withBday && x.columns[0] === v.columns[0] && value.has(x.id));
   const plainOn = (v: ListSearchVariant) => pairOn(v, false);
   const datedOn = (v: ListSearchVariant) => pairOn(v, true);
+  // Общие чекбоксы поисков по ФИО стоят под последним из них.
+  const lastName = variants.findLast(isNameVariant);
   return (
     <div className="mt-4">
       <div className="mb-2 flex items-center gap-2 font-mono text-xs text-dim">
@@ -994,16 +997,8 @@ function VariantPicker({
                 </span>
               )}
             </label>
-            {isNameVariant(v) && (
-              <SingleRule
-                dated={v.withBday}
-                enabled={value.has(v.id)}
-                value={ambiguity[v.id] ?? null}
-                onChange={(rule) => {
-                  const { [v.id]: _old, ...rest } = ambiguity;
-                  onAmbiguity(rule ? { ...rest, [v.id]: rule } : rest);
-                }}
-              />
+            {v === lastName && (
+              <SingleRule enabled={variants.some((x) => isNameVariant(x) && value.has(x.id))} value={nameRule} onChange={onNameRule} />
             )}
           </div>
         ))}
@@ -1013,8 +1008,11 @@ function VariantPicker({
   );
 }
 
-/** Два вложенных чекбокса под поиском по ФИО (с датой и без): писать только единственного человека и что делать, если он не один. */
-function SingleRule({ enabled, dated, value, onChange }: { enabled: boolean; dated: boolean; value: ListAmbiguity | null; onChange: (rule: ListAmbiguity | null) => void }) {
+/**
+ * Два вложенных чекбокса под поисками по ФИО, общие для варианта с датой рождения и без: писать только
+ * единственного человека и что делать, если он не один.
+ */
+function SingleRule({ enabled, value, onChange }: { enabled: boolean; value: ListAmbiguity | null; onChange: (rule: ListAmbiguity | null) => void }) {
   const single = enabled && value !== null;
   const box = (on: boolean, able: boolean, title: string, hint: string, set: (on: boolean) => void) => (
     <label className={clsx('flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm', able ? 'cursor-pointer' : 'opacity-50')}>
@@ -1024,15 +1022,14 @@ function SingleRule({ enabled, dated, value, onChange }: { enabled: boolean; dat
     </label>
   );
   return (
-    <div className="space-y-1.5 pl-6">
+    <div className="space-y-1.5 pl-6 pt-1.5">
+      <div className={clsx('font-mono text-[11px] text-mute', !enabled && 'opacity-50')}>{t('Для поиска по ФИО — с датой рождения и без:')}</div>
       {box(single, enabled, t('Добавлять в результат при единственном варианте'),
         t('Найденное по ФИО записывается, только если в нём один вариант «ФИО + дата рождения», — одной строкой: если в записях расходится, например, ИНН, берётся самое частое значение.'),
         (on) => onChange(on ? 'skip' : null))}
       <div className="pl-6">
         {box(single && value === 'source', single, t('Добавлять только данные из исходного списка при неоднозначности'),
-          dated
-            ? t('Если вариантов несколько, добавится строка с ФИО, датой рождения и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.')
-            : t('Если вариантов несколько или даты рождения нет ни в одной записи, добавится строка с ФИО и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.'),
+          t('Если вариантов несколько (при поиске без даты — и если даты рождения нет ни в одной записи), добавится строка с ФИО, датой рождения, с которой шёл поиск, и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.'),
           (on) => onChange(on ? 'source' : 'skip'))}
       </div>
     </div>

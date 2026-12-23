@@ -80,9 +80,9 @@ export const ListColumnCopy = z.object({
 export type ListColumnCopy = z.infer<typeof ListColumnCopy>;
 
 /**
- * Правило для варианта «ФИО без даты рождения»: найденное по ФИО пишется, только если в ответе один вариант
+ * Правило для вариантов поиска по ФИО (с датой рождения и без): найденное пишется, только если в ответе один вариант
  * «ФИО + дата рождения» (singlePerson). При неоднозначности: skip — не писать ничего, source — одну строку из данных
- * исходного списка (ФИО и колонки copies). Нет правила — пишется всё найденное.
+ * исходного списка (ФИО, дата рождения, если поиск шёл с ней, и колонки copies). Нет правила — пишется всё найденное.
  */
 export const ListAmbiguity = z.enum(['skip', 'source']);
 export type ListAmbiguity = z.infer<typeof ListAmbiguity>;
@@ -93,7 +93,7 @@ export const ListSearchRequest = z.object({
   targetId: Id,
   /** Отмеченные варианты поиска — ListSearchVariant.id. */
   variants: z.array(z.string().max(120)).min(1).max(100),
-  /** Отмеченный вариант «ФИО без даты» → что делать, если людей с таким ФИО несколько; нет записи — писать всех. */
+  /** Отмеченный вариант поиска по ФИО → что делать, если людей в ответе несколько; нет записи — писать всех. */
   ambiguity: z.record(z.string().max(120), ListAmbiguity).default({}),
   /** Отбор строк исходного списка (ListRowFilter). */
   filter: z.object({
@@ -150,7 +150,7 @@ export interface ListSearchJobView {
   skipped: number;
   /** Строк результата, отсеянных фильтром (в список не записаны). */
   rejected: number;
-  /** Строк, по которым ФИО без даты рождения оказалось неоднозначным (ListAmbiguity): найденное по нему не записано. */
+  /** Строк, по которым поиск по ФИО оказался неоднозначным (ListAmbiguity): найденное по нему не записано. */
   ambiguous: number;
   /** Поисков, на которые шлюз ответил ошибкой. */
   errors: number;
@@ -346,8 +346,14 @@ export function chosenListVariants(columns: readonly Pick<ListColumn, 'id' | 'ty
   return listSearchVariants(columns).filter((v) => want.has(v.id));
 }
 
-/** Вариант «ФИО без даты рождения» — только к нему применимо правило неоднозначности (ListAmbiguity). */
-export const isPlainName = (v: Pick<ListSearchVariant, 'kind' | 'withBday'>): boolean => v.kind === 'name' && !v.withBday;
+/** Вариант поиска по ФИО (с датой рождения или без) — только к ним применимо правило неоднозначности (ListAmbiguity). */
+export const isNameVariant = (v: Pick<ListSearchVariant, 'kind'>): boolean => v.kind === 'name';
+
+/** ФИО и дата рождения исходной строки из поиска по ней (listRowQueries): у поиска с датой она в конце запроса. */
+export function listQueryPerson(q: Pick<ListRowQuery, 'variant' | 'value'>): { name: string; date: string | null } {
+  const dated = q.variant.startsWith('name+bdays:') ? /^(.*) (\d{2}\.\d{2}\.\d{4})$/.exec(q.value) : null;
+  return dated ? { name: dated[1]!, date: dated[2]! } : { name: q.value, date: null };
+}
 
 /** Колонки исходного списка, которыми можно отмечать обработанные строки, — флаги. */
 export const listMarkColumns = <T extends Pick<ListColumn, 'type'>>(columns: readonly T[]): T[] => columns.filter((c) => c.type === 'flag');
@@ -467,8 +473,11 @@ export function listRowPasses(cells: Readonly<Record<string, string>>, checks: r
 //      начинает новую строку;
 //   3. строки, ставшие совместимыми после слияний, объединяются.
 // Сравниваются значения, а не строки (attrValueKey): паспорт и ИНН — без разделителей, телефон — 7XXXXXXXXXX,
-// текст — без регистра; ФИО совпадают и тогда, когда одно — начало другого («Иванов Иван» и «Иванов Иван Иванович»),
-// но строка сравнивается по самым полным своим написаниям: «Иванов», уже вошедший в строку «Иванов Иван», не делает
+// текст — без регистра; ФИО сравниваются как наборы слов (nameDistance): порядок слов не важен («Иван Краснов
+// Николаевич» = «Краснов Иван Николаевич»), при том же числе слов допускается ошибка записи в 1–2 буквы на всё ФИО
+// («Бормотов» = «Борматов»), неполное ФИО совпадает с полным, если все его слова в полном есть («Иванов Иван» и
+// «Иванов Иван Иванович»). При прочих равных запись идёт в строку с точно таким же ФИО, а не с похожим.
+// Строка сравнивается по самым полным своим написаниям: «Иванов», уже вошедший в строку «Иванов Иван», не делает
 // её совместимой со строкой «Иванов Пётр»; даты — в любом из написаний. В колонку-атрибут пишется самое частое значение (у ФИО — самое полное).
 
 interface Variant {
@@ -477,6 +486,10 @@ interface Variant {
   count: number;
   /** Слова ФИО — разобраны один раз; у прочих полей пусто. */
   tokens: readonly string[];
+  /** Все буквы ФИО по алфавиту — для быстрого отсева заведомо разных ФИО (namesApart); у прочих полей пусто. */
+  letters: string;
+  /** Слова ФИО по алфавиту: одинаковы — это то же ФИО с другим порядком слов. */
+  bag: string;
 }
 
 /** Варианты значения одной колонки: ключ сравнения → вариант, по порядку появления. */
@@ -503,6 +516,81 @@ function samePrefix(x: readonly string[], y: readonly string[]): boolean {
   return true;
 }
 
+/** Сколько букв на всё ФИО может быть записано с ошибкой. */
+const NAME_TYPOS = 2;
+/** Длиннее — это не ФИО, а произвольный текст: перестановки слов не перебираются. */
+const NAME_WORDS_MAX = 6;
+
+/**
+ * Расстояние правки между словами (вставка, удаление, замена буквы, перестановка двух соседних), если оно не больше
+ * max; иначе max + 1.
+ */
+function editDistance(a: string, b: string, max: number): number {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let before: number[] = [];
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let low = i;
+    for (let j = 1; j <= b.length; j++) {
+      let d = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, before[j - 2]! + 1);
+      cur.push(d);
+      if (d < low) low = d;
+    }
+    if (low > max) return max + 1;
+    before = prev;
+    prev = cur;
+  }
+  return Math.min(prev[b.length]!, max + 1);
+}
+
+/**
+ * Во сколько букв расходятся два слова ФИО; больше NAME_TYPOS — это разные слова. Короткое слово ошибки не
+ * прощает («Ян» и «Ия» — разные имена): до 4 букв — только точно, 4–5 букв — одна ошибка.
+ * initials — инициал подходит к слову на ту же букву.
+ */
+function wordDistance(a: string, b: string, initials: boolean): number {
+  if (a === b) return 0;
+  const short = Math.min(a.length, b.length);
+  if (initials && short === 1) return a[0] === b[0] ? 0 : NAME_TYPOS + 1;
+  const max = short < 4 ? 0 : short < 6 ? 1 : NAME_TYPOS;
+  if (!max) return NAME_TYPOS + 1;
+  const d = editDistance(a, b, max);
+  return d > max ? NAME_TYPOS + 1 : d;
+}
+
+/**
+ * Могут ли два написания быть одним ФИО и во сколько букв они расходятся: 0 — те же слова (в любом порядке; неполное
+ * ФИО — все его слова есть в полном), 1–2 — при том же числе слов есть ошибка записи, null — разные ФИО.
+ * Опечатки у неполного ФИО не допускаются: «Иванов Иван» совпал бы с «Иван Иванович Петров».
+ */
+export function nameDistance(x: readonly string[], y: readonly string[], initials = false): number | null {
+  const [few, many] = x.length <= y.length ? [x, y] : [y, x];
+  if (!few.length) return null;
+  if (many.length > NAME_WORDS_MAX) return samePrefix(few, many) ? 0 : null;
+  const budget = few.length === many.length ? NAME_TYPOS : 0;
+  const used: boolean[] = [];
+  // Слов немного — перебираются все способы сопоставить слова одного ФИО словам другого.
+  const place = (i: number, left: number): number | null => {
+    if (i === few.length) return budget - left;
+    let best: number | null = null;
+    for (let j = 0; j < many.length; j++) {
+      if (used[j]) continue;
+      const d = wordDistance(few[i]!, many[j]!, initials);
+      if (d > left) continue;
+      used[j] = true;
+      const total = place(i + 1, left - d);
+      used[j] = false;
+      if (total !== null && (best === null || total < best)) best = total;
+      if (best === 0) break;
+    }
+    return best;
+  };
+  return place(0, budget);
+}
+
 function variantsOf(field: LeakField, values: readonly string[] | undefined): Variants {
   const out: Variants = new Map();
   for (const raw of values ?? []) {
@@ -511,21 +599,54 @@ function variantsOf(field: LeakField, values: readonly string[] | undefined): Va
     if (!key) continue;
     const had = out.get(key);
     if (had) had.count++;
-    else out.set(key, { key, text, count: 1, tokens: field === 'names' ? nameTokens(key) : [] });
+    else {
+      const tokens = field === 'names' ? nameTokens(key) : [];
+      out.set(key, { key, text, count: 1, tokens, letters: [...tokens.join('')].sort((x, y) => x.charCodeAt(0) - y.charCodeAt(0)).join(''), bag: [...tokens].sort().join(' ') });
+    }
   }
   return out;
 }
 
 /**
+ * nameDistance для вариантов значения, с быстрым отсевом: строк и записей тысячи, а индекса по ФИО нет. Одно ФИО с
+ * ошибками в NAME_TYPOS букв отличается от другого набором букв не больше чем на 2 × NAME_TYPOS (замена меняет две
+ * буквы набора), а у неполного ФИО все буквы есть в полном — наборы сравниваются слиянием, до первого превышения.
+ */
+function namesApart(p: Variant, q: Variant): number | null {
+  if (p.key === q.key || p.bag === q.bag) return 0;
+  const [a, b] = [p.letters, q.letters];
+  const limit = p.tokens.length === q.tokens.length ? 2 * NAME_TYPOS : Math.abs(a.length - b.length);
+  if (p.tokens.length <= NAME_WORDS_MAX && q.tokens.length <= NAME_WORDS_MAX) {
+    if (Math.abs(a.length - b.length) > limit) return null;
+    let i = 0;
+    let j = 0;
+    let diff = 0;
+    while (i < a.length && j < b.length) {
+      const [x, y] = [a.charCodeAt(i), b.charCodeAt(j)];
+      if (x === y) {
+        i++;
+        j++;
+      } else {
+        if (++diff > limit) return null;
+        if (x < y) i++;
+        else j++;
+      }
+    }
+    if (diff + (a.length - i) + (b.length - j) > limit) return null;
+  }
+  return nameDistance(p.tokens, q.tokens);
+}
+
+/**
  * Варианты ФИО, по которым строка сравнивается с другими: неполное написание («Иванов»), когда в строке есть более
- * полное с тем же началом («Иванов Иван»), не в счёт: оно — начало любого «Иванов …» и связало бы строку с чужой
+ * полное с теми же словами («Иванов Иван»), не в счёт: оно подходит к любому «Иванов …» и связало бы строку с чужой
  * («Иванов Пётр»). Сравнение идёт по самым полным написаниям.
  */
 function decisive(g: Group, columnId: string, list: Variants): readonly Variant[] {
   const known = g.names.get(columnId);
   if (known) return known;
   const all = [...list.values()];
-  const out = all.filter((v) => !all.some((x) => x.tokens.length > v.tokens.length && v.tokens.every((w, k) => w === x.tokens[k])));
+  const out = all.filter((v) => !all.some((x) => x.tokens.length > v.tokens.length && namesApart(v, x) !== null));
   g.names.set(columnId, out);
   return out;
 }
@@ -544,7 +665,10 @@ function nameWords(g: Group, cols: readonly ListResultColumn[]): number {
   return n;
 }
 
-/** Сколько колонок-атрибутов (scalars) совпало; -1 — есть колонка, где значения у обоих есть и они разные. */
+/**
+ * Сколько колонок-атрибутов (scalars) совпало; -1 — есть колонка, где значения у обоих есть и они разные. ФИО,
+ * совпавшее лишь с опечаткой, считается за полколонки: при прочих равных запись идёт в строку с точно таким же ФИО.
+ */
 function shared(a: Group, b: Group, scalars: readonly ListResultColumn[]): number {
   let n = 0;
   for (const c of scalars) {
@@ -553,8 +677,19 @@ function shared(a: Group, b: Group, scalars: readonly ListResultColumn[]): numbe
     if (!x || !y) continue;
     if (c.field === 'names') {
       const dy = decisive(b, c.id, y);
-      if (!decisive(a, c.id, x).some((p) => dy.some((q) => p.key === q.key || samePrefix(p.tokens, q.tokens)))) return -1;
-    } else if (!intersects(x, y)) return -1;
+      let best: number | null = null;
+      for (const p of decisive(a, c.id, x)) {
+        for (const q of dy) {
+          const d = namesApart(p, q);
+          if (d !== null && (best === null || d < best)) best = d;
+        }
+        if (best === 0) break;
+      }
+      if (best === null) return -1;
+      n += best ? 0.5 : 1;
+      continue;
+    }
+    if (!intersects(x, y)) return -1;
     n++;
   }
   return n;
@@ -609,15 +744,98 @@ function pick(list: Variants): string {
   return best!.text.slice(0, LIST_MAX_CELL);
 }
 
+/** Слово и оно же без одной буквы (two — и без двух): у слов, расходящихся в столько букв, такие наборы пересекаются. */
+function wordNear(t: string, two: boolean): Set<string> {
+  const out = new Set([t]);
+  // Короткому слову ошибки не прощаются (wordDistance).
+  if (t.length < 4) return out;
+  for (let i = 0; i < t.length; i++) {
+    const one = t.slice(0, i) + t.slice(i + 1);
+    out.add(one);
+    if (two && t.length >= 6) for (let j = i; j < one.length; j++) out.add(one.slice(0, j) + one.slice(j + 1));
+  }
+  return out;
+}
+
+const longest = (tokens: readonly string[]): string => tokens.reduce((a, b) => (b.length > a.length ? b : a));
+
+// Ключи указателя по ФИО. Два ФИО считаются одним (nameDistance) в трёх случаях, и на каждый — свой вид ключа:
+//   «=слово»   — у строки ФИО полнее, чем у записи: все слова записи в нём есть, достаточно любого из них;
+//   «<слово»   — у строки ФИО короче: все его слова есть в записи, среди них и самое длинное — под ним оно и лежит;
+//   «~k:слово» — слов поровну (k), и каждое расходится со своей парой не больше чем в букву: слово и оно же без
+//                одной буквы — достаточно любого слова записи. У ФИО из одного слова обе ошибки могут быть в нём:
+//                ключи — и без двух букв;
+//   «^k:слова» — слов поровну, обе ошибки в одном слове: остальные слова те же — ФИО без одного слова (по алфавиту);
+//   «!слово»   — «ФИО» длиннее NAME_WORDS_MAX слов сравнивается только по началу: первое слово.
+function nameKeys(v: Variant): readonly string[] {
+  const known = nameKeysOf.get(v);
+  if (known) return known;
+  const k = v.tokens.length;
+  const keys: string[] = [];
+  if (k > NAME_WORDS_MAX) keys.push(`!${v.tokens[0]}`);
+  else if (k) {
+    keys.push(`<${longest(v.tokens)}`, ...restKeys(v.tokens));
+    for (const t of new Set(v.tokens)) {
+      keys.push(`=${t}`);
+      for (const x of wordNear(t, k === 1)) keys.push(`~${k}:${x}`);
+    }
+  }
+  nameKeysOf.set(v, keys);
+  return keys;
+}
+
+/** Ключи «^»: ФИО без одного слова, слова по алфавиту; у ФИО из одного слова таких нет. */
+function restKeys(tokens: readonly string[]): string[] {
+  if (tokens.length < 2) return [];
+  const sorted = [...tokens].sort();
+  return [...new Set(sorted.map((_, i) => `^${tokens.length}:${sorted.filter((_w, j) => j !== i).join(' ')}`))];
+}
+
+// Ключи считаются один раз на написание: строка перезаписывается в указатель при каждом слиянии.
+const nameKeysOf = new WeakMap<Variant, readonly string[]>();
+const nameLookupOf = new WeakMap<Variant, NameLookup>();
+
+/**
+ * Где искать строки с тем же ФИО. Те же слова (в любом порядке, неполное ФИО): все ключи all и любой один из same.
+ * С ошибкой записи — ещё все ключи rest и ключи любого одного набора near.
+ */
+interface NameLookup {
+  all: readonly string[];
+  same: readonly string[];
+  rest: readonly string[];
+  near: readonly (readonly string[])[];
+}
+
+function nameLookup(v: Variant): NameLookup {
+  const known = nameLookupOf.get(v);
+  if (known) return known;
+  const k = v.tokens.length;
+  const first = v.tokens[0];
+  const words = [...new Set(v.tokens)];
+  const look: NameLookup = !k ? { all: [], same: [], rest: [], near: [] }
+    : k > NAME_WORDS_MAX ? { all: [`!${first}`, `=${first}`], same: [], rest: [], near: [] }
+    : {
+        all: [`!${first}`, ...words.map((t) => `<${t}`)],
+        same: words.map((t) => `=${t}`),
+        rest: restKeys(v.tokens),
+        near: words.map((t) => [...wordNear(t, k === 1)].map((x) => `~${k}:${x}`)),
+      };
+  nameLookupOf.set(v, look);
+  return look;
+}
+
 /**
  * Указатель строк по значениям колонок-атрибутов: с какими строками запись вообще может совпасть. Без него каждая
  * запись сравнивалась бы с каждой строкой, и тысячи записей занимали бы сервер на секунды. Строка годится записи,
  * если в каждой колонке у неё либо нет значения, либо есть общее; для отбора берётся колонка, по которой таких строк
- * меньше всего, остальные проверяет shared(). ФИО — по первому слову: у совпавших ФИО оно одно.
+ * меньше всего, остальные проверяет shared(). ФИО — по ключам nameKeys / nameLookup: они находят и ФИО с другим
+ * порядком слов, и с ошибкой записи.
  */
 class GroupIndex {
   private byKey = new Map<string, Map<string, Set<Group>>>();
   private empty = new Map<string, Set<Group>>();
+  /** Все строки указателя. */
+  private all = new Set<Group>();
 
   constructor(private scalars: readonly ListResultColumn[]) {
     for (const c of scalars) {
@@ -626,12 +844,14 @@ class GroupIndex {
     }
   }
 
+  /** Ключи, под которыми строка записана в указатель колонки. */
   private keys(c: ListResultColumn, list: Variants): Iterable<string> {
-    return c.field === 'names' ? new Set([...list.values()].map((v) => v.tokens[0] ?? '')) : list.keys();
+    return c.field === 'names' ? [...list.values()].flatMap(nameKeys) : list.keys();
   }
 
   /** Новая строка или строка, в которую влилась другая: значения у строки только прибавляются. */
   add(g: Group): void {
+    this.all.add(g);
     for (const c of this.scalars) {
       const list = g.scalar.get(c.id);
       if (!list) {
@@ -649,6 +869,7 @@ class GroupIndex {
   }
 
   remove(g: Group): void {
+    this.all.delete(g);
     for (const c of this.scalars) {
       this.empty.get(c.id)!.delete(g);
       const list = g.scalar.get(c.id);
@@ -656,40 +877,54 @@ class GroupIndex {
     }
   }
 
-  /** Строки, среди которых все совместимые с g; null — отобрать нечем (у g нет колонок-атрибутов). Могут повторяться. */
-  candidates(g: Group): Set<Group>[] | null {
+  /**
+   * Строки, среди которых все совместимые с g; null — отобрать нечем: перебирать надо все. Могут повторяться.
+   * sameNames — только строки, у которых ФИО из тех же слов (без ошибок записи), и пустые.
+   */
+  candidates(g: Group, sameNames = false): Set<Group>[] | null {
     let best: Set<Group>[] | null = null;
     let size = Infinity;
     for (const c of this.scalars) {
       const list = g.scalar.get(c.id);
       if (!list) continue;
+      const map = this.byKey.get(c.id)!;
       const sets = [this.empty.get(c.id)!];
-      for (const key of this.keys(c, list)) {
-        const set = this.byKey.get(c.id)!.get(key);
-        if (set) sets.push(set);
+      const take = (keys: Iterable<string>) => {
+        for (const key of keys) {
+          const set = map.get(key);
+          if (set?.size) sets.push(set);
+        }
+      };
+      const count = (keys: readonly string[]): number => keys.reduce((sum, key) => sum + (map.get(key)?.size ?? 0), 0);
+      if (c.field !== 'names') take(list.keys());
+      else {
+        for (const v of list.values()) {
+          const look = nameLookup(v);
+          take(look.all);
+          // Из ключей «хватит любого» берётся тот, по которому строк меньше.
+          if (look.same.length) take([look.same.reduce((x, y) => (count([y]) < count([x]) ? y : x))]);
+          if (sameNames) continue;
+          take(look.rest);
+          if (look.near.length) take(look.near.reduce((x, y) => (count(y) < count(x) ? y : x)));
+        }
       }
       const n = sets.reduce((sum, s) => sum + s.size, 0);
       if (n < size) [best, size] = [sets, n];
     }
-    return best;
+    // Наборы пересекаются (у ФИО — особенно: одна строка лежит под многими ключами): отбор, в котором строк с
+    // повторами больше, чем их всего, хуже простого перебора.
+    return size > this.all.size ? null : best;
   }
 }
 
-/** Могут ли два написания ФИО быть одним человеком: слова совпадают по порядку, инициал подходит к слову на ту же букву. */
-function sameNameWords(x: readonly string[], y: readonly string[]): boolean {
-  const n = Math.min(x.length, y.length);
-  for (let i = 0; i < n; i++) {
-    const [a, b] = [x[i]!, y[i]!];
-    if (a !== b && !((a.length === 1 || b.length === 1) && a[0] === b[0])) return false;
-  }
-  return n > 0;
-}
+/** Могут ли два написания ФИО быть одним человеком: как при свёртке (nameDistance), но инициал подходит к слову на ту же букву. */
+const sameNameWords = (x: readonly string[], y: readonly string[]): boolean => nameDistance(x, y, true) !== null;
 
 /**
- * Один ли человек в ответе на поиск по ФИО без даты рождения. Считаются варианты «ФИО + дата рождения»:
+ * Один ли человек в ответе на поиск по ФИО (с датой рождения или без). Считаются варианты «ФИО + дата рождения»:
  *   none   — ничего не найдено;
  *   single — вариант один: дата рождения во всех записях одна, а ФИО записей с датой не противоречат друг другу
- *            (неполное ФИО и инициалы подходят к полному);
+ *            (другой порядок слов, ошибка в 1–2 буквы, неполное ФИО и инициалы подходят к полному);
  *   many   — вариантов несколько;
  *   undated — записи есть, но ни в одной нет ФИО вместе с датой: сказать, сколько это людей, нельзя.
  * При single leaks — записи этого человека: с его ФИО или без ФИО; запись без даты с чужим ФИО (поиск по инициалам)
@@ -727,20 +962,21 @@ export function singlePerson(leaks: readonly LeakCard[]): { state: 'none' | 'man
     const list = filled(t.names);
     if (!list.length) return [t];
     if (!list.some((n) => sameNameWords(words(n), full.words))) return [];
-    return [{ ...t, names: list.map((n) => (sameNameWords(words(n), full.words) && !samePrefix(words(n), full.words) ? full.text : n)) }];
+    return [{ ...t, names: list.map((n) => (sameNameWords(words(n), full.words) && nameDistance(words(n), full.words) === null ? full.text : n)) }];
   };
   return { state: 'single', leaks: leaks.map((card) => ({ ...card, tuples: (card.tuples ?? []).flatMap(own) })) };
 }
 
-/** Ячейки ФИО строки результата, составленной из исходного списка, — по тем же правилам, что и найденное поиском. */
-export const listNameCells = (name: string, cols: readonly ListResultColumn[]): Record<string, string> =>
-  aggregateLeakTuples([{ leak: '', tuples: [{ tuple: 0, names: [name] }] }], cols)[0] ?? {};
+/** Ячейки строки результата, составленной из исходного списка (ФИО и дата рождения), — по тем же правилам, что и найденное поиском. */
+export const listPersonCells = (person: { name: string; date: string | null }, cols: readonly ListResultColumn[]): Record<string, string> =>
+  aggregateLeakTuples([{ leak: '', tuples: [{ tuple: 0, names: [person.name], ...(person.date ? { bdays: [person.date] } : {}) }] }], cols)[0] ?? {};
 
 /**
  * Записи утечек → строки списка результатов (ячейки по id колонки). leaks — всё найденное по одной строке
  * исходного списка; одна и та же запись (утечка + номер), пришедшая из двух поисков, учитывается один раз.
+ * scan — для тестов: без указателя строк, полным перебором; итог обязан быть тем же.
  */
-export function aggregateLeakTuples(leaks: readonly LeakCard[], cols: readonly ListResultColumn[]): Record<string, string>[] {
+export function aggregateLeakTuples(leaks: readonly LeakCard[], cols: readonly ListResultColumn[], scan = false): Record<string, string>[] {
   const seen = new Set<string>();
   const tuples: Group[] = [];
   for (const card of leaks) for (const t of card.tuples ?? []) {
@@ -757,19 +993,27 @@ export function aggregateLeakTuples(leaks: readonly LeakCard[], cols: readonly L
 
   const scalars = cols.filter((c) => !c.multi);
   const index = new GroupIndex(scalars);
+  const candidates = (g: Group, sameNames = false): Iterable<Iterable<Group>> => (scan ? null : index.candidates(g, sameNames)) ?? [order.keys()];
+  /** У записи из колонок-атрибутов — одно ФИО. */
+  const nameOnly = (g: Group): boolean => g.scalar.size === 1 && scalars.some((c) => c.field === 'names' && g.scalar.has(c.id));
   /** Строка → её номер по порядку появления; после слияния двух строк остаётся меньший. */
   const order = new Map<Group, number>();
   for (const t of tuples) {
     let best: Group | null = null;
     let bestScore = -1;
-    for (const set of index.candidates(t) ?? [order.keys()]) for (const g of set) {
-      const n = shared(g, t, scalars);
-      if (n < 0) continue;
-      const score = n * 1000 + Math.min(999, sharedMulti(g, t));
-      if (score > bestScore || (score === bestScore && order.get(g)! < order.get(best!)!)) {
-        best = g;
-        bestScore = score;
+    // Запись с одним ФИО сначала ищет строку с ФИО из тех же слов: такая строка лучше любой похожей (целая колонка
+    // против половины), и перебирать похожие — а с частым именем это почти все строки — уже не нужно.
+    for (const sameNames of !scan && nameOnly(t) ? [true, false] : [false]) {
+      for (const set of candidates(t, sameNames)) for (const g of set) {
+        const n = shared(g, t, scalars);
+        if (n < 0) continue;
+        const score = n * 1000 + Math.min(999, sharedMulti(g, t));
+        if (score > bestScore || (score === bestScore && order.get(g)! < order.get(best!)!)) {
+          best = g;
+          bestScore = score;
+        }
       }
+      if (bestScore >= 1000) break;
     }
     if (best) merge(best, t);
     else {
@@ -786,7 +1030,7 @@ export function aggregateLeakTuples(leaks: readonly LeakCard[], cols: readonly L
     const own = order.get(g)!;
     let found: Group | null = null;
     let at = Infinity;
-    for (const set of index.candidates(g) ?? [order.keys()]) for (const x of set) {
+    for (const set of candidates(g)) for (const x of set) {
       const n = order.get(x)!;
       if (x === g || n >= at || n < own !== before || shared(g, x, scalars) < 0) continue;
       found = x;

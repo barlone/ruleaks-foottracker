@@ -12,7 +12,7 @@ export interface ListSetup {
   targetId: string;
   /** Отмеченные варианты поиска (ListSearchVariant.id); null — изначальные (defaultOn). */
   variants: Set<string> | null;
-  /** Вариант «ФИО без даты» → правило единственного варианта (ListAmbiguity); нет записи — писать всё найденное. */
+  /** Вариант поиска по ФИО → правило единственного варианта (ListAmbiguity); нет записи — писать всё найденное. */
   ambiguity: Record<string, ListAmbiguity>;
   /** Какие строки исходного списка идут в поиск. */
   filter: ListRowFilter;

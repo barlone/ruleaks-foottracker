@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
-  LIST_MAX_ROWS, LIST_TEXTLIST, aggregateLeakTuples, chosenListVariants, findKind, listCheckColumns, listChecksProblem, listCopiesProblem, listConditionValid, listMarkColumns, listNameCells, listResultColumns, listRowPasses,
-  isPlainName, newId, singlePerson,
+  LIST_MAX_ROWS, LIST_TEXTLIST, aggregateLeakTuples, chosenListVariants, findKind, listCheckColumns, listChecksProblem, listCopiesProblem, listConditionValid, listMarkColumns, listPersonCells, listQueryPerson, listResultColumns, listRowPasses,
+  isNameVariant, newId, singlePerson,
   planListRows, rawSearchPath, searchParams,
   type LeakCard, type ListAmbiguity, type ListColumn, type ListResultColumn, type ListRow, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
 } from '@ft/shared';
@@ -316,8 +316,8 @@ class ListSearchRun implements StepRun {
     // Все ли поиски строки дали полный ответ: после сбоя шлюза или обрезанного ответа найденное по строке неполно, и «обработано» ей не ставится.
     // Отказ «неверные параметры» сбоем не считается — повтор ничего не изменит.
     let complete = true;
-    /** ФИО исходной строки, поиск по которому оказался неоднозначным (ListAmbiguity), и что с ним делать. */
-    let unclear: { name: string; rule: ListAmbiguity } | null = null;
+    /** Поиск по ФИО исходной строки, оказавшийся неоднозначным (ListAmbiguity), и что с ним делать. */
+    let unclear: { query: PlannedListRow['queries'][number]; rule: ListAmbiguity } | null = null;
     for (let i = 0; i < row.queries.length; i++) {
       // Запрос был, а ответа нет: исполнитель бросил шаг после сбоев (его предел maxFails считан на начало шага и
       // успехом внутри шага не сбрасывается). Поиск не выполнялся — строка неполна, это не «неверные параметры».
@@ -331,7 +331,7 @@ class ListSearchRun implements StepRun {
         let got = leaksOf(res.body);
         this.fails = 0;
         const cut = (res.body as { job?: { truncated?: unknown } } | null)?.job?.truncated === true;
-        // ФИО без даты рождения с правилом «только единственный вариант». У заданий, поставленных раньше, правил нет.
+        // Поиск по ФИО с правилом «только единственный вариант». У заданий, поставленных раньше, правил нет.
         const query = row.queries[i]!;
         const rule = req.ambiguity?.[query.variant];
         if (rule) {
@@ -339,7 +339,7 @@ class ListSearchRun implements StepRun {
           // По обрезанному ответу нельзя сказать, что человек один: остальные могли не поместиться.
           if (person.state === 'single' && !cut) got = person.leaks;
           else if (person.state !== 'none') {
-            unclear ??= { name: query.value, rule };
+            unclear ??= { query, rule };
             got = [];
             // Несколько вариантов видно и в неполном ответе: полный ничего бы не изменил — строка не считается неполной.
             if (person.state === 'many') continue;
@@ -374,7 +374,7 @@ class ListSearchRun implements StepRun {
       // Данные исходного списка — отдельной строкой, только если другие поиски по этой строке ничего не дали: у
       // найденных ими строк колонки из исходного списка и так заполнены.
       if (unclear.rule === 'source' && !hits) {
-        const cells = listNameCells(unclear.name, cols);
+        const cells = listPersonCells(listQueryPerson(unclear.query), cols);
         if (Object.keys(cells).length || row.copied) folded.push(cells);
       }
     }
@@ -477,8 +477,8 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
 
   const variants = chosenListVariants(source.columns, req.variants);
   if (!variants.length) throw bad('не выбран вариант поиска');
-  if (Object.keys(req.ambiguity).some((id) => !variants.some((v) => v.id === id && isPlainName(v)))) {
-    throw bad('правило единственного варианта задано не для отмеченного поиска по ФИО без даты рождения');
+  if (Object.keys(req.ambiguity).some((id) => !variants.some((v) => v.id === id && isNameVariant(v)))) {
+    throw bad('правило единственного варианта задано не для отмеченного поиска по ФИО');
   }
   if (req.filter.cond && !listConditionValid(source.columns, req.filter.cond.columnId)) throw bad('колонки условия допуска нет в исходном списке');
   if (req.markColumnId) {

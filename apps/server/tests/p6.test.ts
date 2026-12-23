@@ -63,7 +63,43 @@ test('folding: merges follow the rules and thousands of records take a moment', 
     ]), cols),
     [{ n: 'Иванов Иван Иванович', i: '1', p: '79000000002; 79000000001' }, { n: 'Иванов Пётр', i: '2' }],
   );
-  const many = card(Array.from({ length: 5000 }, (_, i) => ({ names: [`Иванов${i % 1500} Иван`], ...(i % 3 ? { inns: [String(i % 1500)] } : {}), phones: [`7900${String(i).padStart(7, '0')}`] })));
+  // Порядок слов и ошибка записи в 1–2 буквы — то же ФИО; дата рождения или ИНН по-прежнему разводят людей.
+  const people = [['n', 'names'], ['b', 'bdays'], ['i', 'inns'], ['s', 'snilss']].map(([id, field]) => ({ id, field, multi: false })) as unknown as ListResultColumn[];
+  const fold = (...tuples: object[]) => aggregateLeakTuples(card(tuples), people);
+  assert.deepEqual(
+    fold({ names: ['Иван Краснов Николаевич'], bdays: ['18.02.1988'], snilss: ['21230592008'] }, { names: ['Краснов Иван Николаевич'], bdays: ['1988-02-18'], inns: ['180101506238'] }),
+    [{ n: 'Иван Краснов Николаевич', b: '18.02.1988', i: '180101506238', s: '21230592008' }],
+  );
+  assert.equal(fold({ names: ['Бормотов Алексей Вячеславович'], inns: ['1'] }, { names: ['Вечеславович Алексей Борматов'], bdays: ['26.10.1979'] }).length, 1);
+  assert.equal(fold({ names: ['Бахтин Андрей'], inns: ['1'] }, { names: ['Сергеевич Андрей Бахтин'] }, { names: ['Бахтин Сергеевич Андрей'], bdays: ['28.07.1987'] }).length, 1);
+  for (const [x, y] of [['Иванов Иван Иванович', 'Иванов Илья Иванович'], ['Ли Ян', 'Ли Ия'], ['Иванов Иван', 'Иван Иванович Петров'], ['Иванов Пётр Ильич', 'Петров Иван Ильич'], ['Краснов Иван Николаевич', 'Краснова Ивана Николаевна']]) {
+    assert.equal(fold({ names: [x] }, { names: [y] }).length, 2, `${x} / ${y}`);
+    assert.equal(fold({ names: [y] }, { names: [x] }).length, 2, `${y} / ${x}`);
+  }
+  assert.equal(fold({ names: ['Иван Краснов Николаевич'], bdays: ['18.02.1988'] }, { names: ['Краснов Иван Николаевич'], bdays: ['18.02.1989'] }).length, 2);
+  // Запись без ИНН идёт к точно такому же ФИО, а не к похожему.
+  assert.deepEqual(
+    fold({ names: ['Борматов Алексей'], inns: ['1'] }, { names: ['Бормотов Алексей'], inns: ['2'] }, { names: ['Алексей Бормотов'], bdays: ['26.10.1979'] }).map((r) => [r.i, r.b]),
+    [['1', undefined], ['2', '26.10.1979']],
+  );
+
+  // Указатель строк (отбор по ключам ФИО с перестановками и опечатками) не меняет итог полного перебора.
+  let seed = 7;
+  const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  const typo = (w: string) => (rnd(5) ? w : rnd(2) ? w.slice(0, -1) : `${w.slice(0, 2)}ъ${w.slice(3)}`);
+  const pick = (list: string[]) => typo(list[rnd(list.length)]!);
+  for (let round = 0; round < 150; round++) {
+    const leaks = card(Array.from({ length: 5 + rnd(50) }, () => ({
+      names: rnd(9) ? [[pick(['Краснов', 'Дорохов', 'Бормотов', 'Ли']), pick(['Иван', 'Олег', 'Алексей']), pick(['Николаевич', 'Евгеньевич'])].slice(0, 1 + rnd(3)).sort(() => rnd(3) - 1).join(' ')] : undefined,
+      bdays: rnd(3) ? [`0${1 + rnd(3)}.01.1980`] : undefined,
+      inns: rnd(4) ? undefined : [String(rnd(5))],
+    })));
+    assert.deepEqual(aggregateLeakTuples(leaks, people), aggregateLeakTuples(leaks, people, true));
+  }
+
+  // Фамилии различаются не меньше чем в три буквы — иначе это было бы одно ФИО с ошибкой записи.
+  const surname = (k: number) => [...String(k)].map((d) => 'абвгдежзик'[Number(d)]!.repeat(3)).join('');
+  const many = card(Array.from({ length: 5000 }, (_, i) => ({ names: [`Иванов${surname(i % 1500)} Иван`], ...(i % 3 ? { inns: [String(i % 1500)] } : {}), phones: [`7900${String(i).padStart(7, '0')}`] })));
   const started = performance.now();
   assert.equal(aggregateLeakTuples(many, cols).length, 1500);
   assert.ok(performance.now() - started < 1500);

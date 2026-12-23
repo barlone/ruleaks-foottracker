@@ -371,9 +371,9 @@ The page picks and checks the source list (any readable; not empty, with at leas
 `LIST_SEARCH_KINDS` / `listSearchColumns` in `@ft/shared` `lists.ts`), its search variants — one per searchable column
 plus «ФИО + дата рождения» for every names × bdays column pair (`listSearchVariants`; it skips a row
 without a date — `listRowQueries`; the separate «ФИО без даты» variant is off by default when a date column exists,
-and chosen together with the dated one it searches only the rows without a date; its `ambiguity` rule — two nested checkboxes, `skip` | `source` per variant
+and chosen together with the dated one it searches only the rows without a date; the `ambiguity` rule of either name variant — two nested checkboxes, `skip` | `source` per variant
 id — writes the finds only when the answer holds one «ФИО + дата рождения» (`singlePerson`; a cut answer or no dated
-record is ambiguous too), otherwise nothing or one row of the source name + `copies`, counted in `ambiguous`), an optional
+record is ambiguous too), otherwise nothing or one row of the source name (+ date of a dated search) + `copies`, counted in `ambiguous`), an optional
 row selection — start row, how many rows, admission condition by a flag or a colour-mark column (`ListRowFilter`,
 `planListRows`; rows failing the condition or having no value for the chosen variants are skipped and not counted; optional
 `markColumnId` — a flag column of the source list the job raises on a row once all its searches answered and
@@ -402,7 +402,7 @@ for each picked source row it runs the chosen raw searches, folds all leak tuple
 `aggregateLeakTuples` (`@ft/shared` `listSearch.ts`) and appends them to the results list at once, then saves the progress, so a stopped job
 loses nothing (a row whose finds do not fit under `LIST_MAX_ROWS` is not written at all and stays unprocessed). Folding: only fields that have a column count; tuples merge unless a single-value (attribute) column
 has different values in both, text-list columns just accumulate; values are compared normalized (`attrValueKey`, dates
-in any notation, a name also matches its own prefix). «Not contradicting» is not transitive, so tuples are taken from
+in any notation, names compare as word sets — `nameDistance`: any word order, ≤ 2 mistyped letters at an equal word count, a partial name matches a full one holding all its words; an exact name outranks a similar one). «Not contradicting» is not transitive, so tuples are taken from
 the most filled to the least and each joins the row it shares most matching columns with (then most shared text-list
 values, then the earlier row). The page polls `listSearch.current` (progress window with «Свернуть», a status card
 with the last processed source row — the way to resume by hand after a failure or a cancel). Task data: `params` =

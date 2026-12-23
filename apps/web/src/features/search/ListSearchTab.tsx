@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, CheckCircle2, Columns3, ExternalLink, Filter, Group, ListFilter, ListOrdered, OctagonX, Plus, Search as SearchIcon, SearchCheck, Table2, Ungroup, X } from 'lucide-react';
 import {
   LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_SEARCH_KINDS, LIST_TEXTLIST, SEARCH_KINDS, TAG_COLORS, listCheckColumns, listChecksProblem, listConditionColumns, listConditionValid, listCopiesProblem, listCopyFits,
-  isPlainName, listMarkColumns, listResultColumns, listSearchActive, listSearchColumns, listSearchVariants,
+  isNameVariant, listMarkColumns, listResultColumns, listSearchActive, listSearchColumns, listSearchVariants,
   type DataListSummary, type LeakField, type ListAmbiguity, type ListColumn, type ListRowFilter, type ListRowJoin, type ListSearchJobView, type ListSearchRequest, type ListSearchVariant, type ListTargetMode,
 } from '@ft/shared';
 import { ColorMark } from '../../components/ColorMark.tsx';
@@ -146,7 +146,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         sourceId: source.id,
         targetId: target.id,
         variants: [...variants],
-        ambiguity: Object.fromEntries(Object.entries(setup.ambiguity).filter(([id]) => allVariants.some((v) => v.id === id && variants.has(id) && isPlainName(v)))),
+        ambiguity: Object.fromEntries(Object.entries(setup.ambiguity).filter(([id]) => allVariants.some((v) => v.id === id && variants.has(id) && isNameVariant(v)))),
         filter: setup.filter,
         markColumnId: setup.markColumnId,
         targetMode: target.rowCount > 0 ? setup.targetMode : null,
@@ -945,7 +945,7 @@ function VariantPicker({
   variants: ListSearchVariant[];
   value: ReadonlySet<string>;
   onChange: (ids: Set<string>) => void;
-  /** Правила единственного варианта у «ФИО без даты»; у снятого варианта правило помнится, но не действует. */
+  /** Правила единственного варианта у поисков по ФИО; у снятого варианта правило помнится, но не действует. */
   ambiguity: Readonly<Record<string, ListAmbiguity>>;
   onAmbiguity: (next: Record<string, ListAmbiguity>) => void;
 }) {
@@ -994,8 +994,9 @@ function VariantPicker({
                 </span>
               )}
             </label>
-            {isPlainName(v) && (
+            {isNameVariant(v) && (
               <SingleRule
+                dated={v.withBday}
                 enabled={value.has(v.id)}
                 value={ambiguity[v.id] ?? null}
                 onChange={(rule) => {
@@ -1012,8 +1013,8 @@ function VariantPicker({
   );
 }
 
-/** Два вложенных чекбокса под «ФИО без даты»: писать только единственного человека и что делать, если он не один. */
-function SingleRule({ enabled, value, onChange }: { enabled: boolean; value: ListAmbiguity | null; onChange: (rule: ListAmbiguity | null) => void }) {
+/** Два вложенных чекбокса под поиском по ФИО (с датой и без): писать только единственного человека и что делать, если он не один. */
+function SingleRule({ enabled, dated, value, onChange }: { enabled: boolean; dated: boolean; value: ListAmbiguity | null; onChange: (rule: ListAmbiguity | null) => void }) {
   const single = enabled && value !== null;
   const box = (on: boolean, able: boolean, title: string, hint: string, set: (on: boolean) => void) => (
     <label className={clsx('flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm', able ? 'cursor-pointer' : 'opacity-50')}>
@@ -1029,7 +1030,9 @@ function SingleRule({ enabled, value, onChange }: { enabled: boolean; value: Lis
         (on) => onChange(on ? 'skip' : null))}
       <div className="pl-6">
         {box(single && value === 'source', single, t('Добавлять только данные из исходного списка при неоднозначности'),
-          t('Если вариантов несколько или даты рождения нет ни в одной записи, добавится строка с ФИО и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.'),
+          dated
+            ? t('Если вариантов несколько, добавится строка с ФИО, датой рождения и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.')
+            : t('Если вариантов несколько или даты рождения нет ни в одной записи, добавится строка с ФИО и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.'),
           (on) => onChange(on ? 'source' : 'skip'))}
       </div>
     </div>

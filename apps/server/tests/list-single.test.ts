@@ -70,7 +70,7 @@ async function setup(t: TestContext) {
     await d.tasks.finish(task.id, 'r', { state: 'done', error: null, progress } as never, null as never);
     return { rows: (await d.lists.get(target.id))!.rows.map((r) => r.cells), progress };
   };
-  return { d, owner, req, run };
+  return { d, owner, req, run, source, target };
 }
 
 const one = cards({ names: [IVAN], bdays: [D1], inns: ['500100732259'] });
@@ -127,6 +127,76 @@ test('the same rule for a name with a date: namesakes born on one day are ambigu
   // Из исходного списка — ФИО и дата рождения, с которой шёл поиск.
   const kept = await run({ variants: [DATED], ambiguity: { [DATED]: 'source' } }, { leaks: namesakes });
   assert.deepEqual(kept.rows, [{ [NAME]: 'Иванов Иван', [BDAY]: D1, [NOTE]: 'Капитан' }]);
+});
+
+test('rows with nothing found or nothing to search by are written from the source list when asked', async (t) => {
+  const { d, owner, req, run, source, target } = await setup(t);
+  const keep = { keepUnfound: true };
+  // Ничего не найдено: без настройки — ничего, с ней — данные исходной строки; это не находка.
+  assert.deepEqual((await run({}, { leaks: [] })).rows, []);
+  const unfound = await run(keep, { leaks: [] });
+  assert.deepEqual(unfound.rows, [{ [NAME]: 'Иванов Иван', [NOTE]: 'Капитан' }]);
+  assert.deepEqual([unfound.progress.bare, unfound.progress.found, unfound.progress.written, unfound.progress.marked], [1, 0, 1, 1]);
+  // У поиска с датой — и дата рождения исходной строки.
+  assert.deepEqual((await run({ ...keep, variants: [DATED] }, { leaks: [] })).rows, [{ [NAME]: 'Иванов Иван', [BDAY]: D1, [NOTE]: 'Капитан' }]);
+  // Найденное пишется как раньше; неоднозначность решает своё правило, а не эта настройка.
+  assert.equal((await run(keep, { leaks: one })).progress.bare, 0);
+  assert.deepEqual((await run({ ...keep, ambiguity: { [VARIANT]: 'skip' } }, { leaks: two })).rows, []);
+  // Фильтр строк результата действует и здесь.
+  assert.deepEqual((await run({ ...keep, checks: [{ kind: 'column', join: 'and', op: 'filled', columnId: INN }] }, { leaks: [] })).rows, []);
+
+  // Шлюз не ответил — строка не обработана и не пишется: её найдёт повторный поиск.
+  const failing = async () => {
+    await startListSearch(d, owner, req(keep));
+    const task = (await d.tasks.claim('r', ['list-search'], 1, 60_000, { ownerId: owner.id }))[0]!;
+    const steps = await listSearchSteps(d).open(task);
+    assert.ok('next' in steps);
+    await steps.apply(0, { outcomes: [{ ok: false, error: 'нет связи' }] });
+    const progress = steps.progress() as Record<string, number>;
+    await d.tasks.finish(task.id, 'r', { state: 'done', error: null, progress } as never, null as never);
+    return { rows: (await d.lists.get(target.id))!.rows, progress };
+  };
+  const failed = await failing();
+  assert.deepEqual([failed.rows.length, failed.progress.bare, failed.progress.marked], [0, 0, 0]);
+
+  // Строки, по которым искать нечего (ФИО не для поиска, ФИО нет), идут в результат на своих местах; пустая — нет.
+  await d.lists.addRows(source.id, [
+    { id: newId(), cells: { [SNAME]: 'John Smith', [POST]: 'Майор' } },
+    { id: newId(), cells: { [POST]: 'Сержант' } },
+    { id: newId(), cells: { [SPHONE]: '79990000002' } },
+    { id: newId(), cells: { [SNAME]: 'Петров Пётр Петрович' } },
+    { id: newId(), cells: { [SNAME]: 'Smith' } },
+  ]);
+  const all = async (p: object) => {
+    await startListSearch(d, owner, req(p));
+    const task = (await d.tasks.claim('r', ['list-search'], 1, 60_000, { ownerId: owner.id }))[0]!;
+    const steps = await listSearchSteps(d).open(task);
+    assert.ok('next' in steps);
+    assert.equal(await steps.apply(0, { outcomes: [{ ok: true, body: { job: { state: 'done', leaks: one } } }] }), null);
+    assert.equal(await steps.apply(1, { outcomes: [{ ok: true, body: { job: { state: 'done', leaks: [] } } }] }), null);
+    const progress = steps.progress() as Record<string, number>;
+    await d.tasks.finish(task.id, 'r', { state: 'done', error: null, progress } as never, null as never);
+    return { rows: (await d.lists.get(target.id))!.rows.map((r) => r.cells), progress };
+  };
+  const plain = await all({});
+  assert.deepEqual([plain.rows.length, plain.progress.total, plain.progress.skipped, plain.progress.bare], [1, 2, 4, 0]);
+  const kept = await all(keep);
+  assert.deepEqual(kept.rows, [
+    { [NAME]: IVAN, [BDAY]: D1, [INN]: '500100732259', [NOTE]: 'Капитан' },
+    { [NAME]: 'John Smith', [NOTE]: 'Майор' },
+    { [NOTE]: 'Сержант' },
+    { [NAME]: 'Петров Пётр Петрович' },
+    { [NAME]: 'Smith' },
+  ]);
+  // Строка с одним телефоном: по телефону поиск не отмечен, записать нечего — пропущена.
+  assert.deepEqual([kept.progress.total, kept.progress.skipped, kept.progress.bare, kept.progress.found, kept.progress.written], [2, 1, 4, 1, 5]);
+  // Условие допуска сильнее: не прошедшие его строки не добавляются.
+  // (флаг прежние поиски подняли у двух строк, по которым шёл поиск; остальные четыре — пропущены)
+  const cond = await run({ ...keep, markColumnId: null, filter: { start: null, count: null, cond: { columnId: DONE, value: 'set' } } }, { leaks: one });
+  assert.deepEqual([cond.rows.length, cond.progress.total, cond.progress.skipped, cond.progress.bare], [1, 2, 4, 0]);
+  // Старый набор параметров читается без настройки.
+  const { keepUnfound: _none, ...old } = req({});
+  assert.equal(listPresetParams({ params: old })?.keepUnfound, false);
 });
 
 test('the rule is refused for other variants; an old preset loads without it', async (t) => {

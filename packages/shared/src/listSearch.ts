@@ -103,6 +103,11 @@ export const ListSearchRequest = z.object({
   }),
   /** Обязателен, когда список результатов не пуст. */
   targetMode: ListTargetMode.nullable(),
+  /**
+   * Строка исходного списка, по которой ничего не нашлось или искать нечего (нет значения для отмеченных вариантов
+   * поиска), всё равно даёт строку результата — из данных исходного списка (listSourceCells и copies).
+   */
+  keepUnfound: z.boolean().default(false),
   /** Колонки списка результатов, в которые писать найденное. */
   columns: z.array(Id).min(1).max(50),
   /** Колонка — текстовый список → поле ответа шлюза, значения которого она собирает. */
@@ -152,6 +157,8 @@ export interface ListSearchJobView {
   rejected: number;
   /** Строк, по которым поиск по ФИО оказался неоднозначным (ListAmbiguity): найденное по нему не записано. */
   ambiguous: number;
+  /** Строк, записанных из одних данных исходного списка, потому что ничего не нашлось или искать было нечего (keepUnfound). */
+  bare: number;
   /** Поисков, на которые шлюз ответил ошибкой. */
   errors: number;
   /** Поисков, на которые шлюз отдал не все записи (слишком много или не хватило времени). */
@@ -311,6 +318,37 @@ export interface PlannedListRow {
   queries: ListRowQuery[];
   /** Ячейки, которые получит каждая найденная по ней строка (copyListCells); нет — переносить нечего. */
   copied?: Record<string, string>;
+  /** Её собственные значения, по которым идёт поиск, — ячейками списка результатов (listSourceCells); у старых заданий нет. */
+  own?: Record<string, string>;
+  /**
+   * Строки исходного списка перед ней (after — после неё, только у последней), по которым искать нечего: их данные
+   * пишутся в список результатов вместе с ней (keepUnfound). cells — уже с перенесёнными колонками.
+   */
+  before?: BareListRow[];
+  after?: BareListRow[];
+}
+
+/** Строка исходного списка, по которой поиска нет: номер в списке (с 1) и ячейки строки результата. */
+export interface BareListRow {
+  pos: number;
+  cells: Record<string, string>;
+}
+
+/**
+ * Данные исходной строки ячейками списка результатов: значения колонок, по которым идут отмеченные варианты поиска
+ * (ФИО, дата рождения, телефон…), — в колонки результата с тем же полем, по тем же правилам, что и найденное поиском.
+ */
+export function listSourceCells(
+  row: ListRow, variants: readonly ListSearchVariant[], source: readonly Pick<ListColumn, 'id' | 'type'>[], cols: readonly ListResultColumn[],
+): Record<string, string> {
+  const tuple: Partial<Record<LeakField, string[]>> = {};
+  for (const id of new Set(variants.flatMap((v) => v.columns))) {
+    const field = source.find((c) => c.id === id)?.type;
+    const value = (row.cells[id] ?? '').trim();
+    if (!value || !isLeakField(field)) continue;
+    (tuple[field] ??= []).push(field === 'bdays' ? listDate(value) ?? value : value);
+  }
+  return aggregateLeakTuples([{ leak: '', tuples: [{ tuple: 0, ...tuple }] }], cols)[0] ?? {};
 }
 
 /**
@@ -318,24 +356,42 @@ export interface PlannedListRow {
  * условие допуска и имеющие хотя бы один поиск (значение для отмеченного варианта, пригодное для шлюза).
  * В filter.count входят только такие строки — «искать 20 строк» значит двадцать поисков по строкам, а не двадцать
  * первых строк, среди которых искать может быть не по чему. skipped — сколько строк пропущено по дороге.
+ * own — данные для строк «из исходного списка»: колонки исходного списка и колонки результата, которые заполняет
+ * поиск. keep (keepUnfound) — строки, прошедшие условие допуска, по которым искать нечего, не пропускаются, а
+ * прикрепляются к соседней строке плана (before / after) и в skipped не входят; пустые (нечего записать) — пропускаются.
  */
 export function planListRows(
   rows: readonly ListRow[], filter: ListRowFilter, variants: readonly ListSearchVariant[],
   copies: readonly ListColumnCopy[] = [], target: readonly Pick<ListColumn, 'id' | 'type'>[] = [],
+  own?: { source: readonly Pick<ListColumn, 'id' | 'type'>[]; cols: readonly ListResultColumn[]; keep: boolean },
 ): { rows: PlannedListRow[]; skipped: number } {
   const out: PlannedListRow[] = [];
   let skipped = 0;
+  /** Строки без поиска, ждущие следующую строку плана. */
+  let bare: BareListRow[] = [];
   for (let i = Math.max(0, (filter.start ?? 1) - 1); i < rows.length; i++) {
     if (filter.count !== null && out.length >= filter.count) break;
-    const queries = listRowAdmitted(rows[i]!, filter.cond) ? listRowQueries(rows[i]!, variants) : [];
+    const admitted = listRowAdmitted(rows[i]!, filter.cond);
+    const queries = admitted ? listRowQueries(rows[i]!, variants) : [];
+    const copied = copyListCells(rows[i]!, copies, target);
+    const mine = own ? listSourceCells(rows[i]!, variants, own.source, own.cols) : {};
     if (!queries.length) {
-      skipped++;
+      const cells = { ...mine, ...copied };
+      if (own?.keep && admitted && Object.keys(cells).length) bare.push({ pos: i + 1, cells });
+      else skipped++;
       continue;
     }
     const planned: PlannedListRow = { id: rows[i]!.id, pos: i + 1, queries };
-    const copied = copyListCells(rows[i]!, copies, target);
     if (Object.keys(copied).length) planned.copied = copied;
+    if (Object.keys(mine).length) planned.own = mine;
+    if (bare.length) planned.before = bare;
+    bare = [];
     out.push(planned);
+  }
+  // Строки без поиска после последней строки плана. Плана нет вовсе — искать нечего, и запускать поиск незачем.
+  if (bare.length) {
+    if (out.length) out.at(-1)!.after = bare;
+    else skipped += bare.length;
   }
   return { rows: out, skipped };
 }

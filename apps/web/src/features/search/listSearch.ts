@@ -14,6 +14,8 @@ export interface ListSetup {
   variants: Set<string> | null;
   /** Правило единственного варианта (ListAmbiguity) — одно на все отмеченные поиски по ФИО; null — писать всё найденное. */
   nameRule: ListAmbiguity | null;
+  /** Строка, по которой ничего не нашлось или искать нечего, даёт строку результата из данных исходного списка. */
+  keepUnfound: boolean;
   /** Какие строки исходного списка идут в поиск. */
   filter: ListRowFilter;
   /** Колонка-флаг исходного списка, которой отмечаются обработанные строки; null — не отмечать. */
@@ -107,6 +109,7 @@ export const setupFromRequest = (r: ListSearchRequest): ListSetup => ({
   variants: new Set(r.variants),
   // В запросе правило записано у каждого варианта по ФИО; в форме оно общее.
   nameRule: Object.values(r.ambiguity)[0] ?? null,
+  keepUnfound: r.keepUnfound,
   filter: r.filter,
   markColumnId: r.markColumnId,
   targetMode: r.targetMode,
@@ -181,7 +184,7 @@ export const resetCheckColumns = (list: readonly ListCheckDraft[]): ListCheckDra
   list.map((c) => (c.kind === 'group' ? { ...c, rules: resetCheckColumns(c.rules) } : c.kind === 'age' ? c : { ...c, columnId: '' }));
 
 export const EMPTY_LIST_SETUP: ListSetup = {
-  sourceId: '', targetId: '', variants: null, nameRule: null, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, copies: [], checks: [],
+  sourceId: '', targetId: '', variants: null, nameRule: null, keepUnfound: false, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, copies: [], checks: [],
 };
 
 /** Соответствие «текстовый список → поле шлюза» для всех таких колонок: выбор пользователя или догадка. */

@@ -146,6 +146,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         sourceId: source.id,
         targetId: target.id,
         variants: [...variants],
+        keepUnfound: setup.keepUnfound,
         // Правило в форме общее, в запросе — у каждого отмеченного поиска по ФИО.
         ambiguity: setup.nameRule ? Object.fromEntries(allVariants.filter((v) => variants.has(v.id) && isNameVariant(v)).map((v) => [v.id, setup.nameRule!])) : {},
         filter: setup.filter,
@@ -211,6 +212,8 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
             onChange={(v) => patch({ variants: v })}
             nameRule={setup.nameRule}
             onNameRule={(nameRule) => patch({ nameRule })}
+            keepUnfound={setup.keepUnfound}
+            onKeepUnfound={(keepUnfound) => patch({ keepUnfound })}
           />
         )}
       </ListPicker>
@@ -299,6 +302,7 @@ function jobStats(job: ListSearchJobView): string {
     t('записано строк: {n}', { n: job.written }),
     job.rejected ? t('отсеяно фильтром: {n}', { n: job.rejected }) : '',
     job.ambiguous ? t('неоднозначных ФИО: {n}', { n: job.ambiguous }) : '',
+    job.bare ? t('только исходные данные: {n}', { n: job.bare }) : '',
     job.marked ? t('отмечено флагом: {n}', { n: job.marked }) : '',
     job.skipped ? t('пропущено: {n}', { n: job.skipped }) : '',
     job.truncated ? t('неполных ответов: {n}', { n: job.truncated }) : '',
@@ -940,7 +944,7 @@ function variantLabel(v: ListSearchVariant): string {
 
 /** Варианты поиска по колонкам исходного списка: каждый — отдельный поиск по каждой строке. */
 function VariantPicker({
-  columns, variants, value, onChange, nameRule, onNameRule,
+  columns, variants, value, onChange, nameRule, onNameRule, keepUnfound, onKeepUnfound,
 }: {
   columns: ListColumn[];
   variants: ListSearchVariant[];
@@ -949,6 +953,9 @@ function VariantPicker({
   /** Правило единственного варианта — общее для отмеченных поисков по ФИО; без них помнится, но не действует. */
   nameRule: ListAmbiguity | null;
   onNameRule: (rule: ListAmbiguity | null) => void;
+  /** Строки без результата и без поиска — писать ли их данными исходного списка; относится ко всем вариантам. */
+  keepUnfound: boolean;
+  onKeepUnfound: (on: boolean) => void;
 }) {
   const title = (id: string) => {
     const c = columns.find((x) => x.id === id);
@@ -1003,6 +1010,13 @@ function VariantPicker({
           </div>
         ))}
       </div>
+      <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm">
+        <input type="checkbox" checked={keepUnfound} onChange={(e) => onKeepUnfound(e.target.checked)} className="mt-1 shrink-0 accent-[var(--color-mint)]" />
+        <span className="min-w-0">
+          <span className="block">{t('Добавлять только данные из исходного списка, если ничего не найдено или исходная строка отфильтрована')}</span>
+          <span className="mt-0.5 block text-xs text-mute">{t('Строка, по которой ничего не нашлось или искать нечего (нет значения для отмеченных вариантов поиска — например, ФИО, которое шлюз не примет), даст строку со значениями, по которым идёт поиск, и колонками «Взять из исходного списка». Без этой отметки такие строки в результат не попадают. Строки, не прошедшие условие допуска, не добавляются.')}</span>
+        </span>
+      </label>
       {!value.size && <Note tone="danger">{t('Отметьте хотя бы один вариант поиска.')}</Note>}
     </div>
   );

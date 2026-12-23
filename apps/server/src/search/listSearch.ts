@@ -57,9 +57,9 @@ interface Params {
 }
 
 /** tasks.progress задания: счётчики страницы. */
-type Progress = Pick<ListSearchJobView, 'total' | 'done' | 'lastRow' | 'found' | 'written' | 'skipped' | 'rejected' | 'marked' | 'ambiguous' | 'errors' | 'truncated'>;
+type Progress = Pick<ListSearchJobView, 'total' | 'done' | 'lastRow' | 'found' | 'written' | 'skipped' | 'rejected' | 'marked' | 'ambiguous' | 'bare' | 'errors' | 'truncated'>;
 
-const ZERO: Progress = { total: 0, done: 0, lastRow: null, found: 0, written: 0, skipped: 0, rejected: 0, marked: 0, ambiguous: 0, errors: 0, truncated: 0 };
+const ZERO: Progress = { total: 0, done: 0, lastRow: null, found: 0, written: 0, skipped: 0, rejected: 0, marked: 0, ambiguous: 0, bare: 0, errors: 0, truncated: 0 };
 
 const progressOf = (task: Task): Progress => ({ ...ZERO, ...(task.progress as Partial<Progress> | null) });
 
@@ -382,6 +382,10 @@ class ListSearchRun implements StepRun {
         if (Object.keys(cells).length || row.copied) folded.push(cells);
       }
     }
+    // Ничего не нашлось — строка из данных исходного списка (keepUnfound). Только когда все поиски ответили: после
+    // сбоя шлюза строка не обработана, и её найдёт повторный поиск. У заданий, поставленных раньше, настройки нет.
+    const unfound = !!req.keepUnfound && !hits && !unclear && complete && (!!row.own || !!row.copied);
+    if (unfound) folded.push(row.own ?? {});
     lap('fold');
     // Фильтр строк результата: возраст считается на момент записи строки.
     const now = new Date();
@@ -390,15 +394,23 @@ class ListSearchRun implements StepRun {
       .map((cells) => ({ ...cells, ...row.copied }))
       .filter((cells) => listRowPasses(cells, req.checks, listCheckColumns(cols, copied), now));
     v.rejected += folded.length - found.length;
+    // Соседние строки исходного списка, по которым искать нечего (keepUnfound): их данные пишутся вместе с этой
+    // строкой, по порядку исходного списка; фильтр действует и на них. id — по номеру их собственной строки.
+    const bare = (list: PlannedListRow['before']): ListRow[] => (req.keepUnfound ? list ?? [] : [])
+      .filter((x) => listRowPasses(x.cells, req.checks, listCheckColumns(cols, copied), now))
+      .map((x) => ({ id: resultRowId(task, x.pos, 0), cells: x.cells }));
+    const [before, after] = [bare(row.before), bare(row.after)];
+    v.rejected += (row.before?.length ?? 0) + (row.after?.length ?? 0) - before.length - after.length;
     lap('filter');
     const { rowCount } = await this.sweepRetry(deps, target, row.pos);
-    if (found.length) {
+    if (found.length + before.length + after.length) {
       // Найденное по строке не помещается целиком — не пишется ничего и строка не считается обработанной: продолжение
       // (с другим или очищенным списком) начнётся с неё, а не потеряет остаток.
-      if (rowCount + found.length > LIST_MAX_ROWS) {
+      if (rowCount + found.length + before.length + after.length > LIST_MAX_ROWS) {
         return failed(`В списке результатов достигнут предел в ${LIST_MAX_ROWS} строк — поиск остановлен на строке ${row.pos}`);
       }
-      const added: ListRow[] = found.map((cells, n) => ({ id: resultRowId(task, row.pos, n), cells }));
+      const added: ListRow[] = [...before, ...found.map((cells, n) => ({ id: resultRowId(task, row.pos, n), cells })), ...after];
+      v.bare += before.length + after.length + (unfound && found.length ? 1 : 0);
       await deps.lists.addRows(req.targetId, added);
       v.written += added.length;
       t.written += added.length;
@@ -502,7 +514,7 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   if (target.rows.length && !req.targetMode) throw bad('список результатов не пуст');
 
   // Строки без значения для отмеченных вариантов и не прошедшие условие в поиск не идут.
-  const { rows, skipped } = planListRows(source.rows, req.filter, variants, req.copies, target.columns);
+  const { rows, skipped } = planListRows(source.rows, req.filter, variants, req.copies, target.columns, { source: source.columns, cols, keep: req.keepUnfound });
   if (!rows.length) throw new ListSearchRefused('LIST_SEARCH_NO_ROWS');
 
   const token = await deps.bot.getApiToken(user.tgId);

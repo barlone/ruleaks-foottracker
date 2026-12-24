@@ -295,45 +295,45 @@ export function applyListTemplate(
   return mode === 'replace' ? result : [...columns, ...added];
 }
 
-/** Таблица из буфера обмена (Excel, Google Таблицы — TSV; одна колонка — строки): ячейки в кавычках могут быть многострочными. */
-/** Закрыта ли кавычка, открытая в начале ячейки: дальше есть кавычка (не удвоенная), за которой конец ячейки. */
-function quoteCloses(s: string, open: number): boolean {
-  for (let i = open + 1; i < s.length; i++) {
-    if (s[i] !== '"') continue;
+/** Закрыта ли кавычка, открытая в начале ячейки: дальше есть кавычка (не удвоенная), за которой конец ячейки. Место этой кавычки или -1. */
+function quoteEnd(s: string, open: number, delimiter: string): number {
+  for (let i = s.indexOf('"', open + 1); i >= 0; i = s.indexOf('"', i + 1)) {
     if (s[i + 1] === '"') i++;
-    else return i + 1 === s.length || s[i + 1] === '\t' || s[i + 1] === '\n';
+    else return i + 1 === s.length || s[i + 1] === delimiter || s[i + 1] === '\n' ? i : -1;
   }
-  return false;
+  return -1;
 }
 
-export function parseClipboardTable(text: string): string[][] {
-  const out: string[][] = [];
+/**
+ * Таблица текстом (CSV, TSV) → строки ячеек. Ячейка в кавычках может быть многострочной и содержать разделитель,
+ * кавычка внутри неё удвоена; кавычка, которая ячейку не выделяет (ООО "Ромашка"), — обычный знак. Концы строк уже \n.
+ * maxRows — разобрать не больше стольких строк; next — откуда продолжать (from), -1 — текст кончился.
+ */
+export function parseDelimited(s: string, delimiter: string, { from = 0, maxRows = Infinity }: { from?: number; maxRows?: number } = {}): { rows: string[][]; next: number } {
+  const rows: string[][] = [];
   let row: string[] = [];
-  let cell = '';
-  let quoted = false;
-  const s = text.replace(/\r\n?/g, '\n');
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i]!;
-    if (quoted) {
-      if (ch === '"' && s[i + 1] === '"') {
-        cell += '"';
-        i++;
-      } else if (ch === '"') quoted = false;
-      else cell += ch;
-    } else if (ch === '"' && cell === '' && quoteCloses(s, i)) quoted = true;
-    else if (ch === '\t') {
-      row.push(cell);
-      cell = '';
-    } else if (ch === '\n') {
-      row.push(cell);
-      out.push(row);
-      row = [];
-      cell = '';
-    } else cell += ch;
+  let i = from;
+  while (i < s.length) {
+    const close = s[i] === '"' ? quoteEnd(s, i, delimiter) : -1;
+    let end = close + 1;
+    if (close >= 0) row.push(s.slice(i + 1, close).replaceAll('""', '"'));
+    else {
+      end = i;
+      while (end < s.length && s[end] !== delimiter && s[end] !== '\n') end++;
+      row.push(s.slice(i, end));
+    }
+    i = end + 1;
+    if (s[end] === delimiter) {
+      // Разделитель в самом конце текста: за ним ещё одна, пустая ячейка.
+      if (i >= s.length) row.push('');
+      else continue;
+    }
+    rows.push(row);
+    row = [];
+    if (rows.length >= maxRows) break;
   }
-  if (cell !== '' || row.length) {
-    row.push(cell);
-    out.push(row);
-  }
-  return out;
+  return { rows, next: i < s.length ? i : -1 };
 }
+
+/** Таблица из буфера обмена (Excel, Google Таблицы — TSV; одна колонка — строки). */
+export const parseClipboardTable = (text: string): string[][] => parseDelimited(text.replace(/\r\n?/g, '\n'), '\t').rows;

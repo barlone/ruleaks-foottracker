@@ -14,14 +14,20 @@ import { defaultTargets, fileColumns, guessHeader, planImport, type ImportTarget
 import { useRowQueue } from './rowQueue.ts';
 import { columnTitle, columnTypeLabel, rowsLimitText, type ListData } from './lists.ts';
 import { BadXlsx, readXlsx, type XlsxSheet } from './xlsxRead.ts';
+import { readCsv, type CsvEncoding } from './csvRead.ts';
+import { CSV_AUTO, CsvSettings, type CsvOptions } from './CsvSettings.tsx';
 
-// Импорт строк в список из книги Excel. Файл читается в браузере (xlsxRead.ts), на сервер уходят только строки
-// списка. Колонки файла сопоставляются колонкам списка: по совпавшему заголовку — сами, остальные выбирает
+// Импорт строк в список из книги Excel или файла CSV. Файл читается в браузере (xlsxRead.ts, csvRead.ts), на сервер
+// уходят только строки списка. У CSV сначала — настройки чтения с просмотром первых строк (CsvSettings.tsx). Колонки файла сопоставляются колонкам списка: по совпавшему заголовку — сами, остальные выбирает
 // пользователь; колонку файла можно не брать или завести под неё новую колонку списка нужного типа.
 
 const MAX_FILE = 30 * 1024 * 1024;
 /** Строк в одном запросе. */
 const CHUNK = 1000;
+
+/** Книга Excel — по содержимому (ZIP или старый .xls) либо по имени: испорченная книга — не повод читать её как текст. */
+const isBook = (name: string, b: Uint8Array) =>
+  /\.xls[xmb]?$/i.test(name) || (b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4) || (b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0);
 
 export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; onClose: () => void; onDone: () => void }) {
   const utils = trpc.useUtils();
@@ -36,11 +42,18 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
   /** null — сопоставление по умолчанию (по заголовкам). */
   const [chosen, setChosen] = useState<ImportTarget[] | null>(null);
 
+  /** Файл CSV и как его читать; null — книга Excel. */
+  const [csv, setCsv] = useState<{ bytes: Uint8Array; options: CsvOptions } | null>(null);
+  /** Открыты настройки CSV, а не сопоставление колонок. */
+  const [tuning, setTuning] = useState(false);
+  /** С какими настройками прочитан sheets: вернулись в настройки и ничего не меняли — файл не перечитывается. */
+  const readAs = useRef('');
+
   // Большая книга читается долго: закрытое окно чтение прекращает.
   const reader = useRef<AbortController | null>(null);
   useEffect(() => () => reader.current?.abort(), []);
 
-  const sheet = sheets?.[sheetAt];
+  const sheet = tuning ? undefined : sheets?.[sheetAt];
   const hasHeader = sheet ? header ?? guessHeader(sheet) : false;
   const cols = useMemo(() => (sheet ? fileColumns(sheet, hasHeader) : []), [sheet, hasHeader]);
   const targets = useMemo(() => chosen ?? defaultTargets(cols, list.columns), [chosen, cols, list.columns]);
@@ -52,11 +65,22 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
     setHeader(null);
     setChosen(null);
     setError(null);
+    setCsv(null);
+    setTuning(false);
+    readAs.current = '';
     if (!file) return;
     if (file.size > MAX_FILE) return setError(t('Файл больше 30 МБ'));
     setReading(true);
     const ctrl = (reader.current = new AbortController());
     try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (ctrl.signal.aborted) return;
+      if (!isBook(file.name, bytes)) {
+        if (!bytes.length) return setError(t('В файле нет данных'));
+        setCsv({ bytes, options: CSV_AUTO });
+        setTuning(true);
+        return;
+      }
       const found = await readXlsx(file, ctrl.signal);
       if (found.length) setSheets(found);
       else setError(t('В книге нет данных'));
@@ -66,6 +90,31 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
     } finally {
       setReading(false);
     }
+  };
+
+  const onCsvNext = async (o: { encoding: CsvEncoding; delimiter: string; header: boolean }) => {
+    if (!csv) return;
+    const key = JSON.stringify([o.encoding, o.delimiter]);
+    // Тот же файл, прочитанный так же, остаётся тем же листом: сопоставление и id уже добавленных строк — прежние.
+    if (readAs.current !== key || !sheets) {
+      setReading(true);
+      setError(null);
+      const ctrl = (reader.current = new AbortController());
+      try {
+        setSheets([await readCsv(csv.bytes, o.encoding, o.delimiter, ctrl.signal)]);
+        setSheetAt(0);
+        setChosen(null);
+        readAs.current = key;
+      } catch (e) {
+        if (!ctrl.signal.aborted) setError(errorText(e));
+        return;
+      } finally {
+        setReading(false);
+      }
+    }
+    if (header !== o.header) setChosen(null);
+    setHeader(o.header);
+    setTuning(false);
   };
 
   // id строк — одни на всё время работы с этим листом: повтор после сбоя или отмены шлёт уже добавленные строки с
@@ -89,7 +138,7 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
     const total = plan.rows.length;
     try {
       await process.run(
-        t('Импорт из Excel'),
+        t('Импорт из файла'),
         // После ещё не отправленных правок строк и вместо перезагрузок списка на ходу (rowQueue.ts).
         (p) => queue.run(async () => {
           if (plan.created.length) {
@@ -122,13 +171,24 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
   };
 
   return (
-    <Dialog open onOpenChange={(v) => !v && !process.state && onClose()} title={t('Импорт из Excel')} width="max-w-4xl">
+    <Dialog open onOpenChange={(v) => !v && !process.state && onClose()} title={t('Импорт из файла')} width="max-w-4xl">
       <div className="space-y-4">
-        <Field label={t('Книга Excel (.xlsx)')}>
-          <FilePicker accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={reading} onFiles={(files) => void onFile(files[0])} />
+        <Field label={t('Книга Excel (.xlsx) или файл CSV')}>
+          <FilePicker accept=".xlsx,.csv,.tsv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={reading} onFiles={(files) => void onFile(files[0])} />
         </Field>
         {reading && <div className="flex items-center gap-2 font-mono text-xs text-dim"><Spinner /> {t('Читаю файл…')}</div>}
         {error && <div className="font-mono text-xs text-danger">{error}</div>}
+
+        {csv && tuning && (
+          <CsvSettings
+            bytes={csv.bytes}
+            options={csv.options}
+            onChange={(options) => setCsv({ ...csv, options })}
+            busy={reading}
+            onCancel={onClose}
+            onNext={(o) => void onCsvNext(o)}
+          />
+        )}
 
         {sheet && plan && (
           <>
@@ -149,18 +209,20 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
                   </Select>
                 </label>
               )}
-              <label className="flex cursor-pointer items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={hasHeader}
-                  onChange={(e) => {
-                    setHeader(e.target.checked);
-                    setChosen(null);
-                  }}
-                  className="accent-[var(--color-mint)]"
-                />
-                {t('Первая строка — заголовки колонок')}
-              </label>
+              {!csv && (
+                <label className="flex cursor-pointer items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={hasHeader}
+                    onChange={(e) => {
+                      setHeader(e.target.checked);
+                      setChosen(null);
+                    }}
+                    className="accent-[var(--color-mint)]"
+                  />
+                  {t('Первая строка — заголовки колонок')}
+                </label>
+              )}
             </div>
 
             <div className="max-h-[45vh] overflow-auto rounded-xl border border-line">
@@ -218,7 +280,7 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
             {tooManyRows && <WarnNote>{rowsLimitText()}</WarnNote>}
             {tooManyColumns && <WarnNote>{t('В списке не может быть больше {n} колонок', { n: LIST_MAX_COLUMNS })}</WarnNote>}
             {plan.cut > 0 && <WarnNote>{tn(plan.cut, '{n} ячейка длиннее {max} знаков — лишнее будет отброшено|{n} ячейки длиннее {max} знаков — лишнее будет отброшено|{n} ячеек длиннее {max} знаков — лишнее будет отброшено', { max: LIST_MAX_CELL })}</WarnNote>}
-            {sheet.truncated && <WarnNote>{t('Лист прочитан не полностью: в нём слишком много строк или колонок')}</WarnNote>}
+            {sheet.truncated && <WarnNote>{csv ? t('Файл прочитан не полностью: в нём слишком много строк или колонок') : t('Лист прочитан не полностью: в нём слишком много строк или колонок')}</WarnNote>}
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className="font-mono text-xs text-dim">
@@ -231,6 +293,7 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
                 )}
               </span>
               <div className="ml-auto flex gap-2">
+                {csv && <Button variant="ghost" onClick={() => setTuning(true)}>{t('Назад')}</Button>}
                 <Button variant="ghost" onClick={onClose}>{t('Отмена')}</Button>
                 <Button variant="primary" disabled={!ready} onClick={() => void run()}>{t('Импортировать')}</Button>
               </div>

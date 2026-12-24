@@ -980,6 +980,10 @@ book-wide limits on bytes and rows, so an inflated file cannot hang the tab), `i
 list without columns gets new columns typed by header/content; `planImport`), the dialog lets the user pick per file
 column an existing column, a new column of a type, or skip; then `saveColumns` (new columns) + `addRows` in chunks
 of 1000 inside `useProcess`. Rows are only appended; an exported file imports back without manual mapping.
+A file that is not an Excel workbook is read as CSV: `CsvSettings.tsx` first asks for the encoding, the delimiter and
+whether the first row is headers (all guessed, `csvRead.ts`) over a preview of the first 100 rows, then the same mapping
+step follows (`readCsv` returns the same `XlsxSheet`). Quoting rules — `parseDelimited` in `@ft/shared`, shared with the
+clipboard paste. Tests: `apps/server/tests/list-csv.test.ts`.
 ARCHITECTURE.md §7.4.
 
 ### Trackings

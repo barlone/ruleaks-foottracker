@@ -40,7 +40,7 @@ export function ObjectActions({
         </>
       )}
       {onImport && (
-        <Button size={size} onClick={onImport} title={t('Добавить в список строки из книги Excel')}><FileUp size={icon} /> {t('Импорт')}</Button>
+        <Button size={size} onClick={onImport} title={t('Добавить в список строки из книги Excel или файла CSV')}><FileUp size={icon} /> {t('Импорт')}</Button>
       )}
       {onExportXlsx && (
         <Button size={size} onClick={onExportXlsx} disabled={exporting} title={t('Экспорт в Excel')}><FileSpreadsheet size={icon} /> Excel</Button>

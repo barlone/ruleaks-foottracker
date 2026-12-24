@@ -13,8 +13,11 @@ import type { Deps } from '../src/ports.ts';
 // файл пиров wgw, прокси шлюза. Шлюз — свой HTTP-сервер на 127.0.0.1; адреса туннеля подставляются в inject.
 
 const gatewaySeen: { url: string; auth: string | undefined }[] = [];
+/** Заголовок Sequence-Code последнего запроса к шлюзу. */
+let gatewaySeq: string | string[] | undefined;
 const gateway = createServer((req, res) => {
   gatewaySeen.push({ url: req.url!, auth: req.headers.authorization });
+  gatewaySeq = req.headers['sequence-code'];
   if (req.url!.endsWith('/broken')) return void req.socket.destroy();
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify({ ok: true, url: req.url }));
@@ -223,7 +226,18 @@ test('gateway proxy: active tunnel workers only, gateway methods only, token pas
   const broken = await get('/worker/v1/gw/ruleaks/v1/broken');
   assert.deepEqual([broken.statusCode, broken.body.includes('GATEWAY_UNREACHABLE')], [503, true]);
 
+  // Пределы шлюза и код последовательности: без них воркер ждал бы интервал перед каждым запросом.
+  assert.equal((await get('/worker/v1/gw/limits')).statusCode, 200);
+  assert.equal(gatewaySeen.at(-1)!.url, '/limits');
+  const withCode = (code: string) => app.inject({
+    method: 'GET', url: '/worker/v1/gw/ruleaks/v1/x', remoteAddress: '10.78.5.6', headers: { authorization: 'token', 'sequence-code': code },
+  });
+  assert.equal((await withCode('4294967295')).statusCode, 200);
+  assert.equal(gatewaySeq, '4294967295');
+
   const before = gatewaySeen.length;
+  assert.equal((await withCode('1, 2')).statusCode, 400);
+  assert.equal((await get('/worker/v1/gw/limits/x')).statusCode, 404);
   assert.equal((await get('/worker/v1/gw/ruleaks/v1/x', '10.78.5.7')).statusCode, 401, 'не адрес воркера');
   assert.equal((await get('/worker/v1/gw/admin/v1/tokens')).statusCode, 404);
   assert.equal((await get('/worker/v1/gw/ruleaks/v1/../../admin')).statusCode, 404);

@@ -767,8 +767,8 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   through it, and any other rewrite of the file in between must not drop it). The sync unit has no start limit
   (`StartLimitIntervalSec=0`) and repeats until the file stops changing — systemd ignores a change that lands while
   the unit runs. Gateway proxy `GET /worker/v1/gw/<method>`:
-  only `/ruleaks/v1/*` and `/tgcmnts/v1/*`, only from an active tunnel worker, token passed as is; `gatewayUrl` in
-  `context` points to it unless `[workers] gateway-url` is set (https only, checked in `validate`) — then workers call
+  only `/ruleaks/v1/*`, `/tgcmnts/v1/*` and `/limits` (the `Sequence-Code` header is passed too), only from an
+  active tunnel worker, token passed as is; `gatewayUrl` in `context` points to it unless `[workers] gateway-url` is set (https only, checked in `validate`) — then workers call
   the public gateway directly, bypassing the relay. An unreachable gateway is 503 `GATEWAY_UNREACHABLE` — on it the worker keeps polling a heavy search (a 502 with JSON ended it). Migration `20261220120000_workers-wireguard`. Tests: `tests/workers-wg.test.ts`, PG part in
   `p3`.
 - **Worker file folder** (`worker-files.ts`; design: dsStalkerWorker `docs/local-storage.md`): a WireGuard worker with

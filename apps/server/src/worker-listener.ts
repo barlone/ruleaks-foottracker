@@ -18,8 +18,8 @@ import { peerIp, setPeersWriter, WgPeersWriter } from './workers-wg.ts';
 // воркер узнаётся по адресу в туннеле — пускаются только действующие привязки. Пути — только методы шлюза.
 // Ни параметры, ни ответы в журнал не пишутся: в них то, что ищут пользователи.
 
-/** Пути методов шлюза, которые воркер может вызывать (поиск и опрос тяжёлых поисков). */
-const GW_METHOD = /^\/(?:ruleaks|tgcmnts)\/v1\/[a-z0-9_.]{1,80}$/;
+/** Пути методов шлюза, которые воркер может вызывать (поиск, опрос тяжёлых поисков, пределы шлюза). */
+const GW_METHOD = /^\/(?:limits|(?:ruleaks|tgcmnts)\/v1\/[a-z0-9_.]{1,80})$/;
 const GW_PREFIX = `${WORKER_API_PATH}/gw`;
 /** Пока wgw не поднят (адреса нет), слушатель пробует снова. */
 const LISTEN_RETRY_MS = 15_000;
@@ -51,6 +51,9 @@ export function registerGatewayProxy(app: FastifyInstance, deps: Deps, wg: Worke
     if (!GW_METHOD.test(path)) return refuse(404, 'UNKNOWN_METHOD');
     const token = req.headers.authorization;
     if (!token || token.length > 200 || /[\s,]/.test(token)) return refuse(400, 'BAD_TOKEN');
+    // Код последовательности: с ним шлюз пропускает следующий запрос токена без интервала.
+    const seq = req.headers['sequence-code'];
+    if (seq !== undefined && !/^\d{1,10}$/.test(String(seq))) return refuse(400, 'BAD_SEQUENCE_CODE');
     if (!appConfig.api.enabled) return refuse(503, 'NO_GATEWAY');
     const upstream = new URL(appConfig.api.baseUrl + path);
     upstream.search = url.search;
@@ -58,7 +61,7 @@ export function registerGatewayProxy(app: FastifyInstance, deps: Deps, wg: Worke
     let body: Buffer;
     try {
       res = await fetch(upstream, {
-        headers: { Authorization: token, Accept: 'application/json' },
+        headers: { Authorization: token, Accept: 'application/json', ...(seq === undefined ? {} : { 'Sequence-Code': String(seq) }) },
         redirect: 'manual',
         signal: AbortSignal.timeout(appConfig.api.timeoutMs + 5_000),
       });

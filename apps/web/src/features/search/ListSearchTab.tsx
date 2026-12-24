@@ -156,6 +156,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         targetMode: target.rowCount > 0 ? setup.targetMode : null,
         columns: [...targetColumns],
         mapping,
+        foldAddrs: resultColumns.filter((c) => c.multi && c.field === 'addrs' && setup.foldAddrs.includes(c.id)).map((c) => c.id),
         copies: setup.copies.map(({ from, to }) => ({ from, to })),
         checks,
       }
@@ -230,7 +231,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         value={target}
         // Выбор «очистить / дописать», колонки, переносы и атрибуты текстовых списков относятся к конкретному списку.
         // У другого списка колонки свои: условия фильтра по колонкам остаются на месте, но колонку надо выбрать заново.
-        onChange={(id) => patch({ targetId: id, targetMode: null, targetColumns: null, mapping: {}, copies: [], checks: resetCheckColumns(setup.checks) })}
+        onChange={(id) => patch({ targetId: id, targetMode: null, targetColumns: null, mapping: {}, foldAddrs: [], copies: [], checks: resetCheckColumns(setup.checks) })}
         disabledId={source?.id}
       >
         {sameList && <Note tone="danger">{t('Исходный список и список результатов не могут быть одним и тем же списком.')}</Note>}
@@ -241,6 +242,8 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
               columns={chosenColumns.filter((c) => c.type === LIST_TEXTLIST)}
               mapping={mapping}
               onChange={(id, field) => patch({ mapping: { ...setup.mapping, [id]: field } })}
+              foldAddrs={setup.foldAddrs}
+              onFoldAddrs={(id, on) => patch({ foldAddrs: on ? [...setup.foldAddrs, id] : setup.foldAddrs.filter((x) => x !== id) })}
             />
             <SourceCopies
               source={source?.columns ?? null}
@@ -601,10 +604,12 @@ function CheckRows({ rules, columns, picked, onPick, onEdit, onUngroup, onAdd }:
 }
 
 /** Атрибут результатов поиска для каждой отмеченной колонки — текстового списка: его значения она и собирает. */
-function TextListMapping({ columns, mapping, onChange }: {
+function TextListMapping({ columns, mapping, onChange, foldAddrs, onFoldAddrs }: {
   columns: ListColumn[];
   mapping: Readonly<Record<string, string>>;
   onChange: (columnId: string, field: string) => void;
+  foldAddrs: readonly string[];
+  onFoldAddrs: (columnId: string, on: boolean) => void;
 }) {
   if (!columns.length) return null;
   const items = [
@@ -616,7 +621,7 @@ function TextListMapping({ columns, mapping, onChange }: {
       <div className="mb-2 flex items-center gap-2 font-mono text-xs text-dim">
         <SearchCheck size={13} className="text-mint" /> {t('Текстовые списки — какой атрибут из результатов поиска собирать:')}
       </div>
-      <div className="grid gap-2 sm:grid-cols-[max-content_minmax(0,20rem)] sm:items-center">
+      <div className="grid gap-2 sm:grid-cols-[max-content_minmax(0,20rem)_max-content] sm:items-center">
         {columns.map((c) => (
           <div key={c.id} className="contents">
             <span className="flex items-center gap-1.5 text-sm font-semibold">
@@ -629,6 +634,15 @@ function TextListMapping({ columns, mapping, onChange }: {
               className={clsx('h-9 w-full', !mapping[c.id] && 'border-danger!')}
               items={items}
             />
+            {mapping[c.id] === 'addrs' ? (
+              <label
+                className="flex cursor-pointer items-center gap-2 text-sm sm:ml-1"
+                title={t('Один адрес, записанный по-разному или не полностью, попадёт в список один раз — в самом полном виде. Например, «Краснодар» и «Краснодарский край» не добавляются, если есть «Краснодарский кр, г.Краснодар». Фильтр строк результата видит уже свёрнутые адреса.')}
+              >
+                <input type="checkbox" checked={foldAddrs.includes(c.id)} onChange={(e) => onFoldAddrs(c.id, e.target.checked)} className="shrink-0 accent-[var(--color-mint)]" />
+                {t('Сворачивать адреса')}
+              </label>
+            ) : <span className="hidden sm:block" />}
           </div>
         ))}
       </div>

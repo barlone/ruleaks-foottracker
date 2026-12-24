@@ -375,6 +375,8 @@ const en: Record<string, string> = {
   'Добавлять только данные из исходного списка при неоднозначности': 'Add only the source list data when ambiguous',
   'Для поиска по ФИО — с датой рождения и без:': 'For searches by full name — with and without the date of birth:',
   'Добавлять только данные из исходного списка, если ничего не найдено или исходная строка отфильтрована': 'Add only the source list data if nothing is found or the source row is filtered out',
+  'Сворачивать адреса': 'Merge addresses',
+  'Один адрес, записанный по-разному или не полностью, попадёт в список один раз — в самом полном виде. Например, «Краснодар» и «Краснодарский край» не добавляются, если есть «Краснодарский кр, г.Краснодар». Фильтр строк результата видит уже свёрнутые адреса.': 'An address written differently or incompletely gets into the list once, in its fullest form. For example, “Краснодар” and “Краснодарский край” are not added if there is “Краснодарский кр, г.Краснодар”. The result row filter sees the merged addresses.',
   'Мобильные (+79...)': 'Mobile (+79...)',
   'Стационарные': 'Landline',
   'и все остальные номера': 'and all other numbers',

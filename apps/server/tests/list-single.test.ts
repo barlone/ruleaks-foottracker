@@ -10,7 +10,7 @@ process.env.FT_CONFIG = resolve('apps/server/tests/test.ini');
 const { memoryStore } = await import('../src/deps.ts');
 const { listSearchSteps, startListSearch } = await import('../src/search/listSearch.ts');
 
-type Rec = { names?: string[]; bdays?: string[]; inns?: string[]; phones?: string[] };
+type Rec = { addrs?: string[]; names?: string[]; bdays?: string[]; inns?: string[]; phones?: string[] };
 const cards = (...recs: Rec[]): LeakCard[] => [{ leak: 'l', tuples: recs.map((r, i) => ({ tuple: i, ...r })) }];
 const IVAN = 'Иванов Иван Иванович';
 const [D1, D2] = ['01.02.1980', '03.04.1990'];
@@ -241,4 +241,21 @@ test('phone search takes only the chosen kinds of numbers from the source list',
   assert.deepEqual(pos(await plan({ variants: [VARIANT], phoneKinds: [] })), [[1, 2], 1]);
   const { phoneKinds: _none, ...old } = req({});
   assert.deepEqual(listPresetParams({ params: old })?.phoneKinds, ['mobile', 'landline']);
+});
+
+test('addresses of a text list are folded only when asked', async (t) => {
+  const { d, run, req, target } = await setup(t);
+  const [ADDR, OTHER] = [newId(), newId()];
+  await d.lists.saveColumns(target.id, target.version, [
+    { id: NAME, title: '', type: 'names' }, { id: NOTE, title: 'Должность', type: 'text' }, { id: ADDR, title: 'Адреса', type: 'textlist' }, { id: OTHER, title: 'Ещё', type: 'textlist' },
+  ]);
+  const leaks = cards(...['Краснодар', 'Краснодарский кр, г.Краснодар', 'Москва'].map((a) => ({ names: [IVAN], addrs: [a] })));
+  const p = { columns: [NAME, ADDR, OTHER], mapping: { [ADDR]: 'addrs', [OTHER]: 'addrs' } };
+  const all = 'Краснодар; Краснодарский кр, г.Краснодар; Москва';
+  const cells = async (x: object) => { const [r] = (await run({ ...p, ...x }, { leaks })).rows; return [r![ADDR], r![OTHER]]; };
+  assert.deepEqual(await cells({}), [all, all]);
+  assert.deepEqual(await cells({ foldAddrs: [ADDR] }), ['Краснодарский кр, г.Краснодар; Москва', all]);
+  // Набор параметров, сохранённый до появления настройки.
+  const { foldAddrs: _none, ...old } = req({});
+  assert.deepEqual(listPresetParams({ params: old })?.foldAddrs, []);
 });

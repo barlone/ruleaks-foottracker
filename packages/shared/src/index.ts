@@ -2,6 +2,7 @@ export { GLYPHS, glyphOf, type GlyphId } from './glyphs.ts';
 export * from './domain.ts';
 export * from './settings.ts';
 export * from './itemIdentity.ts';
+export * from './address.ts';
 export * from './stamp.ts';
 export * from './search.ts';
 export * from './google.ts';

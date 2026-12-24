@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Id, type ListSearchPreset } from './domain.ts';
+import { uniqueAddresses } from './address.ts';
 import { attrValueKey } from './itemIdentity.ts';
 import {
   LIST_MAX_CELL, LIST_PHONE_KINDS, LIST_TEXTLIST, joinTextList, listConditionColumns, listPhoneKind, listRowAdmitted, listSearchVariants, normalizeListCell, textListItemText,
@@ -114,6 +115,8 @@ export const ListSearchRequest = z.object({
   columns: z.array(Id).min(1).max(50),
   /** Колонка — текстовый список → поле ответа шлюза, значения которого она собирает. */
   mapping: z.record(Id, z.string().max(32)),
+  /** Текстовые списки адресов, в которых один адрес в разной записи и полноте сворачивается в один (uniqueAddresses). */
+  foldAddrs: z.array(Id).max(50).default([]),
   /** Колонки, которые берутся из исходного списка; поиск в них не пишет, даже если они есть в columns. */
   copies: z.array(ListColumnCopy).max(50).default([]),
   /**
@@ -182,6 +185,8 @@ export interface ListResultColumn {
   id: string;
   field: LeakField;
   multi: boolean;
+  /** Свернуть адреса (ListSearchRequest.foldAddrs); только у текстового списка адресов. */
+  fold?: boolean;
 }
 
 const isLeakField = (f: string | undefined): f is LeakField => !!f && Object.hasOwn(LEAK_FIELDS, f);
@@ -199,13 +204,15 @@ export function listResultField(column: Pick<ListColumn, 'id' | 'type'>, mapping
 /** Отмеченные колонки списка результатов, которые поиск может заполнить; copies — эти заполняет исходный список. */
 export function listResultColumns(
   columns: readonly Pick<ListColumn, 'id' | 'type'>[], chosen: ReadonlySet<string>, mapping: Readonly<Record<string, string>>,
-  copies: readonly ListColumnCopy[] = [],
+  copies: readonly ListColumnCopy[] = [], foldAddrs: readonly string[] = [],
 ): ListResultColumn[] {
   const out: ListResultColumn[] = [];
   for (const c of columns) {
     if (!chosen.has(c.id) || copies.some((x) => x.to === c.id)) continue;
     const field = listResultField(c, mapping);
-    if (field) out.push({ id: c.id, field, multi: c.type === LIST_TEXTLIST });
+    if (!field) continue;
+    const multi = c.type === LIST_TEXTLIST;
+    out.push({ id: c.id, field, multi, ...(multi && field === 'addrs' && foldAddrs.includes(c.id) ? { fold: true } : {}) });
   }
   return out;
 }
@@ -1139,8 +1146,10 @@ export function aggregateLeakTuples(
     for (const c of cols) {
       if (c.multi) {
         const list = g.multi.get(c.id);
+        if (!list) continue;
         // Элемент длиннее ячейки в список не попал бы — обрезается.
-        if (list) cells[c.id] = joinTextList([...list.values()].map((v) => v.text.slice(0, LIST_MAX_CELL)));
+        const items = [...list.values()].map((v) => v.text.slice(0, LIST_MAX_CELL));
+        cells[c.id] = joinTextList(c.fold ? uniqueAddresses(items) : items);
       } else {
         const list = g.scalar.get(c.id);
         if (list) cells[c.id] = pick(list);

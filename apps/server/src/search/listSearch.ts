@@ -507,7 +507,7 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   if (copiesProblem === 'type') throw bad('флаг и цветовую метку можно взять только в колонку того же типа');
   if (copiesProblem === 'twice') throw bad('в одну колонку списка результатов взяты две колонки исходного');
   const copied = target.columns.filter((c) => req.copies.some((x) => x.to === c.id)).map(({ id, type }) => ({ id, type }));
-  const cols = listResultColumns(target.columns, new Set(req.columns), req.mapping, req.copies);
+  const cols = listResultColumns(target.columns, new Set(req.columns), req.mapping, req.copies, req.foldAddrs);
   if (!cols.length) throw bad('в списке результатов нет колонок, которые заполняет поиск');
   const checksProblem = listChecksProblem(req.checks, listCheckColumns(cols, copied));
   if (checksProblem === 'age') throw bad('для условия по возрасту в списке результатов нужна колонка даты рождения');

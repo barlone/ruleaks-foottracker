@@ -28,6 +28,8 @@ export interface ListSetup {
   targetColumns: Set<string> | null;
   /** Колонка — текстовый список → поле ответа шлюза; нет записи — догадка по названию (guessListField). */
   mapping: Record<string, string>;
+  /** Текстовые списки, отмеченные «Сворачивать адреса»; действует, пока колонка собирает адреса. */
+  foldAddrs: readonly string[];
   /** Колонки, которые берутся из исходного списка как есть. */
   copies: ListCopyDraft[];
   /** Фильтр строк результата: дерево условий, которое строка должна пройти, чтобы попасть в список. */
@@ -118,6 +120,7 @@ export const setupFromRequest = (r: ListSearchRequest): ListSetup => ({
   targetMode: r.targetMode,
   targetColumns: new Set(r.columns),
   mapping: r.mapping,
+  foldAddrs: r.foldAddrs,
   copies: r.copies.map((c) => ({ ...c, id: newId() })),
   checks: draftChecks(r.checks),
 });
@@ -187,7 +190,7 @@ export const resetCheckColumns = (list: readonly ListCheckDraft[]): ListCheckDra
   list.map((c) => (c.kind === 'group' ? { ...c, rules: resetCheckColumns(c.rules) } : c.kind === 'age' ? c : { ...c, columnId: '' }));
 
 export const EMPTY_LIST_SETUP: ListSetup = {
-  sourceId: '', targetId: '', variants: null, nameRule: null, phoneKinds: LIST_PHONE_KINDS, keepUnfound: false, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, copies: [], checks: [],
+  sourceId: '', targetId: '', variants: null, nameRule: null, phoneKinds: LIST_PHONE_KINDS, keepUnfound: false, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, foldAddrs: [], copies: [], checks: [],
 };
 
 /** Соответствие «текстовый список → поле шлюза» для всех таких колонок: выбор пользователя или догадка. */

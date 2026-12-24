@@ -961,7 +961,8 @@ list), `ListPage` (header + tabs), `StructureTab` (draft of columns, saved by a 
 lives in `ListPage`, so switching tabs keeps it, a dot on the tab marks it, and columns added to the list meanwhile join it — `draftColumns`; structure templates —
 `StructureTemplates.tsx`: personal sets of column titles and types in `settings.listTemplates`, no table, ≤ 50;
 `applyListTemplate` in `@ft/shared` puts one into the draft, replacing the structure or adding the missing columns — a
-column with the same shown title and type keeps its id, hence its data),
+column with the same shown title and type keeps its id, hence its data; `StructureFromList.tsx` does the same with the
+columns of another readable list),
 `DataTab` (Excel-like grid: one active cell, keyboard, paste of a TSV table from the clipboard, windowed rows),
 `lists.ts` (`useListOps`: optimistic cache update + sequential requests), `rowQueue.ts` (the queue, one per list,
 outside components: while it is not empty `lists.get` is not refetched, and whatever replaces the whole list —

@@ -14,6 +14,7 @@ import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { attrGlyph } from '../../lib/attrGlyphs.ts';
 import { useRowQueue } from './rowQueue.ts';
+import { StructureFromListButton } from './StructureFromList.tsx';
 import { StructureTemplateButtons } from './StructureTemplates.tsx';
 import { columnTitle, columnTypeLabel, draftColumns, draftDirty, type ListData, type ListDraft } from './lists.ts';
 
@@ -130,6 +131,7 @@ export function StructureTab({ list, editable, draft: saved, onDraft, onOpenData
             <Button onClick={add} disabled={columns.length >= LIST_MAX_COLUMNS}><Plus size={16} /> {t('Добавить колонку')}</Button>
           )}
           <StructureTemplateButtons columns={columns} listTitle={list.title} onApply={editable ? setDraft : null} />
+          {editable && <StructureFromListButton listId={list.id} columns={columns} onApply={setDraft} />}
           <div className="ml-auto flex items-center gap-2">
             {dirty ? (
               <>

@@ -109,6 +109,13 @@ const en: Record<string, string> = {
   'Вернуть колонкам ширину по их типу': 'Restore the column widths by their type',
   'Сбросить ширины': 'Reset widths',
   'Потяните, чтобы изменить ширину колонки; двойной щелчок — по содержимому': 'Drag to change the column width; double-click to fit the content',
+  // StructureFromList.tsx
+  'Взять структуру из списка…': 'Take the structure from a list…',
+  'Взять структуру из списка': 'Take the structure from a list',
+  'Названия, типы и порядок колонок другого списка, без данных': 'Column titles, types and order of another list, without data',
+  'Колонки будут как в выбранном списке. Колонки с теми же названием и типом сохранят данные, остальные удалятся.': 'The columns will be as in the chosen list. Columns with the same title and type keep their data, the others are removed.',
+  'Нынешние колонки останутся, в конец добавятся те колонки выбранного списка, которых ещё нет.': 'The current columns stay; the columns of the chosen list that are missing are added at the end.',
+  'Других списков с колонками нет.': 'There are no other lists with columns.',
   // StructureTemplates.tsx
   'Шаблон структуры сохранён: «{title}»': 'Structure template saved: “{title}”',
   'Запомнить названия и типы колонок, без данных': 'Remember the column titles and types, without data',

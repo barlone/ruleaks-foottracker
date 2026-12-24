@@ -13,6 +13,23 @@ import { columnTitle } from './lists.ts';
 /** Названия без учёта регистра и крайних пробелов — одно название. */
 const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** Заменить структуру или только добавить недостающие колонки; hint — что будет при выбранном варианте. */
+export function StructureModeSwitch({ value, onChange, hint }: { value: 'replace' | 'append'; onChange: (v: 'replace' | 'append') => void; hint: string }) {
+  return (
+    <div className="space-y-2">
+      <Segmented
+        value={value}
+        onChange={onChange}
+        options={[
+          { value: 'replace', label: t('Заменить структуру') },
+          { value: 'append', label: t('Добавить недостающие') },
+        ]}
+      />
+      <p className="text-xs text-dim">{hint}</p>
+    </div>
+  );
+}
+
 /** columns — структура на экране (с несохранёнными правками); onApply — null, если список нельзя править. */
 export function StructureTemplateButtons({ columns, listTitle, onApply }: {
   columns: ListColumn[];
@@ -90,21 +107,13 @@ export function StructureTemplateButtons({ columns, listTitle, onApply }: {
         {templates.length ? (
           <div className="space-y-4">
             {columns.length > 0 && (
-              <div className="space-y-2">
-                <Segmented
-                  value={mode}
-                  onChange={setMode}
-                  options={[
-                    { value: 'replace', label: t('Заменить структуру') },
-                    { value: 'append', label: t('Добавить недостающие') },
-                  ]}
-                />
-                <p className="text-xs text-dim">
-                  {mode === 'replace'
-                    ? t('Колонки будут как в шаблоне. Колонки с теми же названием и типом сохранят данные, остальные удалятся.')
-                    : t('Нынешние колонки останутся, в конец добавятся те колонки шаблона, которых ещё нет.')}
-                </p>
-              </div>
+              <StructureModeSwitch
+                value={mode}
+                onChange={setMode}
+                hint={mode === 'replace'
+                  ? t('Колонки будут как в шаблоне. Колонки с теми же названием и типом сохранят данные, остальные удалятся.')
+                  : t('Нынешние колонки останутся, в конец добавятся те колонки шаблона, которых ещё нет.')}
+              />
             )}
             <ul className="max-h-[60vh] space-y-1.5 overflow-y-auto">
               {templates.map((x) => {

@@ -3,7 +3,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
 import { Bug, HardDrive, KeyRound, Send } from 'lucide-react';
 import { ADMIN_MESSAGE_MAX, ADMIN_MESSAGE_USERS_MAX } from '@ft/shared';
-import { Button, Dialog, Empty, Spinner, Tag, Textarea } from '../../components/ui.tsx';
+import { Button, CopyButton, Dialog, Empty, Spinner, Tag, Textarea } from '../../components/ui.tsx';
 import { toast } from '../../lib/toast.ts';
 import { tableCls } from '../../lib/listView.ts';
 import { trpc } from '../../lib/trpc.ts';
@@ -230,11 +230,21 @@ function Activity({ enabled, messaging }: { enabled: boolean; messaging: boolean
                           className={clsx('size-2 shrink-0 rounded-full', here ? 'bg-mint shadow-glow-sm' : 'bg-mute/40')}
                         />
                         <span className="font-semibold">{r.displayName}</span>
-                        {r.username && <span className="font-mono text-xs text-mute">@{r.username}</span>}
+                        {r.username && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="font-mono text-xs text-mute">@{r.username}</span>
+                            <CopyButton value={`@${r.username}`} title={t('Скопировать: {label}', { label: `@${r.username}` })} />
+                          </span>
+                        )}
                         {r.diag && <Tag tone="warn" className="whitespace-nowrap">{t('диагностика')}</Tag>}
                       </div>
                     </td>
-                    <td className={`${tableCls.td} font-mono text-xs text-dim`}>{r.tgId}</td>
+                    <td className={`${tableCls.td} font-mono text-xs text-dim`}>
+                      <span className="inline-flex items-center gap-1.5">
+                        {r.tgId}
+                        <CopyButton value={String(r.tgId)} title={t('Скопировать: {label}', { label: 'Telegram ID' })} />
+                      </span>
+                    </td>
                     <td className={`${tableCls.td} whitespace-nowrap font-mono text-xs ${here ? 'text-mint' : 'text-mute'}`} title={fmtDate(r.seenAt, true)}>{ago(r.seenAt)}</td>
                     <td className={`${tableCls.td} font-mono text-xs`}>{r.operation ?? <span className="text-mute">—</span>}</td>
                     <td className={`${tableCls.td} whitespace-nowrap font-mono text-xs text-mute`} title={fmtDate(r.at, true)}>{r.at ? ago(r.at) : '—'}</td>

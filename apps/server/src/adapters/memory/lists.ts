@@ -137,6 +137,10 @@ export class MemoryLists implements DataListRepo {
     const gone = new Set(result.removed);
     const changed = new Map(result.changed.map((r) => [r.id, r]));
     l.rows = l.rows.filter((r) => !gone.has(r.id)).map((r) => clone(changed.get(r.id) ?? r));
+    if (result.order) {
+      const at = new Map(result.order.map((rowId, i) => [rowId, i]));
+      l.rows.sort((a, b) => (at.get(a.id) ?? Infinity) - (at.get(b.id) ?? Infinity));
+    }
     return { stamp: touch(l), result };
   }
 

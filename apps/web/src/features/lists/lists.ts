@@ -207,6 +207,30 @@ export function useListOps(id: string) {
   return { ...ops, saving: pending > 0 };
 }
 
+/**
+ * Операция над всеми строками (вкладка «Операции»): ждёт ещё не отправленные правки строк, затем список целиком
+ * перечитывается. Ответ сервера или null, если операция не прошла (сообщение уже показано).
+ */
+export function useListOperation(id: string) {
+  const utils = trpc.useUtils();
+  const queue = useRowQueue(id);
+  const [running, setRunning] = useState(false);
+  const run = async <R,>(call: () => Promise<R>): Promise<R | null> => {
+    setRunning(true);
+    try {
+      return await queue.run(call);
+    } catch (e) {
+      toast(errorText(e), 'error');
+      return null;
+    } finally {
+      queue.reload();
+      void utils.lists.list.invalidate();
+      setRunning(false);
+    }
+  };
+  return { running, run };
+}
+
 /** Значение ячейки для буфера обмена и выгрузки: флаг — «да» / пусто. */
 export const cellText = (type: string, value: string | undefined) => (type === 'flag' ? (value ? t('да') : '') : value ?? '');
 

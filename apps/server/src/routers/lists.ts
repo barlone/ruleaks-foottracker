@@ -1,6 +1,6 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { DossierVisibility, LIST_MAX_COLUMNS, LIST_MAX_ROWS, ListCellEdit, ListColumn, ListDedupe, ListRow, ShareRole, dedupeListRows, listDedupeColumns, type DataList } from '@ft/shared';
+import { DossierVisibility, LIST_MAX_COLUMNS, LIST_MAX_ROWS, ListCellEdit, ListColumn, ListDedupe, ListRow, ListSort, ShareRole, dedupeListRows, listDedupeColumns, sortListRows, type DataList } from '@ft/shared';
 import { can, roleOf, type Action } from '../authz.ts';
 import type { DataListHead } from '../ports.ts';
 import { listXlsx } from '../xlsx/listBook.ts';
@@ -108,6 +108,17 @@ export const listsRouter = router({
       if (!listDedupeColumns(l.columns).some((c) => c.id === input.op.columnId)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_COLUMN' });
       const { stamp, result } = await ctx.deps.lists.rewriteRows(input.id, input.version, (rows, columns) => dedupeListRows(rows, columns, input.op));
       return { ...stamp, removed: result.removed.length, cut: result.cut };
+    }),
+
+  /** Сортировка строк списка: новый порядок сохраняется, прежний не восстановить. */
+  sort: activeProcedure
+    .input(z.object({ id: z.string(), version: z.number().int(), op: ListSort }))
+    .mutation(async ({ ctx, input }) => {
+      const l = await loadHead(ctx, input.id, 'edit');
+      if (l.version !== input.version) throw new TRPCError({ code: 'CONFLICT', message: 'VERSION_CONFLICT' });
+      if (input.op.keys.some((k) => !l.columns.some((c) => c.id === k.columnId))) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_COLUMN' });
+      const { stamp } = await ctx.deps.lists.rewriteRows(input.id, input.version, (rows, columns) => ({ changed: [], removed: [], order: sortListRows(rows, columns, input.op) }));
+      return stamp;
     }),
 
   /** Excel (base64) по списку целиком — всем, кто может его читать. */

@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import clsx from 'clsx';
-import { CopyMinus } from 'lucide-react';
+import { ArrowDownAZ, CopyMinus } from 'lucide-react';
 import { Empty } from '../../components/ui.tsx';
 import { t } from '../../lib/i18n.ts';
 import { DedupeOperation } from './DedupeOperation.tsx';
+import { SortOperation } from './SortOperation.tsx';
 import type { ListData } from './lists.ts';
 
 // Вкладка «Операции»: слева — перечень действий над всеми строками списка, справа — настройки выбранного.
@@ -11,6 +12,7 @@ import type { ListData } from './lists.ts';
 
 const OPERATIONS = [
   { id: 'dedupe', label: 'Дедупликация', hint: 'убрать повторы значений в колонке', icon: CopyMinus, Settings: DedupeOperation },
+  { id: 'sort', label: 'Сортировка', hint: 'расставить строки по значениям колонок', icon: ArrowDownAZ, Settings: SortOperation },
 ] as const;
 
 export function OperationsTab({ list, editable }: { list: ListData; editable: boolean }) {

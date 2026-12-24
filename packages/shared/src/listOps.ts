@@ -24,6 +24,9 @@ export const ListDedupe = z.object({
 });
 export type ListDedupe = z.infer<typeof ListDedupe>;
 
+/** Колонки с датами: сравниваются как даты в любой записи. */
+export const isListDateType = (type: string): boolean => type === 'bdays' || type === 'ddays' || type === 'regdates';
+
 const isMark = (type: string) => type === 'flag' || type === 'color';
 
 /** Колонки, по которым можно дедуплицировать: у флага и метки повторы — норма. */
@@ -35,7 +38,7 @@ export const listJoinable = (type: string): boolean => !isMark(type);
 /** Значение в сравнимом виде: телефон, дата, документ в разной записи — одно значение, текст — без регистра и лишних пробелов. */
 function cellKey(type: string, value: string): string {
   if (type === LIST_TEXTLIST) return textListItems(value).map((v) => attrValueKey('text', v)).sort().join('\n');
-  if (type === 'bdays' || type === 'ddays' || type === 'regdates') return listDate(value) ?? attrValueKey('text', value);
+  if (isListDateType(type)) return listDate(value) ?? attrValueKey('text', value);
   // Значение из одних знаков («—») в сравнимом виде пусто: сравнивается как текст.
   return attrValueKey(type, value) || value.trim();
 }
@@ -121,4 +124,58 @@ export function dedupeListRows(rows: readonly ListRow[], columns: readonly ListC
     changed: [...merged.values()],
     removed: [...removed],
   };
+}
+
+// ---------- Сортировка ----------
+
+export const ListSortKey = z.object({ columnId: Id, desc: z.boolean() });
+export type ListSortKey = z.infer<typeof ListSortKey>;
+
+/** Колонки сортировки по старшинству: следующая различает строки, равные по предыдущим. */
+export const ListSort = z.object({
+  keys: z.array(ListSortKey).min(1).max(LIST_MAX_COLUMNS).refine((keys) => new Set(keys.map((k) => k.columnId)).size === keys.length, 'DUPLICATE_COLUMN'),
+});
+export type ListSort = z.infer<typeof ListSort>;
+
+/** Числа внутри текста сравниваются как числа («дом 2» перед «дом 10»), регистр не важен. */
+const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
+
+/**
+ * Значения колонки в сортируемом виде; null — пусто. Дата — ГГГГММДД, непонятная дата — после всех дат; телефоны и
+ * документы — без разделителей. Флаг пустым не бывает: снятый — тоже значение.
+ */
+function sortValue(type: string, value: string | undefined): string | null {
+  if (type === 'flag') return value ? '1' : '0';
+  if (!value) return null;
+  if (isListDateType(type)) return listDate(value)?.split('.').reverse().join('') ?? `я${value}`; // i18n-ignore
+  return type === LIST_TEXTLIST || type === 'text' || type === 'color' ? value : cellKey(type, value);
+}
+
+/**
+ * id строк в новом порядке. Пустые значения — в конце при любом направлении, равные строки остаются в прежнем порядке.
+ * Колонки, которых в списке нет, пропускаются.
+ */
+export function sortListRows(rows: readonly ListRow[], columns: readonly ListColumn[], op: ListSort): string[] {
+  const ranks = op.keys.flatMap((k) => {
+    const type = columns.find((c) => c.id === k.columnId)?.type;
+    if (type === undefined) return [];
+    // Место каждого значения среди разных: сравнение текста дорогое, а строк — до ста тысяч.
+    const values = rows.map((r) => sortValue(type, r.cells[k.columnId]));
+    const rank = new Map<string, number>();
+    let n = 0;
+    let prev: string | undefined;
+    for (const v of [...new Set(values.filter((v) => v !== null))].sort(collator.compare)) {
+      if (prev !== undefined && collator.compare(prev, v) !== 0) n++;
+      rank.set(v, n);
+      prev = v;
+    }
+    return [values.map((v) => (v === null ? Infinity : k.desc ? -rank.get(v)! : rank.get(v)!))];
+  });
+  return rows
+    .map((_, i) => i)
+    .sort((a, b) => {
+      for (const r of ranks) if (r[a] !== r[b]) return r[a]! < r[b]! ? -1 : 1;
+      return a - b;
+    })
+    .map((i) => rows[i]!.id);
 }

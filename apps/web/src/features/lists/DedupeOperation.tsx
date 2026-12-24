@@ -5,12 +5,10 @@ import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { Button, Dialog, Empty, Field, Input, Select, WarnNote } from '../../components/ui.tsx';
 import { attrGlyph } from '../../lib/attrGlyphs.ts';
-import { errorText } from '../../lib/errors.ts';
 import { locale, t, tn } from '../../lib/i18n.ts';
 import { toast } from '../../lib/toast.ts';
 import { trpc } from '../../lib/trpc.ts';
-import { useRowQueue } from './rowQueue.ts';
-import { columnTitle, type ListData } from './lists.ts';
+import { columnTitle, useListOperation, type ListData } from './lists.ts';
 
 // Дедупликация: значения выбранной колонки становятся уникальными — строки с одним значением сливаются в первую из них.
 // Что получится, считает здесь та же функция, которой операцию выполняет сервер (dedupeListRows в @ft/shared).
@@ -30,13 +28,11 @@ interface Merge { do: 'first' | 'join'; sep: string; own: boolean }
 const FIRST: Merge = { do: 'first', sep: SEPARATORS[0].value, own: false };
 
 export function DedupeOperation({ list }: { list: ListData }) {
-  const queue = useRowQueue(list.id);
-  const utils = trpc.useUtils();
+  const { running, run: runOperation } = useListOperation(list.id);
   const candidates = listDedupeColumns(list.columns);
   const [picked, setPicked] = useState<string | null>(null);
   const [merges, setMerges] = useState<Record<string, Merge>>({});
   const [asking, setAsking] = useState(false);
-  const [running, setRunning] = useState(false);
   const dedupe = trpc.lists.dedupe.useMutation();
 
   const main = candidates.find((c) => c.id === picked) ?? candidates[0];
@@ -69,18 +65,8 @@ export function DedupeOperation({ list }: { list: ListData }) {
 
   const run = async () => {
     setAsking(false);
-    setRunning(true);
-    try {
-      // После ещё не отправленных правок строк; список затем перечитывается целиком.
-      const r = await queue.run(() => dedupe.mutateAsync({ id: list.id, version: list.version, op }));
-      toast(r.removed ? tn(r.removed, 'Удалена {n} строка с повторами|Удалены {n} строки с повторами|Удалено {n} строк с повторами') : t('Повторов нет'));
-      void utils.lists.list.invalidate();
-    } catch (e) {
-      toast(errorText(e), 'error');
-    } finally {
-      queue.reload();
-      setRunning(false);
-    }
+    const r = await runOperation(() => dedupe.mutateAsync({ id: list.id, version: list.version, op }));
+    if (r) toast(r.removed ? tn(r.removed, 'Удалена {n} строка с повторами|Удалены {n} строки с повторами|Удалено {n} строк с повторами') : t('Повторов нет'));
   };
 
   return (

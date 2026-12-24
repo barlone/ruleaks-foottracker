@@ -988,8 +988,9 @@ Operations tab (`?tab=operations`, `OperationsTab.tsx`: operations on the left, 
 `OPERATIONS` + its settings component): the operation is a pure function in `@ft/shared` `listOps.ts`, used by the page
 for the preview and by the server through `DataListRepo.rewriteRows` (one transaction, structure version checked, not
 raised). So far «Дедупликация» (`lists.dedupe`, `dedupeListRows`, `DedupeOperation.tsx`): rows with one value of a column
-merge into the first; each other column takes the first non-empty value or joins the distinct ones with a separator.
-Tests: `apps/server/tests/list-dedupe.test.ts`. A cell with line breaks is multi-line in the data grid (`cellLines`).
+merge into the first; each other column takes the first non-empty value or joins the distinct ones with a separator —
+and «Сортировка» (`lists.sort`, `sortListRows`, `SortOperation.tsx`): columns by priority with a direction, saved as the
+rows' `position`; empty values last either way. Tests: `apps/server/tests/list-dedupe.test.ts`, `list-sort.test.ts`. A cell with line breaks is multi-line in the data grid (`cellLines`).
 ARCHITECTURE.md §7.4.
 
 ### Trackings

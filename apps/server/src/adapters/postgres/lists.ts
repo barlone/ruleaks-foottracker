@@ -293,6 +293,15 @@ export class PgLists implements DataListRepo {
         );
       }
       if (result.removed.length) await c.query(`DELETE FROM list_rows WHERE list_id = $1 AND id = ANY($2::uuid[])`, [id, result.removed]);
+      if (result.order) {
+        // Список заблокирован, строк не прибавилось: порядок описывает их все.
+        await c.query(
+          `UPDATE list_rows r SET position = o.n
+           FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id, n)
+           WHERE r.id = o.id AND r.list_id = $1 AND r.position <> o.n`,
+          [id, result.order],
+        );
+      }
       return { stamp: await touch(c, id), result };
     });
   }

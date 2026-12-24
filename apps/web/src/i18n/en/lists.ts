@@ -159,6 +159,23 @@ const en: Record<string, string> = {
   'каждое значение — элемент списка': 'each value is a list item',
   'Новая строка — Shift+Enter': 'New line — Shift+Enter',
   'Такой колонки в списке нет — обновите страницу': 'The list has no such column — reload the page',
+  // SortOperation.tsx
+  'Сортировка': 'Sorting',
+  'расставить строки по значениям колонок': 'order the rows by column values',
+  'сначала неотмеченные': 'unchecked first',
+  'сначала отмеченные': 'checked first',
+  'сначала ранние': 'earliest first',
+  'сначала поздние': 'latest first',
+  'по возрастанию (А → Я, 0 → 9)': 'ascending (A → Z, 0 → 9)',
+  'по убыванию (Я → А, 9 → 0)': 'descending (Z → A, 9 → 0)',
+  'Список отсортирован': 'The list is sorted',
+  'Строки списка встают в новом порядке, и он сохраняется — прежний порядок восстановить нельзя. Даты сравниваются как даты, числа — как числа, регистр букв не важен. Строки, где значения нет, — в конце.': 'The rows of the list take a new order, and it is saved — the previous order cannot be restored. Dates are compared as dates, numbers as numbers, letter case does not matter. Rows without a value go last.',
+  'Сортировать по колонкам': 'Sort by columns',
+  'Следующая колонка расставляет строки, у которых значения предыдущих одинаковы.': 'Each next column orders the rows that have equal values in the previous ones.',
+  'Направление': 'Direction',
+  'Поднять выше': 'Move up',
+  'Убрать из сортировки': 'Remove from sorting',
+  'Отсортировать': 'Sort',
 };
 
 export default en;

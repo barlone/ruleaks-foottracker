@@ -619,10 +619,11 @@ export interface DataListStamp {
   updatedAt: string;
 }
 
-/** Что операция меняет в строках: changed — строки с новыми ячейками, removed — id удаляемых. */
+/** Что операция меняет в строках: changed — строки с новыми ячейками, removed — id удаляемых, order — id всех оставшихся в новом порядке (нет — прежний). */
 export interface DataListRewrite {
   changed: ListRow[];
   removed: string[];
+  order?: string[];
 }
 
 /**

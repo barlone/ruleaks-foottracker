@@ -984,6 +984,12 @@ A file that is not an Excel workbook is read as CSV: `CsvSettings.tsx` first ask
 whether the first row is headers (all guessed, `csvRead.ts`) over a preview of the first 100 rows, then the same mapping
 step follows (`readCsv` returns the same `XlsxSheet`). Quoting rules — `parseDelimited` in `@ft/shared`, shared with the
 clipboard paste. Tests: `apps/server/tests/list-csv.test.ts`.
+Operations tab (`?tab=operations`, `OperationsTab.tsx`: operations on the left, settings on the right; a new one = an entry in
+`OPERATIONS` + its settings component): the operation is a pure function in `@ft/shared` `listOps.ts`, used by the page
+for the preview and by the server through `DataListRepo.rewriteRows` (one transaction, structure version checked, not
+raised). So far «Дедупликация» (`lists.dedupe`, `dedupeListRows`, `DedupeOperation.tsx`): rows with one value of a column
+merge into the first; each other column takes the first non-empty value or joins the distinct ones with a separator.
+Tests: `apps/server/tests/list-dedupe.test.ts`. A cell with line breaks is multi-line in the data grid (`cellLines`).
 ARCHITECTURE.md §7.4.
 
 ### Trackings

@@ -80,8 +80,7 @@ export function fitColumnWidth(c: Pick<ListColumn, 'id' | 'type' | 'title'>, row
   for (const row of rows) {
     const v = row.cells[c.id];
     if (!v) continue;
-    if (c.type !== 'textlist') max = Math.max(max, v.length);
-    else for (const item of v.split(/[;\n]/)) max = Math.max(max, item.trim().length);
+    for (const item of v.split(c.type === 'textlist' ? /[;\n]/ : '\n')) max = Math.max(max, item.trim().length);
   }
   const title = Math.min(260, columnTitle(c).length * 8.5 + 48);
   return clampWidth(Math.max(max * CHAR_W + CELL_PAD, title, 96));

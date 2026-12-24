@@ -1,6 +1,6 @@
 import { TRPCError } from '@trpc/server';
 import { z } from 'zod';
-import { DossierVisibility, LIST_MAX_COLUMNS, LIST_MAX_ROWS, ListCellEdit, ListColumn, ListRow, ShareRole, type DataList } from '@ft/shared';
+import { DossierVisibility, LIST_MAX_COLUMNS, LIST_MAX_ROWS, ListCellEdit, ListColumn, ListDedupe, ListRow, ShareRole, dedupeListRows, listDedupeColumns, type DataList } from '@ft/shared';
 import { can, roleOf, type Action } from '../authz.ts';
 import type { DataListHead } from '../ports.ts';
 import { listXlsx } from '../xlsx/listBook.ts';
@@ -94,6 +94,20 @@ export const listsRouter = router({
     .mutation(async ({ ctx, input }) => {
       await loadHead(ctx, input.id, 'edit');
       return ctx.deps.lists.removeRows(input.id, input.rowIds);
+    }),
+
+  /**
+   * Дедупликация: значения колонки становятся уникальными, строки-повторы сливаются в первую. version — с какой
+   * структурой её настраивали: действия заданы по колонкам, а отменить операцию нельзя.
+   */
+  dedupe: activeProcedure
+    .input(z.object({ id: z.string(), version: z.number().int(), op: ListDedupe }))
+    .mutation(async ({ ctx, input }) => {
+      const l = await loadHead(ctx, input.id, 'edit');
+      if (l.version !== input.version) throw new TRPCError({ code: 'CONFLICT', message: 'VERSION_CONFLICT' });
+      if (!listDedupeColumns(l.columns).some((c) => c.id === input.op.columnId)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'BAD_COLUMN' });
+      const { stamp, result } = await ctx.deps.lists.rewriteRows(input.id, input.version, (rows, columns) => dedupeListRows(rows, columns, input.op));
+      return { ...stamp, removed: result.removed.length, cut: result.cut };
     }),
 
   /** Excel (base64) по списку целиком — всем, кто может его читать. */

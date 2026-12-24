@@ -1,5 +1,5 @@
 import { isUuid, normalizeListCell, retypedListColumns, type DataList, type DataListSummary, type ListCellEdit, type ListColumn, type ListRow, type Share, type Tag } from '@ft/shared';
-import { VersionConflict, type DataListHead, type DataListPatch, type DataListRepo, type DataListStamp, type ListFilter, type Scope } from '../../ports.ts';
+import { VersionConflict, type DataListHead, type DataListPatch, type DataListRepo, type DataListRewrite, type DataListStamp, type ListFilter, type Scope } from '../../ports.ts';
 import { json, likePattern, mustUuid, newObjectId, notFound, replaceTags, tagsFilterSql, tagsJsonSql, tx, type Db, type Q, type Tx } from './db.ts';
 
 // Списки в PostgreSQL: lists (свойства и структура — колонки в jsonb), list_rows (строка = jsonb «id колонки →
@@ -276,6 +276,24 @@ export class PgLists implements DataListRepo {
       await lock(c, id);
       await c.query(`DELETE FROM list_rows WHERE list_id = $1 AND id = ANY($2::uuid[])`, [id, rowIds.filter(isUuid)]);
       return touch(c, id);
+    });
+  }
+
+  rewriteRows<R extends DataListRewrite>(id: string, version: number, fn: (rows: ListRow[], columns: ListColumn[]) => R): Promise<{ stamp: DataListStamp; result: R }> {
+    return tx(this.db, async (c) => {
+      const { columns } = await lock(c, id, version);
+      const rows = await c.query<ListRow>(`SELECT id, cells FROM list_rows WHERE list_id = $1 ORDER BY position, id`, [id]);
+      const result = fn(rows.rows, columns);
+      const types = columnTypes(columns);
+      for (let i = 0; i < result.changed.length; i += BATCH) {
+        await c.query(
+          `UPDATE list_rows r SET cells = e.cells FROM jsonb_to_recordset($2::jsonb) AS e(id uuid, cells jsonb)
+           WHERE r.id = e.id AND r.list_id = $1`,
+          [id, json(result.changed.slice(i, i + BATCH).map((r) => ({ id: r.id, cells: storedCells(r.cells, types) })))],
+        );
+      }
+      if (result.removed.length) await c.query(`DELETE FROM list_rows WHERE list_id = $1 AND id = ANY($2::uuid[])`, [id, result.removed]);
+      return { stamp: await touch(c, id), result };
     });
   }
 

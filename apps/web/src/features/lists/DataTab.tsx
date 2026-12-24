@@ -36,6 +36,9 @@ const ROW_H = 34;
 const LINE_H = 20;
 const rowHeight = (k: number) => Math.max(ROW_H, k * LINE_H + 14);
 const HEAD_H = 46;
+/** Строк текста в ячейке: элементы списка или строки многострочного текста (соединённого через перевод строки). */
+const cellLines = (type: string, value: string | undefined) =>
+  type === LIST_TEXTLIST ? textListCount(value) : value?.includes('\n') ? value.split('\n').length : 1;
 /**
  * Ширина первой колонки (отметка строки и её номер), px: ровно под флажок и самый длинный номер — поля по 6,
  * флажок 13, зазор 6, знак номера ~6,7 (моноширинный, 11 px).
@@ -82,17 +85,18 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
   }, [rows, columns, query]);
   const indexOf = useMemo(() => new Map(visible.map((v, i) => [v.row.id, i])), [visible]);
 
-  /** Верхние края строк (и низ последней), когда в списке есть колонки-списки; без них все строки одной высоты. */
+  /** Верхние края строк (и низ последней), когда в списке есть многострочные ячейки; без них все строки одной высоты. */
   const tops = useMemo(() => {
-    const listCols = columns.filter((c) => c.type === LIST_TEXTLIST).map((c) => c.id);
-    if (!listCols.length) return null;
+    const textCols = columns.filter((c) => c.type !== 'flag' && c.type !== 'color');
+    let tall = false;
     const out = new Float64Array(visible.length + 1);
     visible.forEach(({ row }, i) => {
       let k = 1;
-      for (const id of listCols) k = Math.max(k, textListCount(row.cells[id]));
+      for (const c of textCols) k = Math.max(k, cellLines(c.type, row.cells[c.id]));
+      if (k > 1) tall = true;
       out[i + 1] = out[i]! + rowHeight(k);
     });
-    return out;
+    return tall ? out : null;
   }, [visible, columns]);
   const topOf = (i: number) => (tops ? tops[i]! : i * ROW_H);
   /** Строка, в которую попадает отступ y от начала таблицы (за концом — число строк). */
@@ -503,18 +507,18 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                           onChange={(color) => ops.setCells([{ rowId: row.id, columnId: c.id, value: color ?? '' }])}
                           className="justify-center"
                         />
-                      ) : active && edit && c.type === LIST_TEXTLIST ? (
+                      ) : active && edit && (c.type === LIST_TEXTLIST || value.includes('\n')) ? (
                         <div className="absolute inset-x-0 top-0 z-10 bg-bg shadow-lg outline-2 -outline-offset-2 outline-mint">
                           <textarea
                             autoFocus
                             rows={edit.value.split('\n').length + 1}
                             value={edit.value}
                             onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
-                            onChange={(e) => setEdit({ ...edit, value: textListItemText(e.target.value) })}
+                            onChange={(e) => setEdit({ ...edit, value: c.type === LIST_TEXTLIST ? textListItemText(e.target.value) : e.target.value })}
                             onPaste={(e) => {
                               // В буфере список обычно через «;» — в поле каждый элемент встаёт на свою строку.
                               const pasted = e.clipboardData.getData('text/plain');
-                              if (!pasted.includes(';')) return;
+                              if (c.type !== LIST_TEXTLIST || !pasted.includes(';')) return;
                               e.preventDefault();
                               const el = e.currentTarget;
                               const value = el.value.slice(0, el.selectionStart) + pasted.replace(/\s*;\s*/g, '\n') + el.value.slice(el.selectionEnd);
@@ -524,7 +528,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                             onBlur={commit}
                             className="block w-full resize-none select-text bg-transparent px-2.5 py-1.5 font-mono text-sm leading-5 text-text outline-none"
                           />
-                          <div className="px-2.5 pb-1 text-[10px] text-mute">{t('Каждое значение — с новой строки (Shift+Enter)')}</div>
+                          <div className="px-2.5 pb-1 text-[10px] text-mute">{c.type === LIST_TEXTLIST ? t('Каждое значение — с новой строки (Shift+Enter)') : t('Новая строка — Shift+Enter')}</div>
                         </div>
                       ) : active && edit ? (
                         <input
@@ -539,6 +543,8 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                         textListItems(value).map((item) => (
                           <span key={item} className="block truncate font-mono leading-5" title={item}>{item}</span>
                         ))
+                      ) : value.includes('\n') ? (
+                        value.split('\n').map((line, i) => <span key={i} className="block h-5 truncate font-mono leading-5" title={line}>{line}</span>)
                       ) : (
                         <span className="block truncate font-mono leading-5" title={value || undefined}>{value}</span>
                       )}

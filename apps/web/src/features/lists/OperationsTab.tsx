@@ -1,0 +1,48 @@
+import { useState } from 'react';
+import clsx from 'clsx';
+import { CopyMinus } from 'lucide-react';
+import { Empty } from '../../components/ui.tsx';
+import { t } from '../../lib/i18n.ts';
+import { DedupeOperation } from './DedupeOperation.tsx';
+import type { ListData } from './lists.ts';
+
+// Вкладка «Операции»: слева — перечень действий над всеми строками списка, справа — настройки выбранного.
+// Новая операция — строка в OPERATIONS и её компонент настроек.
+
+const OPERATIONS = [
+  { id: 'dedupe', label: 'Дедупликация', hint: 'убрать повторы значений в колонке', icon: CopyMinus, Settings: DedupeOperation },
+] as const;
+
+export function OperationsTab({ list, editable }: { list: ListData; editable: boolean }) {
+  const [opId, setOpId] = useState<(typeof OPERATIONS)[number]['id']>('dedupe');
+  const { Settings } = OPERATIONS.find((o) => o.id === opId)!;
+  return (
+    <div className="flex h-full min-h-0">
+      <nav aria-label={t('Операции')} className="w-64 shrink-0 space-y-1 overflow-auto border-r border-line py-5 pl-6 pr-4">
+        {OPERATIONS.map(({ id, label, hint, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            aria-current={id === opId}
+            onClick={() => setOpId(id)}
+            className={clsx(
+              'flex w-full cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition',
+              id === opId ? 'border-mint/50 bg-mint/10 text-mint' : 'border-transparent text-dim hover:bg-mint/5 hover:text-text',
+            )}
+          >
+            <Icon size={16} className="mt-0.5 shrink-0" />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold">{t(label)}</span>
+              <span className="block text-xs text-mute">{t(hint)}</span>
+            </span>
+          </button>
+        ))}
+      </nav>
+      <div className="min-w-0 flex-1 overflow-auto py-5 pl-6 pr-[30px]">
+        {!editable ? <Empty>{t('Операции меняют список — нужны права на его правку')}</Empty>
+          : !list.rows.length ? <Empty>{t('Список пуст')}</Empty>
+          : <Settings list={list} />}
+      </div>
+    </div>
+  );
+}

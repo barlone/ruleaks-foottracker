@@ -142,7 +142,7 @@ export const listsRoute = createRoute({
 export const listRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/lists/$id',
-  validateSearch: z.object({ tab: z.enum(['structure', 'data']).optional().catch(undefined) }),
+  validateSearch: z.object({ tab: z.enum(['structure', 'data', 'operations']).optional().catch(undefined) }),
   component: lazyRouteComponent(() => import('./features/lists/ListPage.tsx'), 'ListPage'),
 });
 

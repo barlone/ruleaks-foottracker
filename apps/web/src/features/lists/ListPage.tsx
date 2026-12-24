@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import clsx from 'clsx';
-import { ArrowLeft, Columns3, Pencil, Rows3 } from 'lucide-react';
+import { ArrowLeft, Columns3, Pencil, Rows3, Wand2 } from 'lucide-react';
 import { ChangedNote, MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
 import { ObjectActions } from '../../components/ObjectActions.tsx';
 import { ShareDialog, VisibilityTag } from '../../components/Sharing.tsx';
@@ -15,16 +15,18 @@ import { download } from '../../lib/download.ts';
 import { t } from '../../lib/i18n.ts';
 import { DataTab } from './DataTab.tsx';
 import { ImportXlsxDialog } from './ImportXlsxDialog.tsx';
+import { OperationsTab } from './OperationsTab.tsx';
 import { useListQuery, useRowQueue } from './rowQueue.ts';
 import { StructureTab } from './StructureTab.tsx';
 import { draftDirty, type ListData, type ListDraft } from './lists.ts';
 
 // Страница списка: шапка, как у расследования (доступ, название, теги, описание), и вкладки
-// «Структура» (колонки и их типы) и «Данные» (таблица).
+// «Структура» (колонки и их типы), «Данные» (таблица) и «Операции» (действия над всеми строками).
 
 const TABS = [
   { id: 'structure', label: 'Структура', icon: Columns3 },
   { id: 'data', label: 'Данные', icon: Rows3 },
+  { id: 'operations', label: 'Операции', icon: Wand2 },
 ] as const;
 
 export function ListPage() {
@@ -161,7 +163,7 @@ export function ListPage() {
               )}
             >
               <Icon size={15} /> {t(label)}
-              <span className="font-mono text-[10px] text-mute">{tabId === 'structure' ? list.columns.length : list.rows.length}</span>
+              {tabId !== 'operations' && <span className="font-mono text-[10px] text-mute">{tabId === 'structure' ? list.columns.length : list.rows.length}</span>}
               {tabId === 'structure' && editable && draftDirty(draft, list.columns) && (
                 <span title={t('Структура изменена, но не сохранена')} className="size-1.5 rounded-full bg-warn" />
               )}
@@ -173,6 +175,7 @@ export function ListPage() {
       <div className="min-h-0 flex-1">
         {tab === 'structure' && <StructureTab list={list} editable={editable} draft={draft} onDraft={setDraft} onOpenData={() => void navigate({ search: { tab: 'data' } })} />}
         {tab === 'data' && <DataTab list={list} editable={editable} onOpenStructure={() => void navigate({ search: { tab: 'structure' } })} />}
+        {tab === 'operations' && <OperationsTab list={list} editable={editable} />}
       </div>
 
       {importing && (

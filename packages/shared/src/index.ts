@@ -22,6 +22,7 @@ export * from './siteArchive.ts';
 export * from './workerFiles.ts';
 export * from './shareTarget.ts';
 export * from './listSearch.ts';
+export * from './listOps.ts';
 export * from './vkTokens.ts';
 export * from './funstatTokens.ts';
 export * from './admin.ts';

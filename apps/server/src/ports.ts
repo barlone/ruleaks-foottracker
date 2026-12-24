@@ -619,6 +619,12 @@ export interface DataListStamp {
   updatedAt: string;
 }
 
+/** Что операция меняет в строках: changed — строки с новыми ячейками, removed — id удаляемых. */
+export interface DataListRewrite {
+  changed: ListRow[];
+  removed: string[];
+}
+
 /**
  * Списки («пакетные операции»): adapters/postgres/lists.ts при [project-db], иначе adapters/memory/lists.ts.
  * Свойства и структура версионируются (update, saveColumns), правки строк — нет: они не конфликтуют ни между собой,
@@ -638,6 +644,11 @@ export interface DataListRepo {
   /** Правка ячеек; несуществующие строки и колонки пропускаются. */
   setCells(id: string, edits: ListCellEdit[]): Promise<DataListStamp>;
   removeRows(id: string, rowIds: string[]): Promise<DataListStamp>;
+  /**
+   * Операция над всеми строками одной транзакцией: fn получает строки и колонки, отвечает, какие строки записать
+   * заново и какие удалить. version — структура, по которой операцию настроили; другая — VersionConflict.
+   */
+  rewriteRows<R extends DataListRewrite>(id: string, version: number, fn: (rows: ListRow[], columns: ListColumn[]) => R): Promise<{ stamp: DataListStamp; result: R }>;
   /** Сколько из этих строк в списке уже есть. */
   hasRows(id: string, rowIds: string[]): Promise<number>;
   setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean): Promise<DataList>;

@@ -1,6 +1,6 @@
 import { applyListCells, newId, rowsForColumns, type DataList, type DataListSummary, type ListCellEdit, type ListColumn, type ListRow, type Share } from '@ft/shared';
 import { roleOf } from '../../authz.ts';
-import { VersionConflict, type DataListHead, type DataListPatch, type DataListRepo, type DataListStamp, type ListFilter, type Scope } from '../../ports.ts';
+import { VersionConflict, type DataListHead, type DataListPatch, type DataListRepo, type DataListRewrite, type DataListStamp, type ListFilter, type Scope } from '../../ports.ts';
 import type { MemoryTags } from './store.ts';
 
 // Списки в памяти — хранилище без [project-db]: данные живут до перезапуска сервера. Чтобы раздел не был пустым
@@ -128,6 +128,16 @@ export class MemoryLists implements DataListRepo {
     const ids = new Set(rowIds);
     l.rows = l.rows.filter((r) => !ids.has(r.id));
     return touch(l);
+  }
+
+  async rewriteRows<R extends DataListRewrite>(id: string, version: number, fn: (rows: ListRow[], columns: ListColumn[]) => R) {
+    const l = this.must(id);
+    if (l.version !== version) throw new VersionConflict(l.version);
+    const result = fn(l.rows, l.columns);
+    const gone = new Set(result.removed);
+    const changed = new Map(result.changed.map((r) => [r.id, r]));
+    l.rows = l.rows.filter((r) => !gone.has(r.id)).map((r) => clone(changed.get(r.id) ?? r));
+    return { stamp: touch(l), result };
   }
 
   async setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean) {

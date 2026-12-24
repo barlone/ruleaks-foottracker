@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ATTR_TYPES, attrTypeLabel } from './attrTypes.ts';
 import { DossierVisibility, Id, Share, Tag, type ListTemplate } from './domain.ts';
 import { newId } from './id.ts';
-import { FIELD_TO_KIND, type SearchKindId } from './search.ts';
+import { FIELD_TO_KIND, normalizeQuery, type SearchKindId } from './search.ts';
 
 // Списки («пакетные операции»): именованная таблица из одной или нескольких колонок. У колонки — тип: атрибут
 // (те же ключи, что у атрибутов досье, — ATTR_TYPES) или вспомогательный: текст без типа, текстовый список, флаг,
@@ -147,7 +147,16 @@ export interface ListSearchVariant {
    * ним «без даты» ищет только по строкам, где даты нет).
    */
   defaultOn: boolean;
+  /** Поиск по телефону: какие номера искать (ListPhoneKind); нет — любые. Ставит chosenListVariants. */
+  phoneKinds?: readonly ListPhoneKind[];
 }
+
+/** Вид телефона в «Поиске списком»: мобильный РФ (+79…) или стационарный — любой другой номер. */
+export type ListPhoneKind = (typeof LIST_PHONE_KINDS)[number];
+export const LIST_PHONE_KINDS = ['mobile', 'landline'] as const;
+
+/** Вид номера из ячейки в любой записи («8 (916)…», «916…») — по тому, каким он уйдёт в шлюз (normalizeQuery). */
+export const listPhoneKind = (value: string): ListPhoneKind => (/^79\d{9}$/.test(normalizeQuery('phone', value)) ? 'mobile' : 'landline');
 
 /**
  * Все варианты поиска по колонкам списка: по каждой колонке поискового типа — свой вид поиска, и для каждой пары

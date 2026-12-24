@@ -4,9 +4,9 @@ import { Link } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, CheckCircle2, Columns3, ExternalLink, Filter, Group, ListFilter, ListOrdered, OctagonX, Plus, Search as SearchIcon, SearchCheck, Table2, Ungroup, X } from 'lucide-react';
 import {
-  LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_SEARCH_KINDS, LIST_TEXTLIST, SEARCH_KINDS, TAG_COLORS, listCheckColumns, listChecksProblem, listConditionColumns, listConditionValid, listCopiesProblem, listCopyFits,
-  isNameVariant, listMarkColumns, listResultColumns, listSearchActive, listSearchColumns, listSearchVariants,
-  type DataListSummary, type LeakField, type ListAmbiguity, type ListColumn, type ListRowFilter, type ListRowJoin, type ListSearchJobView, type ListSearchRequest, type ListSearchVariant, type ListTargetMode,
+  LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_PHONE_KINDS, LIST_SEARCH_KINDS, LIST_TEXTLIST, SEARCH_KINDS, TAG_COLORS, listCheckColumns, listChecksProblem, listConditionColumns, listConditionValid, listCopiesProblem, listCopyFits,
+  isNameVariant, isPhoneVariant, listMarkColumns, listResultColumns, listSearchActive, listSearchColumns, listSearchVariants,
+  type DataListSummary, type LeakField, type ListAmbiguity, type ListColumn, type ListPhoneKind, type ListRowFilter, type ListRowJoin, type ListSearchJobView, type ListSearchRequest, type ListSearchVariant, type ListTargetMode,
 } from '@ft/shared';
 import { ColorMark } from '../../components/ColorMark.tsx';
 import { ProgressDialog } from '../../components/ProgressDialog.tsx';
@@ -116,6 +116,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
     !source && t('Выберите исходный список.'),
     source && !source.rowCount && t('Исходный список пуст — искать нечего.'),
     source && !!source.rowCount && !variants.size && t('Отметьте хотя бы один вариант поиска.'),
+    !setup.phoneKinds.length && allVariants.some((v) => variants.has(v.id) && isPhoneVariant(v)) && t('Отметьте, какие телефоны искать: мобильные, стационарные или все.'),
     source && setup.filter.start !== null && setup.filter.start > source.rowCount && t('Начальная строка больше числа строк в списке ({n}).', { n: source.rowCount }),
     source && setup.filter.cond && !listConditionValid(source.columns, setup.filter.cond.columnId) && t('Колонки условия допуска строки нет в исходном списке.'),
     source && setup.markColumnId && !listMarkColumns(source.columns).some((c) => c.id === setup.markColumnId) && t('Колонки-флага для отметки обработанных строк нет в исходном списке.'),
@@ -149,6 +150,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         keepUnfound: setup.keepUnfound,
         // Правило в форме общее, в запросе — у каждого отмеченного поиска по ФИО.
         ambiguity: setup.nameRule ? Object.fromEntries(allVariants.filter((v) => variants.has(v.id) && isNameVariant(v)).map((v) => [v.id, setup.nameRule!])) : {},
+        phoneKinds: [...setup.phoneKinds],
         filter: setup.filter,
         markColumnId: setup.markColumnId,
         targetMode: target.rowCount > 0 ? setup.targetMode : null,
@@ -183,7 +185,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         lists={all}
         value={source}
         // Варианты поиска и отбор строк относятся к колонкам исходного списка — у другого всё сначала.
-        onChange={(id) => patch({ sourceId: id, variants: null, nameRule: null, filter: { start: null, count: null, cond: null }, markColumnId: null, copies: [] })}
+        onChange={(id) => patch({ sourceId: id, variants: null, nameRule: null, phoneKinds: LIST_PHONE_KINDS, filter: { start: null, count: null, cond: null }, markColumnId: null, copies: [] })}
         side={source ? (
           <RowFilterBox
             columns={source.columns}
@@ -212,6 +214,8 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
             onChange={(v) => patch({ variants: v })}
             nameRule={setup.nameRule}
             onNameRule={(nameRule) => patch({ nameRule })}
+            phoneKinds={setup.phoneKinds}
+            onPhoneKinds={(phoneKinds) => patch({ phoneKinds })}
             keepUnfound={setup.keepUnfound}
             onKeepUnfound={(keepUnfound) => patch({ keepUnfound })}
           />
@@ -944,7 +948,7 @@ function variantLabel(v: ListSearchVariant): string {
 
 /** Варианты поиска по колонкам исходного списка: каждый — отдельный поиск по каждой строке. */
 function VariantPicker({
-  columns, variants, value, onChange, nameRule, onNameRule, keepUnfound, onKeepUnfound,
+  columns, variants, value, onChange, nameRule, onNameRule, phoneKinds, onPhoneKinds, keepUnfound, onKeepUnfound,
 }: {
   columns: ListColumn[];
   variants: ListSearchVariant[];
@@ -953,6 +957,9 @@ function VariantPicker({
   /** Правило единственного варианта — общее для отмеченных поисков по ФИО; без них помнится, но не действует. */
   nameRule: ListAmbiguity | null;
   onNameRule: (rule: ListAmbiguity | null) => void;
+  /** Какие телефоны искать — общее для отмеченных поисков по телефону; без них помнится, но не действует. */
+  phoneKinds: readonly ListPhoneKind[];
+  onPhoneKinds: (kinds: readonly ListPhoneKind[]) => void;
   /** Строки без результата и без поиска — писать ли их данными исходного списка; относится ко всем вариантам. */
   keepUnfound: boolean;
   onKeepUnfound: (on: boolean) => void;
@@ -972,8 +979,9 @@ function VariantPicker({
     variants.some((x) => x.kind === 'name' && x.withBday === withBday && x.columns[0] === v.columns[0] && value.has(x.id));
   const plainOn = (v: ListSearchVariant) => pairOn(v, false);
   const datedOn = (v: ListSearchVariant) => pairOn(v, true);
-  // Общие чекбоксы поисков по ФИО стоят под последним из них.
+  // Общие чекбоксы поисков по ФИО стоят под последним из них, поисков по телефону — тоже.
   const lastName = variants.findLast(isNameVariant);
+  const lastPhone = variants.findLast(isPhoneVariant);
   return (
     <div className="mt-4">
       <div className="mb-2 flex items-center gap-2 font-mono text-xs text-dim">
@@ -1007,6 +1015,9 @@ function VariantPicker({
             {v === lastName && (
               <SingleRule enabled={variants.some((x) => isNameVariant(x) && value.has(x.id))} value={nameRule} onChange={onNameRule} />
             )}
+            {v === lastPhone && (
+              <PhoneKinds enabled={variants.some((x) => isPhoneVariant(x) && value.has(x.id))} value={phoneKinds} onChange={onPhoneKinds} />
+            )}
           </div>
         ))}
       </div>
@@ -1014,7 +1025,7 @@ function VariantPicker({
         <input type="checkbox" checked={keepUnfound} onChange={(e) => onKeepUnfound(e.target.checked)} className="mt-1 shrink-0 accent-[var(--color-mint)]" />
         <span className="min-w-0">
           <span className="block">{t('Добавлять только данные из исходного списка, если ничего не найдено или исходная строка отфильтрована')}</span>
-          <span className="mt-0.5 block text-xs text-mute">{t('Строка, по которой ничего не нашлось или искать нечего (нет значения для отмеченных вариантов поиска — например, ФИО, которое шлюз не примет), даст строку со значениями, по которым идёт поиск, и колонками «Взять из исходного списка». Без этой отметки такие строки в результат не попадают. Строки, не прошедшие условие допуска, не добавляются.')}</span>
+          <span className="mt-0.5 block text-xs text-mute">{t('Строка, по которой ничего не нашлось или искать нечего (нет значения для отмеченных вариантов поиска — например, ФИО, которое шлюз не примет, или телефон неотмеченного вида), даст строку со значениями, по которым идёт поиск, и колонками «Взять из исходного списка». Без этой отметки такие строки в результат не попадают. Строки, не прошедшие условие допуска, не добавляются.')}</span>
         </span>
       </label>
       {!value.size && <Note tone="danger">{t('Отметьте хотя бы один вариант поиска.')}</Note>}
@@ -1046,6 +1057,30 @@ function SingleRule({ enabled, value, onChange }: { enabled: boolean; value: Lis
           t('Если вариантов несколько (при поиске без даты — и если даты рождения нет ни в одной записи), добавится строка с ФИО, датой рождения, с которой шёл поиск, и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.'),
           (on) => onChange(on ? 'source' : 'skip'))}
       </div>
+    </div>
+  );
+}
+
+/** Два вложенных чекбокса под поиском по телефону: какие номера исходного списка искать; остальные пропускаются. */
+function PhoneKinds({ enabled, value, onChange }: { enabled: boolean; value: readonly ListPhoneKind[]; onChange: (kinds: readonly ListPhoneKind[]) => void }) {
+  const box = (kind: ListPhoneKind, title: string, hint?: string) => (
+    <label className={clsx('flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm', enabled ? 'cursor-pointer' : 'opacity-50')}>
+      <input
+        type="checkbox"
+        checked={value.includes(kind)}
+        disabled={!enabled}
+        onChange={(e) => onChange(LIST_PHONE_KINDS.filter((k) => (k === kind ? e.target.checked : value.includes(k))))}
+        className="accent-[var(--color-mint)] self-center"
+      />
+      <span>{title}</span>
+      {hint && <span className="font-mono text-[11px] text-mute">{hint}</span>}
+    </label>
+  );
+  return (
+    <div className="space-y-1.5 pl-6">
+      {box('mobile', t('Мобильные (+79...)'))}
+      {box('landline', t('Стационарные'), t('и все остальные номера'))}
+      {enabled && !value.length && <Note tone="danger">{t('Отметьте, какие телефоны искать: мобильные, стационарные или все.')}</Note>}
     </div>
   );
 }

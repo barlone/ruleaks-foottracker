@@ -228,6 +228,7 @@ const en: Record<string, string> = {
   'для условия по возрасту в списке результатов нужна колонка даты рождения': 'the age condition needs a date of birth column in the results list',
   'колонки, которую надо взять из исходного списка, нет в одном из списков': 'a column to take from the source list is missing in one of the lists',
   'флаг и цветовую метку можно взять только в колонку того же типа': 'a flag or a colour mark can only go into a column of the same type',
+  'для поиска по телефону не выбран вид номеров': 'no kind of number is selected for the search by phone',
   'правило единственного варианта задано не для отмеченного поиска по ФИО': 'the single-match rule is set for something other than a selected search by full name',
   'в одну колонку списка результатов взяты две колонки исходного': 'two source columns go into one results column',
   'условие фильтра ссылается на колонку, которую поиск не заполняет': 'a filter condition refers to a column the search does not fill',

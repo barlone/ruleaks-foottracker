@@ -1,6 +1,6 @@
 import {
-  LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_CHECK_WORDS_MAX, LIST_CHECK_WORD_MAX, LIST_ROW_FILTER_ALL, LIST_TEXTLIST, listCheckWords, listColumnTitle, listCopyFits, newId,
-  type ListAmbiguity, type ListColumn, type ListRowCheck, type ListRowFilter, type ListRowJoin, type ListSearchRequest, type ListTargetMode,
+  LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_CHECK_WORDS_MAX, LIST_CHECK_WORD_MAX, LIST_PHONE_KINDS, LIST_ROW_FILTER_ALL, LIST_TEXTLIST, listCheckWords, listColumnTitle, listCopyFits, newId,
+  type ListAmbiguity, type ListColumn, type ListPhoneKind, type ListRowCheck, type ListRowFilter, type ListRowJoin, type ListSearchRequest, type ListTargetMode,
 } from '@ft/shared';
 import { guessListField } from '../lists/lists.ts';
 
@@ -14,6 +14,8 @@ export interface ListSetup {
   variants: Set<string> | null;
   /** Правило единственного варианта (ListAmbiguity) — одно на все отмеченные поиски по ФИО; null — писать всё найденное. */
   nameRule: ListAmbiguity | null;
+  /** Какие телефоны исходного списка искать — одно на все отмеченные поиски по телефону. */
+  phoneKinds: readonly ListPhoneKind[];
   /** Строка, по которой ничего не нашлось или искать нечего, даёт строку результата из данных исходного списка. */
   keepUnfound: boolean;
   /** Какие строки исходного списка идут в поиск. */
@@ -109,6 +111,7 @@ export const setupFromRequest = (r: ListSearchRequest): ListSetup => ({
   variants: new Set(r.variants),
   // В запросе правило записано у каждого варианта по ФИО; в форме оно общее.
   nameRule: Object.values(r.ambiguity)[0] ?? null,
+  phoneKinds: r.phoneKinds,
   keepUnfound: r.keepUnfound,
   filter: r.filter,
   markColumnId: r.markColumnId,
@@ -184,7 +187,7 @@ export const resetCheckColumns = (list: readonly ListCheckDraft[]): ListCheckDra
   list.map((c) => (c.kind === 'group' ? { ...c, rules: resetCheckColumns(c.rules) } : c.kind === 'age' ? c : { ...c, columnId: '' }));
 
 export const EMPTY_LIST_SETUP: ListSetup = {
-  sourceId: '', targetId: '', variants: null, nameRule: null, keepUnfound: false, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, copies: [], checks: [],
+  sourceId: '', targetId: '', variants: null, nameRule: null, phoneKinds: LIST_PHONE_KINDS, keepUnfound: false, filter: LIST_ROW_FILTER_ALL, markColumnId: null, targetMode: null, targetColumns: null, mapping: {}, copies: [], checks: [],
 };
 
 /** Соответствие «текстовый список → поле шлюза» для всех таких колонок: выбор пользователя или догадка. */

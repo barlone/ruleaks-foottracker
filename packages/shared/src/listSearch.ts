@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { Id, type ListSearchPreset } from './domain.ts';
 import { attrValueKey } from './itemIdentity.ts';
 import {
-  LIST_MAX_CELL, LIST_TEXTLIST, joinTextList, listConditionColumns, listRowAdmitted, listSearchVariants, normalizeListCell, textListItemText,
-  type ListColumn, type ListRow, type ListRowFilter, type ListSearchVariant,
+  LIST_MAX_CELL, LIST_PHONE_KINDS, LIST_TEXTLIST, joinTextList, listConditionColumns, listPhoneKind, listRowAdmitted, listSearchVariants, normalizeListCell, textListItemText,
+  type ListColumn, type ListPhoneKind, type ListRow, type ListRowFilter, type ListSearchVariant,
 } from './lists.ts';
 import { LEAK_FIELDS, parseNameQuery, tgIdOf, type LeakCard, type LeakField, type LeakTuple, type SearchKindId } from './search.ts';
 
@@ -95,6 +95,8 @@ export const ListSearchRequest = z.object({
   variants: z.array(z.string().max(120)).min(1).max(100),
   /** Отмеченный вариант поиска по ФИО → что делать, если людей в ответе несколько; нет записи — писать всех. */
   ambiguity: z.record(z.string().max(120), ListAmbiguity).default({}),
+  /** Какие номера исходного списка искать, если отмечен поиск по телефону (listPhoneKind); правило одно на все колонки. */
+  phoneKinds: z.array(z.enum(LIST_PHONE_KINDS)).max(LIST_PHONE_KINDS.length).default([...LIST_PHONE_KINDS]),
   /** Отбор строк исходного списка (ListRowFilter). */
   filter: z.object({
     start: z.number().int().min(1).nullable(),
@@ -271,7 +273,7 @@ export interface ListRowQuery {
  * ФИО с датой рождения: «ФИО ДД.ММ.ГГГГ»; если даты в строке нет, такой вариант ничего не ищет. По одному ФИО ищет
  * только вариант «ФИО без даты»; отмечены оба — он работает лишь по строкам, где нет поиска с датой: тот же ФИО без
  * даты нашёл бы те же записи и ещё чужие. Невозможная дата (31.02) — всё равно что никакой. ФИО, которое шлюз не
- * примет (правила parseNameQuery), пропускается.
+ * примет (правила parseNameQuery), пропускается, как и телефон не того вида (ListSearchVariant.phoneKinds).
  */
 export function listRowQueries(row: ListRow, variants: readonly ListSearchVariant[]): ListRowQuery[] {
   const out: ListRowQuery[] = [];
@@ -289,6 +291,7 @@ export function listRowQueries(row: ListRow, variants: readonly ListSearchVarian
       if (id) out.push({ variant: v.id, kind: v.kind, value: id });
       continue;
     }
+    if (v.kind === 'phone' && v.phoneKinds && !v.phoneKinds.includes(listPhoneKind(value))) continue;
     if (v.kind !== 'name') {
       out.push({ variant: v.id, kind: v.kind, value });
       continue;
@@ -396,11 +399,16 @@ export function planListRows(
   return { rows: out, skipped };
 }
 
-/** Отмеченные варианты поиска исходного списка (неизвестные id отбрасываются). */
-export function chosenListVariants(columns: readonly Pick<ListColumn, 'id' | 'type'>[], ids: readonly string[]): ListSearchVariant[] {
+/** Отмеченные варианты поиска исходного списка (неизвестные id отбрасываются); phoneKinds — какие телефоны искать. */
+export function chosenListVariants(
+  columns: readonly Pick<ListColumn, 'id' | 'type'>[], ids: readonly string[], phoneKinds: readonly ListPhoneKind[] = LIST_PHONE_KINDS,
+): ListSearchVariant[] {
   const want = new Set(ids);
-  return listSearchVariants(columns).filter((v) => want.has(v.id));
+  return listSearchVariants(columns).filter((v) => want.has(v.id)).map((v) => (isPhoneVariant(v) ? { ...v, phoneKinds } : v));
 }
+
+/** Вариант поиска по телефону — только к ним применим отбор номеров по виду (ListPhoneKind). */
+export const isPhoneVariant = (v: Pick<ListSearchVariant, 'kind'>): boolean => v.kind === 'phone';
 
 /** Вариант поиска по ФИО (с датой рождения или без) — только к ним применимо правило неоднозначности (ListAmbiguity). */
 export const isNameVariant = (v: Pick<ListSearchVariant, 'kind'>): boolean => v.kind === 'name';

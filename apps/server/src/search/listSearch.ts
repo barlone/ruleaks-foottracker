@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   LIST_MAX_ROWS, LIST_TEXTLIST, aggregateLeakTuples, chosenListVariants, findKind, listCheckColumns, listChecksProblem, listCopiesProblem, listConditionValid, listMarkColumns, listPersonCells, listQueryPerson, listResultColumns, listRowPasses,
-  isNameVariant, newId, singlePerson,
+  isNameVariant, isPhoneVariant, newId, singlePerson,
   planListRows, rawSearchPath, searchParams,
   type LeakCard, type ListAmbiguity, type ListColumn, type ListResultColumn, type ListRow, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
 } from '@ft/shared';
@@ -491,8 +491,9 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   if (!source || !can(user.id, 'read', source)) throw bad('исходный список недоступен');
   if (!target || !can(user.id, 'edit', target)) throw bad('список результатов недоступен для правки');
 
-  const variants = chosenListVariants(source.columns, req.variants);
+  const variants = chosenListVariants(source.columns, req.variants, req.phoneKinds);
   if (!variants.length) throw bad('не выбран вариант поиска');
+  if (!req.phoneKinds.length && variants.some(isPhoneVariant)) throw bad('для поиска по телефону не выбран вид номеров');
   if (Object.keys(req.ambiguity).some((id) => !variants.some((v) => v.id === id && isNameVariant(v)))) {
     throw bad('правило единственного варианта задано не для отмеченного поиска по ФИО');
   }

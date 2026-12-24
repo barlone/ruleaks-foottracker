@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { ListSearchRequest, listPresetParams, newId, singlePerson, type LeakCard } from '@ft/shared';
+import { ListSearchRequest, listPhoneKind, listPresetParams, newId, singlePerson, type LeakCard, type PlannedListRow } from '@ft/shared';
 import type { Deps } from '../src/ports.ts';
 
 // «Поиск списком», варианты поиска по ФИО (с датой рождения и без): писать только единственного человека (ListSearchRequest.ambiguity).
@@ -205,4 +205,40 @@ test('the rule is refused for other variants; an old preset loads without it', a
   await assert.rejects(startListSearch(d, owner, req({ variants: [`phone:${SPHONE}`], ambiguity: { [VARIANT]: 'skip' } })), /LIST_SEARCH_BAD/);
   const { ambiguity: _none, ...old } = req({});
   assert.deepEqual(listPresetParams({ params: old })?.ambiguity, {});
+});
+
+test('phone search takes only the chosen kinds of numbers from the source list', async (t) => {
+  for (const v of ['79161234567', '+7 (916) 123-45-67', '8 916 123 45 67', '9161234567']) assert.equal(listPhoneKind(v), 'mobile', v);
+  for (const v of ['74951234567', '8 (495) 123-45-67', '88001234567', '123-45-67', '+380501234567', '77011234567']) assert.equal(listPhoneKind(v), 'landline', v);
+
+  const { d, owner, req, source } = await setup(t);
+  const phone = `phone:${SPHONE}`;
+  await d.lists.addRows(source.id, [
+    { id: newId(), cells: { [SNAME]: 'Петров Пётр', [SPHONE]: '8 (495) 123-45-67', [POST]: 'Майор' } },
+    { id: newId(), cells: { [SPHONE]: '8 916 123-45-67' } },
+  ]);
+  const plan = async (p: object) => {
+    await startListSearch(d, owner, req({ variants: [phone], ...p }));
+    const task = (await d.tasks.claim('r', ['list-search'], 1, 60_000, { ownerId: owner.id }))[0]!;
+    const rows = (await d.tasks.plan(task.id)) as PlannedListRow[];
+    await d.tasks.finish(task.id, 'r', { state: 'done', error: null, progress: task.progress } as never, null as never);
+    return { rows, skipped: (task.progress as Record<string, number>).skipped };
+  };
+  const pos = (r: { rows: PlannedListRow[]; skipped?: number }) => [r.rows.map((x) => x.pos), r.skipped];
+  assert.deepEqual(pos(await plan({})), [[1, 2, 3], 0]);
+  assert.deepEqual(pos(await plan({ phoneKinds: ['mobile'] })), [[1, 3], 1]);
+  assert.deepEqual(pos(await plan({ phoneKinds: ['landline'] })), [[2], 2]);
+  // «Сколько строк» считает только строки, по которым поиск пойдёт.
+  assert.deepEqual(pos(await plan({ phoneKinds: ['mobile'], filter: { start: null, count: 2, cond: null } })), [[1, 3], 1]);
+  // Номер не того вида не мешает другим поискам по строке, а с keepUnfound такая строка идёт в результат из исходного списка.
+  const both = await plan({ variants: [phone, VARIANT], phoneKinds: ['mobile'] });
+  assert.deepEqual(both.rows.map((x) => x.queries.map((q) => q.kind)), [['phone', 'name'], ['name'], ['phone']]);
+  const kept = await plan({ phoneKinds: ['mobile'], keepUnfound: true });
+  assert.deepEqual([kept.rows[1]!.before, kept.skipped], [[{ pos: 2, cells: { [NOTE]: 'Майор' } }], 0]);
+
+  await assert.rejects(startListSearch(d, owner, req({ variants: [phone], phoneKinds: [] })), /LIST_SEARCH_BAD/);
+  // Без поиска по телефону отбор номеров не действует; старый набор параметров читается с обоими видами.
+  assert.deepEqual(pos(await plan({ variants: [VARIANT], phoneKinds: [] })), [[1, 2], 1]);
+  const { phoneKinds: _none, ...old } = req({});
+  assert.deepEqual(listPresetParams({ params: old })?.phoneKinds, ['mobile', 'landline']);
 });

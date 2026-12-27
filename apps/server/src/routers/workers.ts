@@ -7,6 +7,7 @@ import { EntriesExhausted } from '../adapters/worker-pairings.ts';
 import { WORKER_ONLINE_MS } from '../tasks/remote.ts';
 import { activeProcedure, authedProcedure, isAdmin, router } from '../trpc.ts';
 import { encodeInvite, entryCandidates, peersChanged, WORKER_MTU, wgKeyPair } from '../workers-wg.ts';
+import { workerBuilds } from '../worker-downloads.ts';
 import { WorkerFilesError, fileSources, fileWorker, listFolder, listWorkerStore } from '../worker-files.ts';
 import { WORKER_PATH_MAX, type WorkerFileSource, type WorkerFolderView, type WorkerStoreView } from '@ft/shared';
 
@@ -43,7 +44,8 @@ export const workersRouter = router({
   /** null — воркеры выключены ([config] workers): раздела в окне пользователя нет. */
   config: authedProcedure.query(async ({ ctx }) => {
     if (!appConfig.workers.enabled) return null;
-    return { canShare: await isAdmin(ctx.deps, ctx.user.id), transport: appConfig.workers.transport };
+    // builds — готовые сборки воркера, которые можно скачать ([workers] downloads-dir); пусто — блока скачивания нет.
+    return { canShare: await isAdmin(ctx.deps, ctx.user.id), transport: appConfig.workers.transport, builds: await workerBuilds() };
   }),
 
   /**

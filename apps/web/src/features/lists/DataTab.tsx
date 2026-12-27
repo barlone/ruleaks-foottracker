@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import clsx from 'clsx';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
-import { Check, ClipboardPaste, Copy, MoveHorizontal, Plus, Trash2 } from 'lucide-react';
+import { Check, ClipboardPaste, Copy, Lock, MoveHorizontal, Plus, Trash2 } from 'lucide-react';
 import {
   LIST_MAX_CELL, LIST_MAX_ROWS, listCellCut,
   LIST_TEXTLIST,
@@ -143,6 +143,8 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
   const focusBox = () => boxRef.current?.focus({ preventScroll: true });
   const valueOf = (c: Cell) => rows.find((r) => r.id === c.row)?.cells[c.col] ?? '';
   const typeOf = (colId: string) => columns.find((c) => c.id === colId)?.type ?? 'text';
+  const isLocked = (colId: string) => !!columns.find((c) => c.id === colId)?.locked;
+  const lockedText = () => toast(t('Колонка неизменяемая: её значения нельзя менять'), 'error');
   const isMark = (colId: string) => typeOf(colId) === 'flag' || typeOf(colId) === 'color';
 
   const commit = () => {
@@ -161,12 +163,17 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
   };
   const startEdit = (c: Cell, initial?: string) => {
     if (!editable || isMark(c.col)) return;
+    if (isLocked(c.col)) return lockedText();
     setSel(c);
     // Список правится по элементу на строку.
     const list = typeOf(c.col) === LIST_TEXTLIST;
     setEdit({ ...c, value: list ? textListItemText(initial ?? textListItems(valueOf(c)).join('\n')) : initial ?? valueOf(c) });
   };
-  const toggleFlag = (c: Cell) => editable && ops.setCells([{ rowId: c.row, columnId: c.col, value: valueOf(c) ? '' : '1' }]);
+  const toggleFlag = (c: Cell) => {
+    if (!editable) return;
+    if (isLocked(c.col)) return lockedText();
+    ops.setCells([{ rowId: c.row, columnId: c.col, value: valueOf(c) ? '' : '1' }]);
+  };
 
   const move = (dr: number, dc: number) => {
     if (selRow === undefined || selCol < 0) return;
@@ -195,13 +202,19 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     const edits: ListCellEdit[] = [];
     const fresh: ListRow[] = [];
     let cut = false;
+    /** Значения попали на неизменяемые колонки — пропускаются. */
+    let locked = false;
     let long = 0;
+    const width = Math.max(...table.map((line) => line.length));
+    if (columns.slice(c0, c0 + width).every((c) => c.locked)) return lockedText();
     table.forEach((line, i) => {
       const target = r0 === undefined ? undefined : visible[r0 + i]?.row;
       const cells: Record<string, string> = {};
       line.forEach((cell, j) => {
         const col = columns[c0 + j];
-        if (col) {
+        if (col?.locked) {
+          if (cell.trim()) locked = true;
+        } else if (col) {
           cells[col.id] = parseListCell(col.type, cell);
           if (listCellCut(col.type, cell)) long++;
         }
@@ -215,7 +228,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     ops.addRows(fresh);
     // Новые строки встают в конец списка; при включённом поиске по таблице их может быть не видно.
     const hidden = fresh.length && query.trim() ? ` ${tn(fresh.length, '{n} новая строка — в конце списка, поиск по таблице может её скрывать.|{n} новые строки — в конце списка, поиск по таблице может их скрывать.|{n} новых строк — в конце списка, поиск по таблице может их скрывать.')}` : '';
-    const note = (cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '')
+    const note = (locked ? ` ${t('Значения неизменяемых колонок пропущены.')}` : '') + (cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '')
       + (long ? ` ${cutText(long)}` : '') + hidden;
     toast(tn(table.length, 'Вставлена {n} строка|Вставлены {n} строки|Вставлено {n} строк') + note);
   };
@@ -252,7 +265,8 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
       else startEdit(sel);
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
-      if (valueOf(sel)) ops.setCells([{ rowId: sel.row, columnId: sel.col, value: '' }]);
+      if (valueOf(sel) && isLocked(sel.col)) lockedText();
+      else if (valueOf(sel)) ops.setCells([{ rowId: sel.row, columnId: sel.col, value: '' }]);
     } else if (e.key.length === 1 && !isMark(sel.col)) {
       // Набор текста сразу начинает правку — набранный знак заменяет прежнее значение.
       e.preventDefault();
@@ -418,6 +432,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                   <span className="flex items-center gap-1.5 font-semibold" title={columnTitle(c)}>
                     <AttrGlyph field={c.type} size={13} className="text-mint/70" />
                     <span className="truncate">{columnTitle(c)}</span>
+                    {c.locked && <span title={t('Неизменяемая')} className="shrink-0 text-warn"><Lock size={11} /></span>}
                   </span>
                   {/* Тип — второй строкой, когда у колонки своё название. */}
                   {c.title && <span className="block truncate font-mono text-[10px] uppercase tracking-wider text-mute">{columnTypeLabel(c.type)}</span>}
@@ -482,7 +497,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                       className={clsx(
                         'relative border-b border-r border-line-soft px-2.5',
                         active && 'outline outline-2 -outline-offset-2 outline-mint',
-                        editable && c.type !== 'color' && 'cursor-cell',
+                        editable && !c.locked && c.type !== 'color' && 'cursor-cell',
                         // Рядом с многострочными ячейками текст читается от верха строки.
                         tops && text && 'py-1.5 align-top',
                       )}
@@ -495,7 +510,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                           className={clsx(
                             'mx-auto grid size-4 place-items-center rounded-sm border transition',
                             value ? 'border-mint bg-mint text-mint-ink' : 'border-text/30',
-                            editable && 'cursor-pointer hover:border-mint',
+                            editable && !c.locked && 'cursor-pointer hover:border-mint',
                           )}
                         >
                           {value && <Check size={12} strokeWidth={3} />}
@@ -503,7 +518,7 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                       ) : c.type === 'color' ? (
                         <ColorMark
                           value={value || undefined}
-                          editable={editable}
+                          editable={editable && !c.locked}
                           onChange={(color) => ops.setCells([{ rowId: row.id, columnId: c.id, value: color ?? '' }])}
                           className="justify-center"
                         />

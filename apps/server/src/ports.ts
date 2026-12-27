@@ -650,6 +650,8 @@ export interface DataListRepo {
    * заново и какие удалить. version — структура, по которой операцию настроили; другая — VersionConflict.
    */
   rewriteRows<R extends DataListRewrite>(id: string, version: number, fn: (rows: ListRow[], columns: ListColumn[]) => R): Promise<{ stamp: DataListStamp; result: R }>;
+  /** Строка списка; null — её нет (удалили). */
+  row(id: string, rowId: string): Promise<ListRow | null>;
   /** Сколько из этих строк в списке уже есть. */
   hasRows(id: string, rowIds: string[]): Promise<number>;
   setShares(id: string, shares: Share[], actorId: string, expected: number, publish: boolean): Promise<DataList>;

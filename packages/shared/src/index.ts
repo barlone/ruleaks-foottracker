@@ -20,6 +20,7 @@ export * from './stem.ts';
 export * from './version.ts';
 export * from './siteArchive.ts';
 export * from './workerFiles.ts';
+export * from './workerBuilds.ts';
 export * from './shareTarget.ts';
 export * from './listSearch.ts';
 export * from './listOps.ts';

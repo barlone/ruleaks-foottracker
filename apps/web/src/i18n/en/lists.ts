@@ -116,6 +116,15 @@ const en: Record<string, string> = {
   'Колонки будут как в выбранном списке. Колонки с теми же названием и типом сохранят данные, остальные удалятся.': 'The columns will be as in the chosen list. Columns with the same title and type keep their data, the others are removed.',
   'Нынешние колонки останутся, в конец добавятся те колонки выбранного списка, которых ещё нет.': 'The current columns stay; the columns of the chosen list that are missing are added at the end.',
   'Других списков с колонками нет.': 'There are no other lists with columns.',
+  // ColumnProperties.tsx, «Неизменяемая»
+  'Колонка неизменяемая — записать в неё нельзя': 'The column is read-only and cannot be written to',
+  'Свойства колонки': 'Column properties',
+  'Неизменяемая': 'Read-only',
+  'Содержимое колонки нельзя изменить: ни вручную, ни вставкой, ни импортом, ни поиском списком. Строки списка по-прежнему можно удалять. В новых строках такая колонка останется пустой.': 'The column content cannot be changed: not by hand, by pasting, by import or by a list search. Rows of the list can still be deleted. In new rows this column stays empty.',
+  'Колонка неизменяемая: её значения нельзя менять': 'The column is read-only: its values cannot be changed',
+  'Значения неизменяемых колонок пропущены.': 'Values for read-only columns were skipped.',
+  'Неизменяемая — остаётся как есть': 'Read-only — stays as is',
+  'Колонка неизменяемая: чтобы удалить её, снимите это свойство': 'The column is read-only: turn this property off to delete it',
   // StructureTemplates.tsx
   'Шаблон структуры сохранён: «{title}»': 'Structure template saved: “{title}”',
   'Запомнить названия и типы колонок, без данных': 'Remember the column titles and types, without data',

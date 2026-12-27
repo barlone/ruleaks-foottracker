@@ -379,8 +379,11 @@ row selection — start row, how many rows, admission condition by a flag or a c
 `markColumnId` — a flag column of the source list the job raises on a row once all its searches answered and
 everything found was written (an answer the gateway cut — `job.truncated` — is written but not marked, and counted
 in `truncated`), so «флаг снят» as the admission condition resumes a search; needs edit rights on the
-source) — and the results list (editable ones only,
-not the source; its columns to write into are toggle buttons, all on by default; every chosen text-list column needs
+source) — and the results list (editable ones only; its
+columns to write into are toggle buttons, all on by default, `locked` columns are not offered; the source list itself may be picked — shown in yellow —
+then the finds go into the very rows searched by (`inPlace` / `fillRow` in `search/listSearch.ts`): `bestLeakRow` picks one consistent folded row,
+`fillListCells` fills only empty cells and adds missing items to text lists, no rows are added or cleared — the server drops `targetMode`,
+`keepUnfound`, `copies` and always applies the single-person rule to name searches; the filter then sees the whole row; every chosen text-list column needs
 the leak field it collects — guessed from its title, `guessListField`; «Взять из исходного списка» —
 `copies: { from, to }[]`, `ListColumnCopy`: those result columns are filled from the source row in every row found by it, the
 search neither writes them nor folds by them, the filter sees them; `copyListCells` is the only place that carries a value —
@@ -746,7 +749,13 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   task goes back with `site_after = now`. The worker gets the owner's gateway token in `context` and calls the
   gateway itself; a clash with the site's own requests on that token is the gateway's code 5, which both retry.
   UI: `components/Workers.tsx` (opened from the user dialog), the running worker's name on the list-search card
-  (`ListSearchJobView.worker`). nginx needs `location /worker/` (and no bot challenge in front of it); Vite proxies
+  (`ListSearchJobView.worker`). The dialog also offers worker installers for download: `[workers] downloads-dir`
+  (absolute; empty — no block) holds the files the server admin puts there, `WORKER_BUILDS` in `@ft/shared`
+  `workerBuilds.ts` is the catalog (variant id → label + file name; so far `win-x64-gui` = `dsStalkerWorker_Install_win_x64.exe` — the installer, not the worker's own `dsStalkerWorker.exe`; a
+  new variant = a line there + the file), `worker-downloads.ts` lists the present ones in `workers.config.builds`
+  (size, mtime, sha256 cached per size + mtime) and serves `GET /trpc/workers.file/<id>` to any logged-in user —
+  under `/trpc/` on purpose (no proxy rule; with WireGuard there is no public `/worker/`), the file name never comes
+  from the request. Test: `tests/worker-downloads.test.ts`. nginx needs `location /worker/` (and no bot challenge in front of it); Vite proxies
   `/worker`. ARCHITECTURE.md §5.7.
 - **Workers over WireGuard** (`[workers] transport = wireguard`, default `https`; `deploy/workers-wireguard/README.md`,
   design in dsStalkerWorker `docs/wireguard.md`): worker ↔ UDP relay VDS (DNAT + MASQUERADE into the `wgr` tunnel the
@@ -962,7 +971,9 @@ lives in `ListPage`, so switching tabs keeps it, a dot on the tab marks it, and 
 `StructureTemplates.tsx`: personal sets of column titles and types in `settings.listTemplates`, no table, ≤ 50;
 `applyListTemplate` in `@ft/shared` puts one into the draft, replacing the structure or adding the missing columns — a
 column with the same shown title and type keeps its id, hence its data; `StructureFromList.tsx` does the same with the
-columns of another readable list),
+columns of another readable list; the slider button of a column opens `ColumnProperties.tsx` on the right — extended properties, so far
+«Неизменяемая» = `ListColumn.locked` (optional key in the columns jsonb): its values are never written — by hand, paste, import, dedupe or a list
+search (`listOpenColumns`; `BAD_REQUEST LIST_COLUMN_LOCKED` in `setCells` / `addRows`), rows can still be deleted; any new writer of cells must respect it),
 `DataTab` (Excel-like grid: one active cell, keyboard, paste of a TSV table from the clipboard, windowed rows),
 `lists.ts` (`useListOps`: optimistic cache update + sequential requests), `rowQueue.ts` (the queue, one per list,
 outside components: while it is not empty `lists.get` is not refetched, and whatever replaces the whole list —

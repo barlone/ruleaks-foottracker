@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Id } from './domain.ts';
 import { attrValueKey } from './itemIdentity.ts';
 import { listDate } from './listSearch.ts';
-import { LIST_MAX_CELL, LIST_MAX_COLUMNS, LIST_TEXTLIST, textListItems, type ListColumn, type ListRow } from './lists.ts';
+import { LIST_MAX_CELL, LIST_MAX_COLUMNS, LIST_TEXTLIST, listOpenColumns, textListItems, type ListColumn, type ListRow } from './lists.ts';
 
 // Операции над списком (вкладка «Операции»). Расчёт — чистая функция: браузер показывает по ней, что получится,
 // сервер выполняет её же над строками из хранилища.
@@ -67,7 +67,8 @@ export interface ListDedupeResult {
 
 /**
  * Дедупликация: из строк с одним значением колонки остаётся первая, на своём месте, остальные колонки сводятся по
- * op.others. Строки с пустым значением не трогаются: пустота — не повтор.
+ * op.others. Строки с пустым значением не трогаются: пустота — не повтор. В «неизменяемой» колонке остаётся значение
+ * первой строки, даже пустое.
  */
 export function dedupeListRows(rows: readonly ListRow[], columns: readonly ListColumn[], op: ListDedupe): ListDedupeResult {
   const res: ListDedupeResult = { rows: [...rows], changed: [], removed: [], groups: 0, cut: 0 };
@@ -83,7 +84,7 @@ export function dedupeListRows(rows: readonly ListRow[], columns: readonly ListC
     else groups.set(key, [row]);
   }
 
-  const others = columns.filter((c) => c.id !== main.id);
+  const others = listOpenColumns(columns).filter((c) => c.id !== main.id);
   const merged = new Map<string, ListRow>();
   const removed = new Set<string>();
   for (const group of groups.values()) {

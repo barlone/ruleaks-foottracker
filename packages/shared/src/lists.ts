@@ -36,6 +36,11 @@ export const ListColumn = z.object({
   /** Своё название колонки; пустое — показывается подпись типа. */
   title: z.string().trim().max(64),
   type: z.string().refine((v) => COLUMN_TYPE_KEYS.has(v), 'BAD_COLUMN_TYPE'),
+  /**
+   * «Неизменяемая»: значения колонки нельзя ни править, ни заполнять (руками, вставкой, импортом, поиском списком);
+   * строку удалить можно. У обычной колонки ключа нет.
+   */
+  locked: z.boolean().optional(),
 });
 
 export const ListRow = z.object({
@@ -74,6 +79,9 @@ export type DataListSummary = z.infer<typeof DataListSummary>;
 /** Правка одной ячейки. */
 export const ListCellEdit = z.object({ rowId: Id, columnId: Id, value: z.string().max(LIST_MAX_CELL) });
 export type ListCellEdit = z.infer<typeof ListCellEdit>;
+
+/** Колонки, в которые можно писать, — все, кроме «неизменяемых». */
+export const listOpenColumns = <C extends Pick<ListColumn, 'locked'>>(columns: readonly C[]): C[] => columns.filter((c) => !c.locked);
 
 /** Название колонки, как его видит пользователь: своё или подпись типа. */
 export const listColumnTitle = (c: Pick<ListColumn, 'title' | 'type'>): string => c.title || listColumnTypeLabel(c.type);

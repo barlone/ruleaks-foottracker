@@ -118,6 +118,11 @@ export class MemoryLists implements DataListRepo {
     return touch(l);
   }
 
+  async row(id: string, rowId: string) {
+    const r = this.must(id).rows.find((x) => x.id === rowId);
+    return r ? clone(r) : null;
+  }
+
   async hasRows(id: string, rowIds: string[]) {
     const ids = new Set(rowIds);
     return this.must(id).rows.filter((r) => ids.has(r.id)).length;

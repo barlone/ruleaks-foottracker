@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Plus } from 'lucide-react';
+import { Download, ExternalLink, Plus } from 'lucide-react';
+import { workerDownloadUrl, type WorkerBuildView } from '@ft/shared';
 import { trpc } from '../lib/trpc.ts';
 import { toast } from '../lib/toast.ts';
 import { errorText } from '../lib/errors.ts';
-import { ago } from '../lib/format.ts';
+import { ago, fmtBytes } from '../lib/format.ts';
 import { locale, t } from '../lib/i18n.ts';
-import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Empty, Segmented, Spinner, Tag, WarnNote } from './ui.tsx';
+import { Button, ConfirmDeleteBtn, CopyButton, Dialog, Empty, Segmented, Select, Spinner, Tag, WarnNote } from './ui.tsx';
 
 // Окно «Воркеры» (из окна пользователя): привязанные службы dsStalkerWorker, привязка новой и отзыв привязки.
 // Привязка — одноразовым кодом (воркеры ходят на сайт по https) или приглашением dsw1.… (через WireGuard и
@@ -22,13 +23,15 @@ const inviteCommand = (invite: string) => `python -m dsstalker_worker pair --inv
 /** Ссылка, которую открывает установленное окно воркера (dsStalkerWorker регистрирует схему в системе). */
 const inviteLink = (invite: string) => `dsstalker-worker://pair?invite=${encodeURIComponent(invite)}`;
 
-export function WorkersDialog({ open, onClose, canShare, canPair }: {
+export function WorkersDialog({ open, onClose, canShare, canPair, builds }: {
   open: boolean;
   onClose: () => void;
   /** Администратор: видит общие воркеры и может привязать общий. */
   canShare: boolean;
   /** Действует ли доступ: без него код привязки не выдаётся. */
   canPair: boolean;
+  /** Готовые сборки воркера, которые отдаёт сервер; пусто — блока скачивания нет. */
+  builds: WorkerBuildView[];
 }) {
   const utils = trpc.useUtils();
   // Пока окно открыто, список обновляется сам: привязанный воркер появляется, «на связи» меняется.
@@ -76,6 +79,8 @@ export function WorkersDialog({ open, onClose, canShare, canPair }: {
       <p className="mb-4 text-sm text-dim">
         {t('Воркер — служба dsStalkerWorker на вашем компьютере или сервере. Пока она на связи, длительные задания (поиск списком) исполняет она, а не сервер сайта. Без воркера всё работает как прежде.')}
       </p>
+
+      {builds.length > 0 && <DownloadBox builds={builds} />}
 
       {list.isLoading ? (
         <div className="grid place-items-center py-6"><Spinner /></div>
@@ -169,6 +174,38 @@ export function WorkersDialog({ open, onClose, canShare, canPair }: {
         )}
       </div>
     </Dialog>
+  );
+}
+
+/** Скачивание установщика воркера: выбор варианта (система, архитектура) и ссылка на файл с сервера сайта. */
+function DownloadBox({ builds }: { builds: WorkerBuildView[] }) {
+  const [id, setId] = useState(builds[0]!.id);
+  const build = builds.find((b) => b.id === id) ?? builds[0]!;
+  return (
+    <div className="mb-4 rounded-lg border border-line px-3 py-3">
+      <div className="mb-2 font-mono text-[11px] uppercase tracking-widest text-dim">{t('Скачать установщик воркера')}</div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Select className="h-9 min-w-0 flex-1" value={build.id} onChange={(e) => setId(e.target.value)} aria-label={t('Вариант сборки')}>
+          {builds.map((b) => <option key={b.id} value={b.id}>{t(b.label)}</option>)}
+        </Select>
+        <a
+          href={workerDownloadUrl(build.id)}
+          download={build.file}
+          className="inline-flex h-9 items-center gap-1.5 rounded-md border border-mint/60 px-3 text-sm text-mint hover:border-mint hover:bg-mint/10"
+        >
+          <Download size={14} /> {t('Скачать')}
+        </a>
+      </div>
+      <div className="mt-2 flex items-center gap-2 font-mono text-[11px] text-mute">
+        <span className="min-w-0 truncate" title={build.sha256}>
+          {[build.file, fmtBytes(build.size), t('сборка от {date}', { date: new Date(build.updatedAt).toLocaleDateString(locale()) }), `sha256 ${build.sha256.slice(0, 16)}…`].join(' · ')}
+        </span>
+        <CopyButton value={build.sha256} />
+      </div>
+      <p className="mt-2 text-xs text-mute">
+        {t('Запустите установщик и следуйте его шагам. Файл не подписан — Windows может предупредить при запуске.')}
+      </p>
+    </div>
   );
 }
 

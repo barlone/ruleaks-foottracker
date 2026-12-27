@@ -394,7 +394,7 @@ function Sidebar() {
         )}
       </Dialog>
       {workers.data && (
-        <WorkersDialog open={workersOpen} onClose={() => setWorkersOpen(false)} canShare={workers.data.canShare} canPair={user.access.active} />
+        <WorkersDialog open={workersOpen} onClose={() => setWorkersOpen(false)} canShare={workers.data.canShare} canPair={user.access.active} builds={workers.data.builds} />
       )}
     </aside>
   );

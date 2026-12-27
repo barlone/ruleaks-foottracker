@@ -27,6 +27,13 @@ function present(ctx: Ctx, l: DataList) {
   return { ...l, shares: role === 'owner' ? l.shares : [], role };
 }
 
+/** Значения для «неизменяемых» колонок: правка со страницы, открытой до того, как колонку сделали неизменяемой. */
+function refuseLocked(l: DataListHead, columnIds: Iterable<string>) {
+  const locked = new Set(l.columns.filter((c) => c.locked).map((c) => c.id));
+  if (!locked.size) return;
+  for (const id of columnIds) if (locked.has(id)) throw new TRPCError({ code: 'BAD_REQUEST', message: 'LIST_COLUMN_LOCKED' });
+}
+
 const Columns = z.array(ListColumn).max(LIST_MAX_COLUMNS).refine((cols) => new Set(cols.map((c) => c.id)).size === cols.length, 'DUPLICATE_COLUMN');
 
 export const listsRouter = router({
@@ -76,6 +83,7 @@ export const listsRouter = router({
     .input(z.object({ id: z.string(), rows: z.array(ListRow).min(1).max(5000), at: z.number().int().min(0).optional() }))
     .mutation(async ({ ctx, input }) => {
       const l = await loadHead(ctx, input.id, 'edit');
+      refuseLocked(l, input.rows.flatMap((r) => Object.keys(r.cells).filter((id) => r.cells[id])));
       // Повтор прерванной загрузки шлёт и уже добавленные строки: место занимают только новые.
       if (l.rowCount + input.rows.length > LIST_MAX_ROWS
         && l.rowCount + input.rows.length - (await ctx.deps.lists.hasRows(input.id, input.rows.map((r) => r.id))) > LIST_MAX_ROWS) throw new TRPCError({ code: 'BAD_REQUEST', message: 'LIST_ROWS_LIMIT' });
@@ -85,7 +93,7 @@ export const listsRouter = router({
   setCells: activeProcedure
     .input(z.object({ id: z.string(), cells: z.array(ListCellEdit).min(1).max(50_000) }))
     .mutation(async ({ ctx, input }) => {
-      await loadHead(ctx, input.id, 'edit');
+      refuseLocked(await loadHead(ctx, input.id, 'edit'), input.cells.map((c) => c.columnId));
       return ctx.deps.lists.setCells(input.id, input.cells);
     }),
 

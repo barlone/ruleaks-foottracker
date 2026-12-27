@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { AlertTriangle, ArrowDownToLine, ArrowRight, ArrowUpFromLine, CheckCircle2, Columns3, ExternalLink, Filter, Group, ListFilter, ListOrdered, OctagonX, Plus, Search as SearchIcon, SearchCheck, Table2, Ungroup, X } from 'lucide-react';
 import {
   LEAK_FIELDS, LIST_CHECK_DEPTH, LIST_PHONE_KINDS, LIST_SEARCH_KINDS, LIST_TEXTLIST, SEARCH_KINDS, TAG_COLORS, listCheckColumns, listChecksProblem, listConditionColumns, listConditionValid, listCopiesProblem, listCopyFits,
-  isNameVariant, isPhoneVariant, listMarkColumns, listResultColumns, listSearchActive, listSearchColumns, listSearchVariants,
+  isNameVariant, isPhoneVariant, listMarkColumns, listOpenColumns, listResultColumns, listSearchActive, listSearchColumns, listSearchVariants,
   type DataListSummary, type LeakField, type ListAmbiguity, type ListColumn, type ListPhoneKind, type ListRowFilter, type ListRowJoin, type ListSearchJobView, type ListSearchRequest, type ListSearchVariant, type ListTargetMode,
 } from '@ft/shared';
 import { ColorMark } from '../../components/ColorMark.tsx';
@@ -94,20 +94,23 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
     ? new Set(allVariants.filter((v) => setup.variants!.has(v.id)).map((v) => v.id))
     : new Set(allVariants.filter((v) => v.defaultOn).map((v) => v.id));
   const sameList = !!source && !!target && source.id === target.id;
-  const targetColumns = setup.targetColumns ?? new Set(target?.columns.map((c) => c.id));
+  /** Колонки списка результатов, в которые можно писать: неизменяемые не показываются вовсе. */
+  const openColumns = target ? listOpenColumns(target.columns) : [];
+  const targetColumns = setup.targetColumns ?? new Set(openColumns.map((c) => c.id));
   const mapping = target ? effectiveMapping(target.columns, setup.mapping) : {};
-  const resultColumns = target ? listResultColumns(target.columns, targetColumns, mapping, setup.copies) : [];
+  const resultColumns = target ? listResultColumns(target.columns, targetColumns, mapping, sameList ? [] : setup.copies) : [];
   // Отмеченные текстовые списки без атрибута — их надо настроить; прочие незаполняемые колонки просто останутся пустыми.
   // Колонки из исходного списка поиск не трогает — их настраивать не надо, даже если они отмечены.
-  const copiedColumns = target?.columns.filter((c) => setup.copies.some((x) => x.to === c.id)) ?? [];
-  const chosenColumns = target?.columns.filter((c) => targetColumns.has(c.id) && !copiedColumns.includes(c)) ?? [];
+  const copiedColumns = target && !sameList ? target.columns.filter((c) => setup.copies.some((x) => x.to === c.id)) : [];
+  const chosenColumns = openColumns.filter((c) => targetColumns.has(c.id) && !copiedColumns.includes(c));
   const unmapped = chosenColumns.filter((c) => c.type === LIST_TEXTLIST && !mapping[c.id]);
   const unfilled = chosenColumns.filter((c) => c.type !== LIST_TEXTLIST && !resultColumns.some((r) => r.id === c.id));
 
   // Колонки, которые будут заполнены (поиском или из исходного списка), — только по ним и имеют смысл условия фильтра.
-  const filledColumns = target?.columns.filter((c) => copiedColumns.includes(c) || resultColumns.some((r) => r.id === c.id)) ?? [];
+  // Найденное дописывается в исходный список — строка в нём уже есть, и условия применимы ко всем её колонкам.
+  const filledColumns = target?.columns.filter((c) => sameList || copiedColumns.includes(c) || resultColumns.some((r) => r.id === c.id)) ?? [];
   const checks = listChecks(setup.checks);
-  const checksProblem = checks ? listChecksProblem(checks, listCheckColumns(resultColumns, copiedColumns)) : null;
+  const checksProblem = checks ? listChecksProblem(checks, listCheckColumns(resultColumns, filledColumns.filter((c) => !resultColumns.some((r) => r.id === c.id)))) : null;
   const copiesUnset = setup.copies.some((c) => !c.from || !c.to);
   const copiesProblem = source && target && !copiesUnset ? listCopiesProblem(setup.copies, source.columns, target.columns) : null;
 
@@ -122,17 +125,18 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
     source && setup.markColumnId && !listMarkColumns(source.columns).some((c) => c.id === setup.markColumnId) && t('Колонки-флага для отметки обработанных строк нет в исходном списке.'),
     source && setup.markColumnId && source.role === 'viewer' && t('Исходный список доступен вам только для чтения — поставить флаг в нём нельзя.'),
     !target && t('Выберите список результатов.'),
-    sameList && t('Исходный список и список результатов не могут быть одним и тем же списком.'),
-    target && !sameList && !chosenColumns.length && t('Отметьте хотя бы одну колонку.'),
-    target && !sameList && unmapped.length > 0 && t('Назначьте атрибут текстовым спискам: {names}.', { names: unmapped.map((c) => `«${columnTitle(c)}»`).join(', ') }),
-    target && !sameList && chosenColumns.length > 0 && !unmapped.length && !resultColumns.length && t('Среди отмеченных колонок нет ни одной, которую заполняет поиск.'),
+    target && !openColumns.length && t('В списке результатов нет колонок, в которые можно писать.'),
+    target && openColumns.length > 0 && !chosenColumns.length && t('Отметьте хотя бы одну колонку.'),
+    target && unmapped.length > 0 && t('Назначьте атрибут текстовым спискам: {names}.', { names: unmapped.map((c) => `«${columnTitle(c)}»`).join(', ') }),
+    target && chosenColumns.length > 0 && !unmapped.length && !resultColumns.length && t('Среди отмеченных колонок нет ни одной, которую заполняет поиск.'),
     target && !sameList && (copiesUnset || copiesProblem === 'column') && t('Выберите обе колонки в каждой строке «Взять из исходного списка» или уберите её.'),
     target && !sameList && copiesProblem === 'type' && t('Флаг и цветовую метку можно взять только в колонку того же типа.'),
+    target && !sameList && copiesProblem === 'locked' && t('В неизменяемую колонку нельзя взять значения из исходного списка.'),
     target && !sameList && copiesProblem === 'twice' && t('В одну колонку списка результатов нельзя взять две колонки исходного.'),
     target && !sameList && target.rowCount > 0 && !setup.targetMode && t('Выберите, что делать с имеющимися строками.'),
     !checks && t('Заполните условия фильтра строк результата: возраст, колонку или слова.'),
-    target && !sameList && checksProblem === 'age' && t('Условию по возрасту нужна отмеченная колонка «Дата рождения» в списке результатов.'),
-    target && !sameList && checksProblem === 'column' && t('Условие фильтра ссылается на колонку, которая останется незаполненной.'),
+    target && checksProblem === 'age' && t('Условию по возрасту нужна отмеченная колонка «Дата рождения» в списке результатов.'),
+    target && checksProblem === 'column' && t('Условие фильтра ссылается на колонку, которая останется незаполненной.'),
   ].filter((x): x is string => !!x);
   // Что мешает запустить поиск — первая причина показывается рядом с кнопкой.
   const problems = [
@@ -147,17 +151,17 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         sourceId: source.id,
         targetId: target.id,
         variants: [...variants],
-        keepUnfound: setup.keepUnfound,
+        keepUnfound: !sameList && setup.keepUnfound,
         // Правило в форме общее, в запросе — у каждого отмеченного поиска по ФИО.
-        ambiguity: setup.nameRule ? Object.fromEntries(allVariants.filter((v) => variants.has(v.id) && isNameVariant(v)).map((v) => [v.id, setup.nameRule!])) : {},
+        ambiguity: setup.nameRule && !sameList ? Object.fromEntries(allVariants.filter((v) => variants.has(v.id) && isNameVariant(v)).map((v) => [v.id, setup.nameRule!])) : {},
         phoneKinds: [...setup.phoneKinds],
         filter: setup.filter,
         markColumnId: setup.markColumnId,
-        targetMode: target.rowCount > 0 ? setup.targetMode : null,
-        columns: [...targetColumns],
+        targetMode: target.rowCount > 0 && !sameList ? setup.targetMode : null,
+        columns: chosenColumns.concat(copiedColumns.filter((c) => targetColumns.has(c.id))).map((c) => c.id),
         mapping,
         foldAddrs: resultColumns.filter((c) => c.multi && c.field === 'addrs' && setup.foldAddrs.includes(c.id)).map((c) => c.id),
-        copies: setup.copies.map(({ from, to }) => ({ from, to })),
+        copies: (sameList ? [] : setup.copies).map(({ from, to }) => ({ from, to })),
         checks,
       }
     : null;
@@ -219,6 +223,7 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
             onPhoneKinds={(phoneKinds) => patch({ phoneKinds })}
             keepUnfound={setup.keepUnfound}
             onKeepUnfound={(keepUnfound) => patch({ keepUnfound })}
+            inPlace={sameList}
           />
         )}
       </ListPicker>
@@ -232,12 +237,16 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
         // Выбор «очистить / дописать», колонки, переносы и атрибуты текстовых списков относятся к конкретному списку.
         // У другого списка колонки свои: условия фильтра по колонкам остаются на месте, но колонку надо выбрать заново.
         onChange={(id) => patch({ targetId: id, targetMode: null, targetColumns: null, mapping: {}, foldAddrs: [], copies: [], checks: resetCheckColumns(setup.checks) })}
-        disabledId={source?.id}
+        sourceId={source?.id}
       >
-        {sameList && <Note tone="danger">{t('Исходный список и список результатов не могут быть одним и тем же списком.')}</Note>}
-        {target && !sameList && target.columns.length > 0 && (
+        {target && target.columns.length > 0 && (
           <>
-            <ColumnToggle columns={target.columns} copied={copiedColumns} value={targetColumns} onChange={(v) => patch({ targetColumns: v })} />
+            {sameList && (
+              <Note tone="warn">
+                {t('Это исходный список: найденное дописывается в ту же строку, по которой шёл поиск, новых строк не будет. Заполненные ячейки не меняются, в текстовые списки добавляются недостающие значения. Если найдено несколько разных вариантов, берётся один — самый полный; чтобы собрать все, сделайте колонку текстовым списком.')}
+              </Note>
+            )}
+            <ColumnToggle columns={openColumns} copied={copiedColumns} value={targetColumns} onChange={(v) => patch({ targetColumns: v })} />
             <TextListMapping
               columns={chosenColumns.filter((c) => c.type === LIST_TEXTLIST)}
               mapping={mapping}
@@ -245,13 +254,13 @@ export function ListSearchTab({ setup, onSetup, canSearch, toolsSlot }: {
               foldAddrs={setup.foldAddrs}
               onFoldAddrs={(id, on) => patch({ foldAddrs: on ? [...setup.foldAddrs, id] : setup.foldAddrs.filter((x) => x !== id) })}
             />
-            <SourceCopies
+            {!sameList && <SourceCopies
               source={source?.columns ?? null}
-              target={target.columns}
+              target={openColumns}
               value={setup.copies}
               onAdd={() => source && patch({ copies: [...setup.copies, newCopyDraft(source.columns, unfilled)] })}
               onChange={(copies) => patch({ copies })}
-            />
+            />}
             {unfilled.length > 0 && (
               <Note tone="ok">{t('Поиск не заполняет и оставит пустыми: {names}.', { names: unfilled.map((c) => `«${columnTitle(c)}»`).join(', ') })}</Note>
             )}
@@ -725,7 +734,7 @@ function SourceCopies({ source, target, value, onAdd, onChange }: {
 }
 
 function ListPicker({
-  title, icon, hint, lists, value, onChange, disabledId, side, children,
+  title, icon, hint, lists, value, onChange, sourceId, side, children,
 }: {
   title: string;
   icon: ReactNode;
@@ -733,8 +742,8 @@ function ListPicker({
   lists: DataListSummary[];
   value: DataListSummary | null;
   onChange: (id: string) => void;
-  /** Список, который здесь выбрать нельзя (исходный — в списке результатов). */
-  disabledId?: string;
+  /** Исходный список среди списков результатов: выбрать можно, но он выделен жёлтым — найденное допишется в него самого. */
+  sourceId?: string;
   /** Настройки справа от выбора списка. */
   side?: ReactNode;
   /** Проверки выбранного списка. */
@@ -746,12 +755,12 @@ function ListPicker({
         <div>
           <p className="mb-3 text-sm text-dim">{hint}</p>
           {lists.length ? (
-            <Select value={value?.id ?? ''} onChange={(e) => onChange(e.target.value)} className="w-full md:max-w-xl">
-              <option value="">{t('— выберите список —')}</option>
+            <Select value={value?.id ?? ''} onChange={(e) => onChange(e.target.value)} className={clsx('w-full md:max-w-xl', value && value.id === sourceId && 'text-warn!')}>
+              <option value="" className="text-text">{t('— выберите список —')}</option>
               {lists.map((l) => (
-                <option key={l.id} value={l.id} disabled={l.id === disabledId && l.id !== value?.id}>
+                <option key={l.id} value={l.id} className={l.id === sourceId ? 'text-warn' : 'text-text'}>
                   {l.title} · {l.rowCount} {tn(l.rowCount, 'строка|строки|строк')}
-                  {l.id === disabledId ? ` · ${t('исходный')}` : ''}
+                  {l.id === sourceId ? ` · ${t('исходный')}` : ''}
                 </option>
               ))}
             </Select>
@@ -949,7 +958,7 @@ function ColumnToggle({ columns: target, copied, value, onChange }: {
           </button>
         ))}
       </div>
-      {!columns.some((c) => value.has(c.id)) && <Note tone="danger">{t('Отметьте хотя бы одну колонку.')}</Note>}
+      {!columns.length && !copied.length ? <Note tone="danger">{t('Все колонки этого списка неизменяемые — писать найденное некуда.')}</Note> : !columns.some((c) => value.has(c.id)) && <Note tone="danger">{t('Отметьте хотя бы одну колонку.')}</Note>}
     </div>
   );
 }
@@ -962,7 +971,7 @@ function variantLabel(v: ListSearchVariant): string {
 
 /** Варианты поиска по колонкам исходного списка: каждый — отдельный поиск по каждой строке. */
 function VariantPicker({
-  columns, variants, value, onChange, nameRule, onNameRule, phoneKinds, onPhoneKinds, keepUnfound, onKeepUnfound,
+  columns, variants, value, onChange, nameRule, onNameRule, phoneKinds, onPhoneKinds, keepUnfound, onKeepUnfound, inPlace,
 }: {
   columns: ListColumn[];
   variants: ListSearchVariant[];
@@ -977,6 +986,8 @@ function VariantPicker({
   /** Строки без результата и без поиска — писать ли их данными исходного списка; относится ко всем вариантам. */
   keepUnfound: boolean;
   onKeepUnfound: (on: boolean) => void;
+  /** Найденное пишется в сам исходный список: по ФИО — только единственный вариант, строк «из исходных данных» нет. */
+  inPlace: boolean;
 }) {
   const title = (id: string) => {
     const c = columns.find((x) => x.id === id);
@@ -1027,7 +1038,7 @@ function VariantPicker({
               )}
             </label>
             {v === lastName && (
-              <SingleRule enabled={variants.some((x) => isNameVariant(x) && value.has(x.id))} value={nameRule} onChange={onNameRule} />
+              <SingleRule enabled={variants.some((x) => isNameVariant(x) && value.has(x.id))} inPlace={inPlace} value={inPlace ? 'skip' : nameRule} onChange={onNameRule} />
             )}
             {v === lastPhone && (
               <PhoneKinds enabled={variants.some((x) => isPhoneVariant(x) && value.has(x.id))} value={phoneKinds} onChange={onPhoneKinds} />
@@ -1035,13 +1046,13 @@ function VariantPicker({
           </div>
         ))}
       </div>
-      <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm">
+      {!inPlace && <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm">
         <input type="checkbox" checked={keepUnfound} onChange={(e) => onKeepUnfound(e.target.checked)} className="mt-1 shrink-0 accent-[var(--color-mint)]" />
         <span className="min-w-0">
           <span className="block">{t('Добавлять только данные из исходного списка, если ничего не найдено или исходная строка отфильтрована')}</span>
           <span className="mt-0.5 block text-xs text-mute">{t('Строка, по которой ничего не нашлось или искать нечего (нет значения для отмеченных вариантов поиска — например, ФИО, которое шлюз не примет, или телефон неотмеченного вида), даст строку со значениями, по которым идёт поиск, и колонками «Взять из исходного списка». Без этой отметки такие строки в результат не попадают. Строки, не прошедшие условие допуска, не добавляются.')}</span>
         </span>
-      </label>
+      </label>}
       {!value.size && <Note tone="danger">{t('Отметьте хотя бы один вариант поиска.')}</Note>}
     </div>
   );
@@ -1051,7 +1062,7 @@ function VariantPicker({
  * Два вложенных чекбокса под поисками по ФИО, общие для варианта с датой рождения и без: писать только
  * единственного человека и что делать, если он не один.
  */
-function SingleRule({ enabled, value, onChange }: { enabled: boolean; value: ListAmbiguity | null; onChange: (rule: ListAmbiguity | null) => void }) {
+function SingleRule({ enabled, inPlace, value, onChange }: { enabled: boolean; inPlace: boolean; value: ListAmbiguity | null; onChange: (rule: ListAmbiguity | null) => void }) {
   const single = enabled && value !== null;
   const box = (on: boolean, able: boolean, title: string, hint: string, set: (on: boolean) => void) => (
     <label className={clsx('flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm', able ? 'cursor-pointer' : 'opacity-50')}>
@@ -1063,14 +1074,14 @@ function SingleRule({ enabled, value, onChange }: { enabled: boolean; value: Lis
   return (
     <div className="space-y-1.5 pl-6 pt-1.5">
       <div className={clsx('font-mono text-[11px] text-mute', !enabled && 'opacity-50')}>{t('Для поиска по ФИО — с датой рождения и без:')}</div>
-      {box(single, enabled, t('Добавлять в результат при единственном варианте'),
-        t('Найденное по ФИО записывается, только если в нём один вариант «ФИО + дата рождения», — одной строкой: если в записях расходится, например, ИНН, берётся самое частое значение.'),
+      {box(single, enabled && !inPlace, t('Добавлять в результат при единственном варианте'),
+        inPlace ? t('При записи в исходный список действует всегда: если людей с таким ФИО несколько, в строку ничего не пишется.') : t('Найденное по ФИО записывается, только если в нём один вариант «ФИО + дата рождения», — одной строкой: если в записях расходится, например, ИНН, берётся самое частое значение.'),
         (on) => onChange(on ? 'skip' : null))}
-      <div className="pl-6">
+      {!inPlace && <div className="pl-6">
         {box(single && value === 'source', single, t('Добавлять только данные из исходного списка при неоднозначности'),
           t('Если вариантов несколько (при поиске без даты — и если даты рождения нет ни в одной записи), добавится строка с ФИО, датой рождения, с которой шёл поиск, и колонками «Взять из исходного списка». Без этой отметки не добавится ничего.'),
           (on) => onChange(on ? 'source' : 'skip'))}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CornerDownRight, ExternalLink, MessagesSquare, Search as SearchIcon, User, X } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import { WEEK_DAYS, highlightParts, type FtHighlight, type TgComment, type TgGroup, type TgMonthActivity, type TgNamedUser, type TgUser, type TgUserMsgs, type TgWeekActivity } from '@ft/shared';
-import { Card, Empty, Segmented, Tag } from '../../components/ui.tsx';
+import { Card, CopyButton, Empty, Segmented, Tag } from '../../components/ui.tsx';
 import { fmtUtc } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
 import { ckey, foldText, newestFirst } from './tgPosts.ts';
@@ -362,9 +362,15 @@ export function NamedUserList({ users, picked, onPickUser, onUserComments }: {
               <span className="min-w-40 flex-1 break-words text-sm font-semibold">{u.names.join(' / ') || t('без имени')}</span>
               {u.bot && <Tag tone="warn">{t('бот')}</Tag>}
               {u.nik && (
-                <a href={`https://t.me/${u.nik}`} target="_blank" rel="noreferrer noopener" className="font-mono text-xs text-dim hover:text-mint">@{u.nik}</a>
+                <span className="inline-flex items-center gap-1.5">
+                  <a href={`https://t.me/${u.nik}`} target="_blank" rel="noreferrer noopener" className="font-mono text-xs text-dim hover:text-mint">@{u.nik}</a>
+                  <CopyButton value={`@${u.nik}`} title={t('Скопировать: {label}', { label: `@${u.nik}` })} />
+                </span>
               )}
-              <span className="font-mono text-xs text-mint">ID {u.id}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="font-mono text-xs text-mint">ID {u.id}</span>
+                <CopyButton value={u.id} title={t('Скопировать: {label}', { label: 'Telegram ID' })} />
+              </span>
               {u.in.includes('base') && <Tag tone="dim">{t('База')}</Tag>}
               {u.in.includes('funstat') && <Tag tone="info">FunStat</Tag>}
               <button type="button" onClick={() => onUserComments(u.id)} title={t('Все комментарии пользователя')} className="cursor-pointer text-mute hover:text-mint">

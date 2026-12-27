@@ -116,6 +116,11 @@ const en: Record<string, string> = {
   'Файл не выбран': 'No file chosen',
   'выбрано файлов: {n}': 'files chosen: {n}',
   // Workers.tsx
+  'Скачать установщик воркера': 'Download the worker installer',
+  'Вариант сборки': 'Build variant',
+  'Windows x64 — программа с окном': 'Windows x64 — windowed program',
+  'сборка от {date}': 'built on {date}',
+  'Запустите установщик и следуйте его шагам. Файл не подписан — Windows может предупредить при запуске.': 'Run the installer and follow its steps. The file is not signed — Windows may warn you when it starts.',
   'Воркеры': 'Workers',
   'Воркер «{name}» привязан': 'Worker “{name}” paired',
   'Воркер — служба dsStalkerWorker на вашем компьютере или сервере. Пока она на связи, длительные задания (поиск списком) исполняет она, а не сервер сайта. Без воркера всё работает как прежде.': 'A worker is the dsStalkerWorker service on your computer or server. While it is online, it runs long tasks (search by list) instead of the site server. Without a worker everything works as before.',

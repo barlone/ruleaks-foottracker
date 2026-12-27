@@ -3,7 +3,7 @@ import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type D
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import clsx from 'clsx';
-import { ArrowRight, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, GripVertical, Lock, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_COLUMNS, newId, retypedListColumns, rowsForColumns, type ListColumn } from '@ft/shared';
 import { Button, Empty, Input, WarnNote } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
@@ -14,6 +14,7 @@ import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { attrGlyph } from '../../lib/attrGlyphs.ts';
 import { useRowQueue } from './rowQueue.ts';
+import { ColumnProperties } from './ColumnProperties.tsx';
 import { StructureFromListButton } from './StructureFromList.tsx';
 import { StructureTemplateButtons } from './StructureTemplates.tsx';
 import { columnTitle, columnTypeLabel, draftColumns, draftDirty, type ListData, type ListDraft } from './lists.ts';
@@ -35,7 +36,10 @@ export function StructureTab({ list, editable, draft: saved, onDraft, onOpenData
   const setDraft = (columns: ListColumn[] | null) => onDraft(columns && { columns, known: list.columns.map((c) => c.id) });
   /** Только что добавленная колонка: фокус — в её название. */
   const [focusId, setFocusId] = useState<string | null>(null);
+  /** Колонка, свойства которой открыты в панели справа. */
+  const [openId, setOpenId] = useState<string | null>(null);
   const columns = draft ?? list.columns;
+  const opened = columns.find((c) => c.id === openId);
   const dirty = draftDirty(saved, list.columns);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -84,7 +88,8 @@ export function StructureTab({ list, editable, draft: saved, onDraft, onOpenData
 
   return (
     <div className="h-full overflow-auto py-5 pl-6 pr-[30px]">
-      <div className="max-w-4xl space-y-4">
+      <div className="flex flex-col items-start gap-6 xl:flex-row">
+      <div className="w-full min-w-0 max-w-4xl space-y-4">
         <p className="text-sm text-dim">
           {t('Колонка — это атрибут (ФИО, ИНН, телефон…) или вспомогательное поле: текст без типа, текстовый список (несколько значений в ячейке через «;»), флаг, цветовая метка. Название можно не задавать — тогда колонка называется по типу.')}
         </p>
@@ -93,12 +98,13 @@ export function StructureTab({ list, editable, draft: saved, onDraft, onOpenData
 
         {columns.length > 0 && (
           <div className="rounded-2xl border border-line bg-panel">
-            <div className="grid grid-cols-[1.5rem_2rem_minmax(0,1fr)_16rem_6rem_1.5rem] items-center gap-3 border-b border-line px-3 py-2.5 font-mono text-[11px] uppercase tracking-wider text-mute">
+            <div className="grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)_16rem_6rem_1.5rem_1.5rem] items-center gap-3 border-b border-line px-3 py-2.5 font-mono text-[11px] uppercase tracking-wider text-mute">
               <span />
               <span>№</span>
               <span>{t('Название')}</span>
               <span>{t('Тип')}</span>
               <span className="text-right">{t('Заполнено')}</span>
+              <span />
               <span />
             </div>
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
@@ -112,6 +118,8 @@ export function StructureTab({ list, editable, draft: saved, onDraft, onOpenData
                     filled={filled.get(c.id) ?? 0}
                     autoFocus={c.id === focusId}
                     onChange={(patch) => change(c.id, patch)}
+                    opened={c.id === openId}
+                    onOpen={() => setOpenId(c.id === openId ? null : c.id)}
                     onRemove={() => setDraft(columns.filter((x) => x.id !== c.id))}
                   />
                 ))}
@@ -146,19 +154,26 @@ export function StructureTab({ list, editable, draft: saved, onDraft, onOpenData
           </div>
         </div>
       </div>
+      {opened && (
+        <ColumnProperties key={opened.id} column={opened} editable={editable} onChange={(patch) => change(opened.id, patch)} onClose={() => setOpenId(null)} />
+      )}
+      </div>
     </div>
   );
 }
 
 function ColumnRow({
-  column, index, editable, filled, autoFocus, onChange, onRemove,
+  column, index, editable, filled, autoFocus, opened, onChange, onOpen, onRemove,
 }: {
   column: ListColumn;
   index: number;
   editable: boolean;
   filled: number;
   autoFocus: boolean;
+  /** Её свойства открыты в панели справа. */
+  opened: boolean;
   onChange: (patch: Partial<ListColumn>) => void;
+  onOpen: () => void;
   onRemove: () => void;
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: column.id, disabled: !editable });
@@ -167,7 +182,8 @@ function ColumnRow({
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={clsx(
-        'grid grid-cols-[1.5rem_2rem_minmax(0,1fr)_16rem_6rem_1.5rem] items-center gap-3 border-b border-line-soft px-3 py-2 last:border-0',
+        'grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)_16rem_6rem_1.5rem_1.5rem] items-center gap-3 border-b border-line-soft px-3 py-2 last:border-0',
+        opened && 'bg-mint/5',
         isDragging && 'relative z-10 bg-panel shadow-glow-sm',
       )}
     >
@@ -176,7 +192,10 @@ function ColumnRow({
           <GripVertical size={16} />
         </span>
       ) : <span />}
-      <span className="font-mono text-xs text-mute">{index + 1}</span>
+      <span className="flex items-center gap-1 font-mono text-xs text-mute">
+        {index + 1}
+        {column.locked && <span title={t('Неизменяемая')} className="text-warn"><Lock size={11} /></span>}
+      </span>
       {editable ? (
         <>
           <Input
@@ -189,6 +208,8 @@ function ColumnRow({
           />
           <GlyphSelect
             value={column.type}
+            // Смена типа может стереть значения: у неизменяемой колонки — только после снятия свойства.
+            disabled={column.locked}
             onChange={(type) => onChange({ type })}
             className="h-9! w-full"
             items={[
@@ -210,10 +231,25 @@ function ColumnRow({
       )}
       <span className="text-right font-mono text-xs text-mute" title={tn(filled, 'заполнена {n} строка|заполнены {n} строки|заполнено {n} строк')}>{filled || '—'}</span>
       {editable ? (
-        <button type="button" onClick={onRemove} title={t('Удалить колонку')} className="inline-flex cursor-pointer items-center text-mute transition hover:text-danger">
+        <button
+          type="button"
+          onClick={onRemove}
+          disabled={column.locked}
+          title={column.locked ? t('Колонка неизменяемая: чтобы удалить её, снимите это свойство') : t('Удалить колонку')}
+          className="inline-flex cursor-pointer items-center text-mute transition hover:text-danger disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-mute"
+        >
           <Trash2 size={15} />
         </button>
       ) : <span />}
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-pressed={opened}
+        title={t('Свойства колонки')}
+        className={clsx('inline-flex cursor-pointer items-center transition hover:text-mint', opened ? 'text-mint' : 'text-mute')}
+      >
+        <SlidersHorizontal size={15} />
+      </button>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useDeferredValue, useMemo, useState, type ReactNode } from 'react';
 import { CopyMinus } from 'lucide-react';
-import { LIST_MAX_CELL, LIST_TEXTLIST, dedupeListRows, listDedupeColumns, listJoinable, listSearchColumns, type ListDedupe, type ListColumn } from '@ft/shared';
+import { LIST_MAX_CELL, LIST_TEXTLIST, dedupeListRows, listDedupeColumns, listJoinable, listOpenColumns, listSearchColumns, type ListDedupe, type ListColumn } from '@ft/shared';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { Button, Dialog, Empty, Field, Input, Select, WarnNote } from '../../components/ui.tsx';
@@ -39,7 +39,7 @@ export function DedupeOperation({ list }: { list: ListData }) {
   const mainId = main?.id ?? '';
   const others = list.columns.filter((c) => c.id !== mainId);
   const mergeOf = (c: ListColumn): Merge => (listJoinable(c.type) ? merges[c.id] ?? FIRST : FIRST);
-  const joinable = others.filter((c) => listJoinable(c.type));
+  const joinable = listOpenColumns(others).filter((c) => listJoinable(c.type));
 
   const op = useMemo<ListDedupe>(() => ({
     columnId: mainId,
@@ -106,6 +106,7 @@ export function DedupeOperation({ list }: { list: ListData }) {
                 )}
                 name={columnTitle(c)}
                 type={c.type}
+                locked={c.locked}
                 merge={mergeOf(c)}
                 onChange={(m) => setMerges({ ...merges, [c.id]: m })}
               />
@@ -150,10 +151,12 @@ export function DedupeOperation({ list }: { list: ListData }) {
 }
 
 /** Действие с одной колонкой (или со всеми сразу; merge = null — у колонок оно разное). */
-function MergeRow({ title, name, type, merge, onChange }: {
+function MergeRow({ title, name, type, locked, merge, onChange }: {
   title: ReactNode;
   name: string;
   type?: string;
+  /** Неизменяемая колонка: у оставшейся строки значение прежнее. */
+  locked?: boolean;
   merge: Merge | null;
   onChange: (m: Merge) => void;
 }) {
@@ -164,12 +167,12 @@ function MergeRow({ title, name, type, merge, onChange }: {
       <Select
         aria-label={`${name}: ${t('Действие')}`}
         value={merge ? merge.do : ''}
-        disabled={type !== undefined && !listJoinable(type)}
+        disabled={locked || (type !== undefined && !listJoinable(type))}
         onChange={(e) => onChange({ ...m, do: e.target.value as Merge['do'] })}
         className="h-9! w-72 disabled:opacity-50"
       >
         {!merge && <option value="" disabled>{t('по-разному')}</option>}
-        <option value="first">{t('Взять первое значение')}</option>
+        <option value="first">{locked ? t('Неизменяемая — остаётся как есть') : t('Взять первое значение')}</option>
         <option value="join">{t('Соединить через разделитель')}</option>
       </Select>
       {merge?.do !== 'join' ? <span className="hidden w-72 xl:block" />

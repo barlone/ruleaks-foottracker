@@ -3,7 +3,7 @@ import { Id, type ListSearchPreset } from './domain.ts';
 import { uniqueAddresses } from './address.ts';
 import { attrValueKey } from './itemIdentity.ts';
 import {
-  LIST_MAX_CELL, LIST_PHONE_KINDS, LIST_TEXTLIST, joinTextList, listConditionColumns, listPhoneKind, listRowAdmitted, listSearchVariants, normalizeListCell, textListItemText,
+  LIST_MAX_CELL, LIST_PHONE_KINDS, LIST_TEXTLIST, joinTextList, listOpenColumns, textListItems, listConditionColumns, listPhoneKind, listRowAdmitted, listSearchVariants, normalizeListCell, textListItemText,
   type ListColumn, type ListPhoneKind, type ListRow, type ListRowFilter, type ListSearchVariant,
 } from './lists.ts';
 import { LEAK_FIELDS, parseNameQuery, tgIdOf, type LeakCard, type LeakField, type LeakTuple, type SearchKindId } from './search.ts';
@@ -88,7 +88,11 @@ export type ListColumnCopy = z.infer<typeof ListColumnCopy>;
 export const ListAmbiguity = z.enum(['skip', 'source']);
 export type ListAmbiguity = z.infer<typeof ListAmbiguity>;
 
-/** Запуск «Поиска списком» (listSearch.start). */
+/**
+ * Запуск «Поиска списком» (listSearch.start). targetId = sourceId — найденное дописывается в сами строки исходного
+ * списка (fillListCells): новых строк нет, поэтому targetMode, keepUnfound, copies и правило 'source' не действуют, а
+ * поиски по ФИО всегда идут с правилом единственного варианта.
+ */
 export const ListSearchRequest = z.object({
   sourceId: Id,
   targetId: Id,
@@ -201,13 +205,13 @@ export function listResultField(column: Pick<ListColumn, 'id' | 'type'>, mapping
   return isLeakField(field) ? field : null;
 }
 
-/** Отмеченные колонки списка результатов, которые поиск может заполнить; copies — эти заполняет исходный список. */
+/** Отмеченные колонки списка результатов, которые поиск может заполнить («неизменяемые» — нет); copies — эти заполняет исходный список. */
 export function listResultColumns(
-  columns: readonly Pick<ListColumn, 'id' | 'type'>[], chosen: ReadonlySet<string>, mapping: Readonly<Record<string, string>>,
+  columns: readonly Pick<ListColumn, 'id' | 'type' | 'locked'>[], chosen: ReadonlySet<string>, mapping: Readonly<Record<string, string>>,
   copies: readonly ListColumnCopy[] = [], foldAddrs: readonly string[] = [],
 ): ListResultColumn[] {
   const out: ListResultColumn[] = [];
-  for (const c of columns) {
+  for (const c of listOpenColumns(columns)) {
     if (!chosen.has(c.id) || copies.some((x) => x.to === c.id)) continue;
     const field = listResultField(c, mapping);
     if (!field) continue;
@@ -229,16 +233,17 @@ export const listCopyFits = (from: string, to: string): boolean => (isMark(from)
 
 /**
  * Почему перенос колонок невозможен: 'column' — одной из колонок нет, 'type' — типы несовместимы, 'twice' — в одну
- * колонку переносятся две. null — всё в порядке.
+ * колонку переносятся две, 'locked' — колонка назначения неизменяемая. null — всё в порядке.
  */
 export function listCopiesProblem(
-  copies: readonly ListColumnCopy[], source: readonly Pick<ListColumn, 'id' | 'type'>[], target: readonly Pick<ListColumn, 'id' | 'type'>[],
-): 'column' | 'type' | 'twice' | null {
+  copies: readonly ListColumnCopy[], source: readonly Pick<ListColumn, 'id' | 'type'>[], target: readonly Pick<ListColumn, 'id' | 'type' | 'locked'>[],
+): 'column' | 'type' | 'twice' | 'locked' | null {
   const seen = new Set<string>();
   for (const x of copies) {
     const from = source.find((c) => c.id === x.from);
     const to = target.find((c) => c.id === x.to);
     if (!from || !to) return 'column';
+    if (to.locked) return 'locked';
     if (!listCopyFits(from.type, to.type)) return 'type';
     if (seen.has(to.id)) return 'twice';
     seen.add(to.id);
@@ -426,8 +431,8 @@ export function listQueryPerson(q: Pick<ListRowQuery, 'variant' | 'value'>): { n
   return dated ? { name: dated[1]!, date: dated[2]! } : { name: q.value, date: null };
 }
 
-/** Колонки исходного списка, которыми можно отмечать обработанные строки, — флаги. */
-export const listMarkColumns = <T extends Pick<ListColumn, 'type'>>(columns: readonly T[]): T[] => columns.filter((c) => c.type === 'flag');
+/** Колонки исходного списка, которыми можно отмечать обработанные строки, — флаги, кроме неизменяемых. */
+export const listMarkColumns = <T extends Pick<ListColumn, 'type' | 'locked'>>(columns: readonly T[]): T[] => listOpenColumns(columns).filter((c) => c.type === 'flag');
 
 /** Колонка условия допуска строки существует и годится (флаг или цветовая метка). */
 export const listConditionValid = (columns: readonly Pick<ListColumn, 'id' | 'type'>[], columnId: string): boolean =>
@@ -573,6 +578,8 @@ interface Group {
   multi: Map<string, Variants>;
   /** Колонка ФИО → посчитанное decisive(); слияние его сбрасывает. */
   names: Map<string, readonly Variant[]>;
+  /** Сколько записей утечек в неё сведено. */
+  size: number;
 }
 
 const valueKey = (field: LeakField, value: string): string => (field === 'bdays' || field === 'ddays' ? listDate(value) ?? attrValueKey(field, value) : attrValueKey(field, value));
@@ -794,10 +801,11 @@ function merge(into: Group, from: Group): void {
     }
   }
   into.names.clear();
+  into.size += from.size;
 }
 
 function groupOf(t: LeakTuple, cols: readonly ListResultColumn[]): Group | null {
-  const g: Group = { scalar: new Map(), multi: new Map(), names: new Map() };
+  const g: Group = { scalar: new Map(), multi: new Map(), names: new Map(), size: 1 };
   for (const c of cols) {
     // В текстовом списке «;» — разделитель: внутри значения он заменяется сразу, чтобы одинаковые значения совпали.
     const list = variantsOf(c.field, c.multi ? t[c.field]?.map(textListItemText) : t[c.field]);
@@ -1051,8 +1059,52 @@ export const listPersonCells = (person: { name: string; date: string | null }, c
  * scan — для тестов: без указателя строк, полным перебором; итог обязан быть тем же.
  */
 export function aggregateLeakTuples(
-  leaks: readonly LeakCard[], cols: readonly ListResultColumn[], { one = [], scan = false }: { one?: readonly (readonly LeakCard[])[]; scan?: boolean } = {},
+  leaks: readonly LeakCard[], cols: readonly ListResultColumn[], opts: { one?: readonly (readonly LeakCard[])[]; scan?: boolean } = {},
 ): Record<string, string>[] {
+  return foldLeakTuples(leaks, cols, opts).map((x) => x.cells);
+}
+
+/**
+ * Одна строка из найденного — для записи в саму строку исходного списка: значения не смешиваются из противоречащих
+ * друг другу записей (это могут быть разные люди), берётся строка свёртки, где заполнено больше колонок, при равенстве —
+ * подтверждённая большим числом записей, затем более ранняя. null — писать нечего.
+ */
+export function bestLeakRow(leaks: readonly LeakCard[], cols: readonly ListResultColumn[], one: readonly (readonly LeakCard[])[] = []): Record<string, string> | null {
+  let best: { cells: Record<string, string>; size: number } | null = null;
+  const filled = (x: { cells: Record<string, string> }) => Object.keys(x.cells).length;
+  for (const x of foldLeakTuples(leaks, cols, { one })) {
+    if (!best || filled(x) > filled(best) || (filled(x) === filled(best) && x.size > best.size)) best = x;
+  }
+  return best?.cells ?? null;
+}
+
+/**
+ * Что записать в строку списка из найденного: заполненная колонка-атрибут остаётся как есть, в текстовый список
+ * дописываются значения, которых в нём ещё нет (fold — со свёрткой адресов). Только изменившиеся ячейки; повтор с тем
+ * же найденным ничего не меняет.
+ */
+export function fillListCells(cells: Readonly<Record<string, string>>, found: Readonly<Record<string, string>>, cols: readonly ListResultColumn[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const c of cols) {
+    const now = cells[c.id] ?? '';
+    const next = found[c.id] ?? '';
+    if (!next || (now && !c.multi)) continue;
+    let value = next;
+    if (now) {
+      const items = textListItems(now);
+      const known = new Set(items.map((v) => valueKey(c.field, v)));
+      const fresh = textListItems(next).filter((v) => !known.has(valueKey(c.field, v)));
+      if (!fresh.length) continue;
+      value = joinTextList(c.fold ? uniqueAddresses([...items, ...fresh]) : [...items, ...fresh]);
+    }
+    if (value !== now) out[c.id] = value;
+  }
+  return out;
+}
+
+function foldLeakTuples(
+  leaks: readonly LeakCard[], cols: readonly ListResultColumn[], { one = [], scan = false }: { one?: readonly (readonly LeakCard[])[]; scan?: boolean },
+): { cells: Record<string, string>; size: number }[] {
   const seen = new Set<string>();
   const tuples: Group[] = [];
   for (const person of one) {
@@ -1155,6 +1207,6 @@ export function aggregateLeakTuples(
         if (list) cells[c.id] = pick(list);
       }
     }
-    return cells;
-  }).filter((cells) => Object.keys(cells).length > 0);
+    return { cells, size: g.size };
+  }).filter((x) => Object.keys(x.cells).length > 0);
 }

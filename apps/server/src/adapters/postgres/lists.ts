@@ -265,6 +265,12 @@ export class PgLists implements DataListRepo {
     });
   }
 
+  async row(id: string, rowId: string): Promise<ListRow | null> {
+    if (!isUuid(id) || !isUuid(rowId)) return null;
+    const r = await this.db.query<ListRow>('SELECT id, cells FROM list_rows WHERE id = $1 AND list_id = $2', [rowId, id]);
+    return r.rows[0] ?? null;
+  }
+
   async hasRows(id: string, rowIds: string[]) {
     if (!isUuid(id)) return 0;
     const r = await this.db.query<{ n: number }>('SELECT count(*)::int AS n FROM list_rows WHERE list_id = $1 AND id = ANY($2::uuid[])', [id, rowIds.filter(isUuid)]);

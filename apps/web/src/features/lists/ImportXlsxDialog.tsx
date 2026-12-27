@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_CELL, LIST_MAX_COLUMNS, LIST_MAX_ROWS, newId } from '@ft/shared';
+import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_CELL, LIST_MAX_COLUMNS, LIST_MAX_ROWS, listOpenColumns, newId } from '@ft/shared';
 import { ProcessDialog } from '../../components/ProgressDialog.tsx';
 import { isCancelled, useProcess } from '../../components/process.ts';
 import { Button, Dialog, Field, FilePicker, Select, Spinner, WarnNote } from '../../components/ui.tsx';
@@ -56,8 +56,10 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
   const sheet = tuning ? undefined : sheets?.[sheetAt];
   const hasHeader = sheet ? header ?? guessHeader(sheet) : false;
   const cols = useMemo(() => (sheet ? fileColumns(sheet, hasHeader) : []), [sheet, hasHeader]);
-  const targets = useMemo(() => chosen ?? defaultTargets(cols, list.columns), [chosen, cols, list.columns]);
-  const plan = useMemo(() => (sheet ? planImport(sheet, hasHeader, cols, targets, list.columns) : null), [sheet, hasHeader, cols, targets, list.columns]);
+  // В неизменяемые колонки импорт не пишет.
+  const open = useMemo(() => listOpenColumns(list.columns), [list.columns]);
+  const targets = useMemo(() => chosen ?? defaultTargets(cols, open), [chosen, cols, open]);
+  const plan = useMemo(() => (sheet ? planImport(sheet, hasHeader, cols, targets, open) : null), [sheet, hasHeader, cols, targets, open]);
 
   const onFile = async (file: File | undefined) => {
     setSheets(null);
@@ -255,10 +257,10 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
                       className={`h-9! w-full ${clash ? 'border-danger!' : ''} ${target === 'skip' ? 'text-mute!' : ''}`}
                       items={[
                         { value: 'skip', label: t('— не импортировать —') },
-                        ...(list.columns.length > 0
+                        ...(open.length > 0
                           ? [
                               { group: t('Колонки списка') },
-                              ...list.columns.map((lc) => ({
+                              ...open.map((lc) => ({
                                 value: `col:${lc.id}`,
                                 label: lc.title ? `${lc.title} (${columnTypeLabel(lc.type)})` : columnTitle(lc),
                                 icon: attrGlyph(lc.type),

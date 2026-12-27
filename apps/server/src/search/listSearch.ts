@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  LIST_MAX_ROWS, LIST_TEXTLIST, aggregateLeakTuples, chosenListVariants, findKind, listCheckColumns, listChecksProblem, listCopiesProblem, listConditionValid, listMarkColumns, listPersonCells, listQueryPerson, listResultColumns, listRowPasses,
+  LIST_MAX_ROWS, LIST_TEXTLIST, aggregateLeakTuples, bestLeakRow, fillListCells, chosenListVariants, findKind, listCheckColumns, listChecksProblem, listCopiesProblem, listConditionValid, listMarkColumns, listPersonCells, listQueryPerson, listResultColumns, listRowPasses,
   isNameVariant, isPhoneVariant, newId, singlePerson,
   planListRows, rawSearchPath, searchParams,
   type LeakCard, type ListAmbiguity, type ListColumn, type ListResultColumn, type ListRow, type ListSearchJobView, type ListSearchRequest, type PlannedListRow,
@@ -144,6 +144,16 @@ function callOf(q: PlannedListRow['queries'][number]): GatewayCall | null {
   return kind ? { path: rawSearchPath(kind, q.value), params: searchParams(kind, q.value), poll: '/ruleaks/v1/job.results' } : null;
 }
 
+/** Список результатов — сам исходный список: найденное дописывается в его строки. */
+const inPlace = (req: Pick<ListSearchRequest, 'sourceId' | 'targetId'>): boolean => req.sourceId === req.targetId;
+
+/** Условия фильтра при записи в исходный список применимы ко всем его колонкам: строка в нём уже есть целиком. */
+const inPlaceCheckColumns = (cols: readonly ListResultColumn[], columns: readonly ListColumn[]) =>
+  listCheckColumns(cols, columns.filter((c) => !cols.some((x) => x.id === c.id)));
+
+/** Время с прошлой отметки — в счётчик этапа. */
+type Lap = (stage: 'parse' | 'fold' | 'filter' | 'write' | 'mark') => void;
+
 /** Сколько id строк результата прошлой попытки убирается перед повтором строки (см. applyStep). */
 const RETRY_SWEEP_ROWS = 5000;
 
@@ -171,8 +181,11 @@ function columnsChanged({ req, cols, copied = [] }: Params, source: DataListHead
     return c.multi ? type !== LIST_TEXTLIST : type !== c.field;
   }) || copied.some((c) => target.columns.find((x) => x.id === c.id)?.type !== c.type);
   if (lost) return 'В списке результатов удалили или изменили колонку, в которую пишет поиск, — поиск списком остановлен';
+  if ([...cols, ...copied].some((c) => target.columns.find((x) => x.id === c.id)?.locked)) {
+    return 'Колонку списка результатов, в которую пишет поиск, сделали неизменяемой — поиск списком остановлен';
+  }
   if (req.markColumnId && !listMarkColumns(source.columns).some((c) => c.id === req.markColumnId)) {
-    return 'В исходном списке удалили или изменили колонку отметки — поиск списком остановлен';
+    return 'В исходном списке удалили или изменили колонку отметки (или сделали её неизменяемой) — поиск списком остановлен';
   }
   return null;
 }
@@ -300,7 +313,7 @@ class ListSearchRun implements StepRun {
     const t = this.spent;
     let at = Date.now();
     /** Время с прошлой отметки — в счётчик этапа. */
-    const lap = (k: 'parse' | 'fold' | 'filter' | 'write' | 'mark') => {
+    const lap: Lap = (k) => {
       const now = Date.now();
       t[k] += now - at;
       at = now;
@@ -335,7 +348,8 @@ class ListSearchRun implements StepRun {
         const cut = (res.body as { job?: { truncated?: unknown } } | null)?.job?.truncated === true;
         // Поиск по ФИО с правилом «только единственный вариант». У заданий, поставленных раньше, правил нет.
         const query = row.queries[i]!;
-        const rule = req.ambiguity?.[query.variant];
+        // При записи в сам исходный список правило действует всегда: из нескольких людей в строку писать некого.
+        const rule = req.ambiguity?.[query.variant] ?? (inPlace(req) && query.kind === 'name' ? 'skip' : undefined);
         if (rule) {
           const person = singlePerson(got);
           // По обрезанному ответу нельзя сказать, что человек один: остальные могли не поместиться.
@@ -370,6 +384,12 @@ class ListSearchRun implements StepRun {
     t.searches += row.queries.length;
     for (const card of [...leaks, ...persons.flat()]) t.tuples += card.tuples?.length ?? 0;
     lap('parse');
+    if (inPlace(req)) {
+      if (unclear) v.ambiguous++;
+      await this.fillRow(deps, target, row, bestLeakRow(leaks, cols, persons), lap);
+      await this.finishRow(deps, row, complete, lap);
+      return null;
+    }
     const folded = aggregateLeakTuples(leaks, cols, { one: persons });
     t.folded += folded.length;
     const hits = folded.length;
@@ -419,6 +439,41 @@ class ListSearchRun implements StepRun {
       // Строка из одних данных исходного списка — не находка.
       if (hits) v.found++;
     }
+    await this.finishRow(deps, row, complete, lap);
+    return null;
+  }
+
+  /**
+   * Список результатов — сам исходный: найденное дописывается в ячейки строки, по которой шёл поиск (fillListCells).
+   * Строка читается заново: её могли поправить или удалить, пока шёл поиск. Фильтр смотрит на строку, какой она станет.
+   */
+  private async fillRow(deps: Deps, target: DataListHead, row: PlannedListRow, best: Record<string, string> | null, lap: Lap) {
+    const { v, spent: t } = this;
+    const { req, cols } = this.task.params as Params;
+    if (best) t.folded++;
+    lap('fold');
+    const now = best && (await deps.lists.row(req.targetId, row.id));
+    if (!best || !now) return;
+    v.found++;
+    const fresh = fillListCells(now.cells, best, cols);
+    if (!Object.keys(fresh).length) return;
+    const passes = listRowPasses({ ...now.cells, ...fresh }, req.checks, inPlaceCheckColumns(cols, target.columns), new Date());
+    lap('filter');
+    if (!passes) {
+      v.rejected++;
+      return;
+    }
+    await deps.lists.setCells(req.targetId, Object.entries(fresh).map(([columnId, value]) => ({ rowId: row.id, columnId, value })));
+    v.written++;
+    t.written++;
+    t.writes++;
+    lap('write');
+  }
+
+  /** Строка обработана: отметка флагом в исходном списке и ход. */
+  private async finishRow(deps: Deps, row: PlannedListRow, complete: boolean, lap: Lap) {
+    const { task, v, spent: t } = this;
+    const { req } = task.params as Params;
     // Всё найденное по строке записано (отсеянное фильтром в список и не должно попасть) — строка обработана.
     if (complete && req.markColumnId) {
       await deps.lists.setCells(req.sourceId, [{ rowId: row.id, columnId: req.markColumnId, value: '1' }]);
@@ -429,7 +484,6 @@ class ListSearchRun implements StepRun {
     v.done++;
     v.lastRow = row.pos;
     if (v.done % 100 === 0) console.log(`list-search ${task.id}: строк ${v.done} из ${v.total} (последняя — ${row.pos}), записано ${v.written}`);
-    return null;
   }
 }
 
@@ -479,14 +533,17 @@ export function listSearchSteps(deps: Deps): StepHandler {
  * (правка, если в нём отмечаются обработанные строки), список результатов — правка. clear — строки списка результатов
  * удаляются до постановки задания.
  */
-export async function startListSearch(deps: Deps, user: { id: string; tgId: string }, req: ListSearchRequest): Promise<ListSearchJobView> {
+export async function startListSearch(deps: Deps, user: { id: string; tgId: string }, input: ListSearchRequest): Promise<ListSearchJobView> {
+  // В исходный список найденное дописывается по месту: новых строк нет, и настройки о них не действуют. Главное —
+  // targetMode: «очистить» стёрло бы сам исходный список.
+  const same = inPlace(input);
+  const req: ListSearchRequest = same ? { ...input, targetMode: null, keepUnfound: false, copies: [], ambiguity: {} } : input;
   const busy = () => new ListSearchRefused('LIST_SEARCH_BUSY');
   // Быстрый отказ до чтения списков; от двух одновременных запусков защищает сама очередь (TaskBusy).
   const last = await deps.tasks.latest(user.id, LIST_SEARCH_KIND);
   if (last && (last.state === 'queued' || last.state === 'running')) throw busy();
 
   const bad = (why: string) => new ListSearchRefused(`LIST_SEARCH_BAD: ${why}`);
-  if (req.sourceId === req.targetId) throw bad('исходный список и список результатов совпадают');
   const [source, target] = await Promise.all([deps.lists.get(req.sourceId), deps.lists.get(req.targetId)]);
   if (!source || !can(user.id, 'read', source)) throw bad('исходный список недоступен');
   if (!target || !can(user.id, 'edit', target)) throw bad('список результатов недоступен для правки');
@@ -505,14 +562,15 @@ export async function startListSearch(deps: Deps, user: { id: string; tgId: stri
   const copiesProblem = listCopiesProblem(req.copies, source.columns, target.columns);
   if (copiesProblem === 'column') throw bad('колонки, которую надо взять из исходного списка, нет в одном из списков');
   if (copiesProblem === 'type') throw bad('флаг и цветовую метку можно взять только в колонку того же типа');
+  if (copiesProblem === 'locked') throw bad('колонка списка результатов неизменяемая — взять в неё из исходного списка нельзя');
   if (copiesProblem === 'twice') throw bad('в одну колонку списка результатов взяты две колонки исходного');
   const copied = target.columns.filter((c) => req.copies.some((x) => x.to === c.id)).map(({ id, type }) => ({ id, type }));
   const cols = listResultColumns(target.columns, new Set(req.columns), req.mapping, req.copies, req.foldAddrs);
   if (!cols.length) throw bad('в списке результатов нет колонок, которые заполняет поиск');
-  const checksProblem = listChecksProblem(req.checks, listCheckColumns(cols, copied));
+  const checksProblem = listChecksProblem(req.checks, same ? inPlaceCheckColumns(cols, target.columns) : listCheckColumns(cols, copied));
   if (checksProblem === 'age') throw bad('для условия по возрасту в списке результатов нужна колонка даты рождения');
   if (checksProblem === 'column') throw bad('условие фильтра ссылается на колонку, которую поиск не заполняет');
-  if (target.rows.length && !req.targetMode) throw bad('список результатов не пуст');
+  if (!same && target.rows.length && !req.targetMode) throw bad('список результатов не пуст');
 
   // Строки без значения для отмеченных вариантов и не прошедшие условие в поиск не идут.
   const { rows, skipped } = planListRows(source.rows, req.filter, variants, req.copies, target.columns, { source: source.columns, cols, keep: req.keepUnfound });

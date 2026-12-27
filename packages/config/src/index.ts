@@ -200,6 +200,11 @@ const SECTIONS = {
     relays: str(),
     /** Файл пиров wgw: пишет сайт, применяет root-юнит dsstalker-wgw-sync. Пусто — файла нет (разработка). */
     'wg-peers-file': str(),
+    /**
+     * Папка с установщиками dsStalkerWorker (dsStalkerWorker_Install_win_x64.exe …, имена — WORKER_BUILDS в @ft/shared): их
+     * скачивают из окна «Воркеры». Пусто — скачивать нечего. Файлы кладёт администратор сервера.
+     */
+    'downloads-dir': str(),
   }),
   'vk-api': z.object({
     /** Адрес API VK. Меняется, только если сервер ходит к VK через свой прокси-адрес (с сервера VK может быть закрыт). */
@@ -439,6 +444,8 @@ export interface AppConfig {
     transport: 'https' | 'wireguard';
     /** Туннель воркеров; null — transport = https. */
     wg: WorkersWg | null;
+    /** Папка готовых сборок воркера для скачивания из окна «Воркеры»; '' — нет. */
+    downloadsDir: string;
   };
   /** API VK: проверка нативных токенов в разделе администратора. */
   vk: { apiUrl: string; timeoutMs: number; minIntervalMs: number; /** Раздел «Поиск по VK» включён. */ search: boolean };
@@ -525,7 +532,8 @@ function workersConfig(c: Raw): AppConfig['workers'] {
   const w = c.workers;
   const own = w['gateway-url'].trim().replace(/\/+$/, '');
   const direct = own || c.api['base-url'].replace(/\/+$/, '');
-  if (w.transport !== 'wireguard') return { enabled: c.config.workers, gatewayUrl: direct, transport: 'https', wg: null };
+  const downloadsDir = w['downloads-dir'].trim();
+  if (w.transport !== 'wireguard') return { enabled: c.config.workers, gatewayUrl: direct, transport: 'https', wg: null, downloadsDir };
   // Проверка формы — в validate(); здесь только разбор, неверная подсеть даёт пустой префикс.
   const m = /^(\d{1,3})\.(\d{1,3})\.0\.0\/16$/.exec(w['wg-subnet']);
   const prefix = m && Number(m[1]) <= 255 && Number(m[2]) <= 255 ? `${Number(m[1])}.${Number(m[2])}` : '';
@@ -535,6 +543,7 @@ function workersConfig(c: Raw): AppConfig['workers'] {
     enabled: c.config.workers,
     gatewayUrl: own || `http://${siteAddress}:${port}/worker/v1/gw`,
     transport: 'wireguard',
+    downloadsDir,
     wg: {
       prefix, siteAddress, apiPort: port,
       publicKey: w['wg-public-key'],
@@ -887,6 +896,7 @@ function validate(cfg: AppConfig) {
     if (devSecret) cfg.warnings.push('[server] cookie-secret не задан: cookie подписаны строкой из исходников — только для разработки; за nginx задайте свой (не короче 32 символов)');
     if (devLogin) cfg.warnings.push('[server] dev-login = true: вход без бота по Telegram ID открыт всем, кто достучится до порта, — только для разработки; за nginx выключите');
   }
+  if (cfg.workers.downloadsDir && !isAbsolute(cfg.workers.downloadsDir)) missing.push('[workers] downloads-dir (абсолютный путь)');
   const wg = cfg.workers.wg;
   if (cfg.workers.enabled && wg) {
     if (!wg.prefix || !isPrivatePrefix(wg.prefix)) missing.push('[workers] wg-subnet (частная подсеть /16 вида 10.78.0.0/16)');

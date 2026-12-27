@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import {
-  ListSearchRequest, bestLeakRow, dedupeListRows, fillListCells, listMarkColumns, listResultColumns, newId,
+  ListSearchRequest, bestLeakRow, dedupeListRows, fillListCells, listCellQuery, listMarkColumns, listResultColumns, newId,
   type LeakCard, type LeakTuple, type ListColumn, type ListResultColumn,
 } from '@ft/shared';
 import type { Deps } from '../src/ports.ts';
@@ -75,6 +75,16 @@ test('dedupe keeps the first row value of a locked column', () => {
 test('the search never writes to locked columns', () => {
   assert.deepEqual(listResultColumns(COLUMNS, new Set([TG, PHONE]), {}).map((c) => c.id), [PHONE]);
   assert.deepEqual(listMarkColumns([{ id: 'x', type: 'flag', locked: true }, { id: 'y', type: 'flag' }]).map((c) => c.id), ['y']);
+});
+
+test('search by one cell: kind by column type, nothing to search by gives an empty query', () => {
+  const q = (type: string, value: string) => listCellQuery({ id: 'r', cells: value ? { c: value } : {} }, { id: 'c', type } as ListColumn);
+  assert.deepEqual(q('phones', '+7 999 000-00-01'), { kind: 'phone', value: '+7 999 000-00-01' });
+  assert.deepEqual(q('names', 'Орлов Виктор Андреевич'), { kind: 'name', value: 'Орлов Виктор Андреевич' });
+  assert.deepEqual(q('regaddrs', 'Курган, Ленина 1'), { kind: 'addr', value: 'Курган, Ленина 1' });
+  assert.equal(q('tgids', '@nick')!.value, '');
+  assert.equal(q('phones', '')!.value, '');
+  for (const type of ['text', 'textlist', 'flag', 'color', 'bdays']) assert.equal(q(type, '1'), null);
 });
 
 test('one row out of the finds; filled cells stay, text lists grow', () => {

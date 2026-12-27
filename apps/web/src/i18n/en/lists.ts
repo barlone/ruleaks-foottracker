@@ -125,6 +125,10 @@ const en: Record<string, string> = {
   'Значения неизменяемых колонок пропущены.': 'Values for read-only columns were skipped.',
   'Неизменяемая — остаётся как есть': 'Read-only — stays as is',
   'Колонка неизменяемая: чтобы удалить её, снимите это свойство': 'The column is read-only: turn this property off to delete it',
+  // Меню ячейки и возврат из поиска (DataTab.tsx, BackToList.tsx)
+  'Поиск по атрибуту': 'Search by attribute',
+  'в список «{title}»': 'to the list “{title}”',
+  'в список': 'to the list',
   // StructureTemplates.tsx
   'Шаблон структуры сохранён: «{title}»': 'Structure template saved: “{title}”',
   'Запомнить названия и типы колонок, без данных': 'Remember the column titles and types, without data',

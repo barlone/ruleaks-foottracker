@@ -17,6 +17,8 @@ import { JobStatus, ResultBar, SearchLayout } from './common.tsx';
 import { isEditingJob, useFormOfJob, useRunOnMount, useSearchJob } from './job.ts';
 import { ValueActions } from './ValueActions.tsx';
 import { BackToDossier } from './BackToDossier.tsx';
+import { BackToList } from './BackToList.tsx';
+import { listPlace, type ListPlace } from '../lists/lists.ts';
 import type { FoundGeoPoint } from './GeoPointsMap.tsx';
 import { ScansBox } from './ScansBox.tsx';
 import { useFoundScans } from './foundScans.ts';
@@ -34,6 +36,9 @@ const SEARCH_TABS = [
   { id: 'interactive', label: 'Интерактивный поиск', icon: MousePointerClick },
   { id: 'list', label: 'Поиск списком', icon: ListOrdered },
 ] as const;
+
+/** Откуда пришли — досье (from) или место в списке: ссылка «← в …» переживает новый поиск и открытие истории. */
+const cameFrom = (s: ListPlace & { from?: string; list?: string }) => ({ from: s.from, list: s.list, ...listPlace(s) });
 
 /** «Поиск по атрибутам» — /search и /deepsearch бота. */
 export function AttrSearchPage() {
@@ -101,15 +106,14 @@ export function AttrSearchPage() {
     // Кнопки «искать по этому значению» не гаснут на время запуска — двойной щелчок не должен начать два поиска.
     if (start.isPending || !k || !v.trim()) return;
     if (k === 'name' && parseNameQuery(v).problem) return;
-    // from — досье, из которого пришли: ссылка «← в досье» переживает новый поиск.
-    void navigate({ search: (prev) => ({ kind: k, q: v, deep: d, from: prev.from }) });
+    void navigate({ search: (prev) => ({ kind: k, q: v, deep: d, ...cameFrom(prev) }) });
     launch({
       section: 'attr', kind: k, value: v.trim(), deep: d && !step2,
       ...(step2 ? { step2: [...step2Fields], step2by: [...step2By] } : {}),
     });
   }
 
-  // Переход по ссылке /search?kind=..&q=.. (из досье или «провалиться» в значение) запускает поиск.
+  // Переход по ссылке /search?kind=..&q=.. (из досье, из ячейки списка или «провалиться» в значение) запускает поиск.
   useRunOnMount(() => {
     setValue(params.q!);
     setKind(params.kind!);
@@ -131,10 +135,10 @@ export function AttrSearchPage() {
     <SearchLayout
       section="attr"
       title={t('Поиск по атрибутам')}
-      titleExtra={params.from && <BackToDossier id={params.from} />}
+      titleExtra={params.from ? <BackToDossier id={params.from} /> : params.list && <BackToList id={params.list} place={listPlace(params)} />}
       subtitle={t('Телефон, email, ФИО, документы, авто, Telegram ID… Найденное можно сразу перенести в досье.')}
       activeId={jobId}
-      onOpen={(id) => void navigate({ search: (prev) => ({ from: prev.from, job: id }) })}
+      onOpen={(id) => void navigate({ search: (prev) => ({ ...cameFrom(prev), job: id }) })}
       full={full}
     >
         <nav className={clsx('-mt-2 flex gap-1 border-b border-line', full && 'hidden')}>

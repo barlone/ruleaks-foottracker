@@ -18,7 +18,7 @@ import { ImportXlsxDialog } from './ImportXlsxDialog.tsx';
 import { OperationsTab } from './OperationsTab.tsx';
 import { useListQuery, useRowQueue } from './rowQueue.ts';
 import { StructureTab } from './StructureTab.tsx';
-import { draftDirty, type ListData, type ListDraft } from './lists.ts';
+import { draftDirty, listPlace, type ListData, type ListDraft } from './lists.ts';
 
 // Страница списка: шапка, как у расследования (доступ, название, теги, описание), и вкладки
 // «Структура» (колонки и их типы), «Данные» (таблица) и «Операции» (действия над всеми строками).
@@ -174,7 +174,17 @@ export function ListPage() {
 
       <div className="min-h-0 flex-1">
         {tab === 'structure' && <StructureTab list={list} editable={editable} draft={draft} onDraft={setDraft} onOpenData={() => void navigate({ search: { tab: 'data' } })} />}
-        {tab === 'data' && <DataTab list={list} editable={editable} onOpenStructure={() => void navigate({ search: { tab: 'structure' } })} />}
+        {tab === 'data' && <DataTab
+          list={list}
+          editable={editable}
+          canSearch={!!me.data?.access.active}
+          place={listPlace(search)}
+          onSearch={async (q, place) => {
+            // Место запоминается и в самой записи истории: кнопка «Назад» браузера возвращает туда же, что и ссылка.
+            await navigate({ search: { tab: 'data', ...place }, replace: true });
+            void navigate({ to: '/search', search: { kind: q.kind, q: q.value, list: id, ...place } });
+          }}
+          onOpenStructure={() => void navigate({ search: { tab: 'structure' } })} />}
         {tab === 'operations' && <OperationsTab list={list} editable={editable} />}
       </div>
 

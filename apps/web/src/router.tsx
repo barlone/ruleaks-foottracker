@@ -44,6 +44,8 @@ export const searchRoute = createRoute({
     kind: text, q: text, job: text, deep: z.boolean().optional().catch(undefined), from: text, full: z.boolean().optional().catch(undefined),
     // tab — вкладка: интерактивный поиск (по умолчанию) или поиск списком.
     tab: z.enum(['list']).optional().catch(undefined),
+    // list — id списка, из ячейки которого пришли («Поиск по атрибуту»); row, col, top, find — место в нём (ListPlace).
+    list: text, row: text, col: text, top: text, find: text,
   }),
   component: AttrSearchPage,
 });
@@ -139,10 +141,11 @@ export const listsRoute = createRoute({
 });
 
 // tab — вкладка списка: без неё открываются «Данные», а у списка без колонок — «Структура».
+// row, col, top, find — место в таблице данных, к которому вернулись из поиска (ListPlace).
 export const listRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/lists/$id',
-  validateSearch: z.object({ tab: z.enum(['structure', 'data', 'operations']).optional().catch(undefined) }),
+  validateSearch: z.object({ tab: z.enum(['structure', 'data', 'operations']).optional().catch(undefined), row: text, col: text, top: text, find: text }),
   component: lazyRouteComponent(() => import('./features/lists/ListPage.tsx'), 'ListPage'),
 });
 

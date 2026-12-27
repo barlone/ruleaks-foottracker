@@ -3,7 +3,7 @@ import { Id, type ListSearchPreset } from './domain.ts';
 import { uniqueAddresses } from './address.ts';
 import { attrValueKey } from './itemIdentity.ts';
 import {
-  LIST_MAX_CELL, LIST_PHONE_KINDS, LIST_TEXTLIST, joinTextList, listOpenColumns, textListItems, listConditionColumns, listPhoneKind, listRowAdmitted, listSearchVariants, normalizeListCell, textListItemText,
+  LIST_MAX_CELL, LIST_PHONE_KINDS, LIST_SEARCH_KINDS, LIST_TEXTLIST, joinTextList, listOpenColumns, textListItems, listConditionColumns, listPhoneKind, listRowAdmitted, listSearchVariants, normalizeListCell, textListItemText,
   type ListColumn, type ListPhoneKind, type ListRow, type ListRowFilter, type ListSearchVariant,
 } from './lists.ts';
 import { LEAK_FIELDS, parseNameQuery, tgIdOf, type LeakCard, type LeakField, type LeakTuple, type SearchKindId } from './search.ts';
@@ -324,6 +324,17 @@ export function listRowQueries(row: ListRow, variants: readonly ListSearchVarian
     out.push({ variant: v.id, kind: v.kind, value });
   }
   return out;
+}
+
+/**
+ * Поиск по атрибутам по одной ячейке (меню ячейки в таблице списка): вид и запрос. null — тип колонки не ищется.
+ * Пустой запрос — искать нечем: ячейка пуста, в колонке Telegram ID — ник, ФИО шлюз не примет.
+ */
+export function listCellQuery(row: ListRow, column: Pick<ListColumn, 'id' | 'type'>): { kind: SearchKindId; value: string } | null {
+  if (!Object.hasOwn(LIST_SEARCH_KINDS, column.type)) return null;
+  const kind = LIST_SEARCH_KINDS[column.type]!;
+  const [q] = listRowQueries(row, [{ id: kind, kind, columns: [column.id], withBday: false, defaultOn: true }]);
+  return { kind, value: q?.value ?? '' };
 }
 
 /** Строка исходного списка, отобранная в поиск: её id, номер в списке (с 1) и поиски по ней. */

@@ -974,7 +974,9 @@ column with the same shown title and type keeps its id, hence its data; `Structu
 columns of another readable list; the slider button of a column opens `ColumnProperties.tsx` on the right — extended properties, so far
 «Неизменяемая» = `ListColumn.locked` (optional key in the columns jsonb): its values are never written — by hand, paste, import, dedupe or a list
 search (`listOpenColumns`; `BAD_REQUEST LIST_COLUMN_LOCKED` in `setCells` / `addRows`), rows can still be deleted; any new writer of cells must respect it),
-`DataTab` (Excel-like grid: one active cell, keyboard, paste of a TSV table from the clipboard, windowed rows),
+`DataTab` (Excel-like grid: one active cell, keyboard, a right-click cell menu (`CellMenu.tsx`, a new action = an entry in `menuItems`;
+«Поиск по атрибуту» — `listCellQuery` → `/search?kind&q&list=<id>&row&col&top&find`: `BackToList` and the browser's Back return to the same cell, first visible row
+and table filter, `ListPlace` in `lists.ts`), paste of a TSV table from the clipboard, windowed rows),
 `lists.ts` (`useListOps`: optimistic cache update + sequential requests), `rowQueue.ts` (the queue, one per list,
 outside components: while it is not empty `lists.get` is not refetched, and whatever replaces the whole list —
 structure, import — goes through `queue.run`; change the cache only with `queue.patch`). Data-grid column widths come from the

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import clsx from 'clsx';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
-import { Check, ClipboardPaste, Copy, Lock, MoveHorizontal, Plus, Trash2 } from 'lucide-react';
+import { Check, ClipboardPaste, Copy, FileSearch, Lock, MoveHorizontal, Plus, Trash2 } from 'lucide-react';
 import {
-  LIST_MAX_CELL, LIST_MAX_ROWS, listCellCut,
+  LIST_MAX_CELL, LIST_MAX_ROWS, listCellCut, listCellQuery,
   LIST_TEXTLIST,
   newId,
   normalizeListCell,
@@ -15,6 +15,7 @@ import {
   type ListCellEdit,
   type ListRow,
 } from '@ft/shared';
+import { CellMenu, type CellMenuItem } from './CellMenu.tsx';
 import { ColorMark } from '../../components/ColorMark.tsx';
 import { Button, Empty, Input, Spinner } from '../../components/ui.tsx';
 import { copyText } from '../../lib/clipboard.ts';
@@ -22,12 +23,12 @@ import { toast } from '../../lib/toast.ts';
 import { t, tn } from '../../lib/i18n.ts';
 import {
   COLUMN_MAX_W, COLUMN_MIN_W, cellText, columnTitle, columnTypeLabel, fitColumnWidth, rowsLimitText, toClipboardTable, useColumnWidths, useListOps,
-  type ListData,
+  type ListData, type ListPlace,
 } from './lists.ts';
 
 // Вкладка «Данные»: таблица списка в духе Excel. Одна активная ячейка (стрелки, Tab, Enter), правка по двойному
 // щелчку / Enter / набору текста, Delete — очистить, Ctrl+C — значение ячейки, Ctrl+V — таблица из буфера обмена
-// от активной ячейки (строк не хватает — добавляются). Строк могут быть тысячи: рисуются только видимые.
+// от активной ячейки (строк не хватает — добавляются), правая кнопка мыши — меню ячейки (CellMenu.tsx). Строк могут быть тысячи: рисуются только видимые.
 // Ячейка «текстового списка» многострочная — каждый элемент с новой строки, поэтому высота строки таблицы считается
 // по числу элементов (сам элемент в одну строку, длинный обрезается), а окно видимых строк — по суммам высот.
 
@@ -53,15 +54,26 @@ const cutText = (n: number) => tn(n, '{n} ячейка обрезана до {ma
 /** Щелчок / клавиша пришли из поля ввода (правка ячейки, свой цвет метки), а не из самой таблицы. */
 const inField = (el: EventTarget) => ['INPUT', 'TEXTAREA'].includes((el as HTMLElement).tagName);
 
-export function DataTab({ list, editable, onOpenStructure }: { list: ListData; editable: boolean; onOpenStructure: () => void }) {
+export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStructure }: {
+  list: ListData;
+  editable: boolean;
+  canSearch: boolean;
+  /** Куда вернулись из поиска; читается один раз — при открытии вкладки. */
+  place: ListPlace;
+  /** «Поиск по атрибуту» по ячейке; второй аргумент — место, куда потом возвращаться. */
+  onSearch: (q: { kind: string; value: string }, place: ListPlace) => void;
+  onOpenStructure: () => void;
+}) {
   const ops = useListOps(list.id);
   const { columns, rows } = list;
-  const [query, setQuery] = useState('');
-  const [sel, setSel] = useState<Cell | null>(null);
+  const [query, setQuery] = useState(place.find ?? '');
+  const [sel, setSel] = useState<Cell | null>(place.row && place.col ? { row: place.row, col: place.col } : null);
   const [edit, setEdit] = useState<(Cell & { value: string }) | null>(null);
   /** Правка, которую ещё не записали: по ней commit() понимает, что уже отработал (Enter, затем blur поля). */
   const editRef = useRef(edit);
   editRef.current = edit;
+  /** Открытое меню ячейки и точка щелчка. */
+  const [menu, setMenu] = useState<(Cell & { x: number; y: number }) | null>(null);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const boxRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -123,6 +135,15 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
   // Активная ячейка всегда на виду (шапка и колонка номеров закреплены и её не закрывают).
   const selRow = sel ? indexOf.get(sel.row) : undefined;
   const selCol = sel ? columns.findIndex((c) => c.id === sel.col) : -1;
+  // Возврат из поиска: первой видимой снова становится та же строка (до showSel: если ячейка всё равно не видна, он докрутит).
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    const first = place.top === undefined ? undefined : indexOf.get(place.top);
+    if (!box || (!place.top && !place.row)) return;
+    if (first !== undefined) box.scrollTop = topOf(first);
+    setScrollTop(box.scrollTop);
+    box.focus({ preventScroll: true });
+  }, []);
   const showSel = () => {
     const box = boxRef.current;
     if (!box || selRow === undefined || selCol < 0) return;
@@ -297,6 +318,26 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
     if (inField(e.target) || !sel) return;
     e.preventDefault();
     e.clipboardData.setData('text/plain', cellText(typeOf(sel.col), valueOf(sel)));
+  };
+  const copyCell = async (c: Cell) => {
+    if (await copyText(cellText(typeOf(c.col), valueOf(c)))) toast(t('Скопировано'));
+    else toast(t('Не удалось скопировать'), 'error');
+  };
+  const menuItems = (c: Cell): CellMenuItem[] => {
+    const row = rows.find((r) => r.id === c.row);
+    const column = columns.find((x) => x.id === c.col);
+    const q = row && column ? listCellQuery(row, column) : null;
+    return [
+      { label: t('Скопировать'), icon: Copy, hint: 'Ctrl+C', disabled: !valueOf(c), onSelect: () => void copyCell(c) },
+      ...(q
+        ? [{
+            label: t('Поиск по атрибуту'),
+            icon: FileSearch,
+            disabled: !canSearch || !q.value,
+            onSelect: () => onSearch(q, { row: c.row, col: c.col, top: visible[rowAt(boxRef.current?.scrollTop ?? 0)]?.row.id, find: query.trim() || undefined }),
+          }]
+        : []),
+    ];
   };
   const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
     if (inField(e.target) || !editable) return;
@@ -492,6 +533,12 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
                       onMouseDown={() => !active && (commit(), setSel(cell))}
                       // Фокус — на таблицу (клавиши), кроме щелчка в поле правки и в выбор своего цвета.
                       onClick={(e) => !inField(e.target) && focusBox()}
+                      // В поле правки — меню браузера: там копируют и вставляют выделенный текст.
+                      onContextMenu={(e) => {
+                        if (inField(e.target)) return;
+                        e.preventDefault();
+                        setMenu({ ...cell, x: e.clientX, y: e.clientY });
+                      }}
                       // Двойной щелчок в самом поле правки выделяет слово, а не начинает правку заново.
                       onDoubleClick={(e) => !inField(e.target) && startEdit(cell)}
                       className={clsx(
@@ -581,6 +628,16 @@ export function DataTab({ list, editable, onOpenStructure }: { list: ListData; e
           </div>
         )}
       </div>
+      {menu && (
+        <CellMenu
+          key={`${menu.x}:${menu.y}`}
+          x={menu.x}
+          y={menu.y}
+          items={menuItems(menu)}
+          onClose={() => setMenu(null)}
+          onReturnFocus={focusBox}
+        />
+      )}
     </div>
   );
 }

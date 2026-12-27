@@ -122,6 +122,14 @@ export function useColumnWidths(listId: string) {
   };
 }
 
+/**
+ * Место в таблице данных — в адресе страницы, чтобы вернуться туда же из поиска: активная ячейка (row, col), первая
+ * видимая строка (top) и текст поиска по таблице (find).
+ */
+export interface ListPlace { row?: string; col?: string; top?: string; find?: string }
+
+export const listPlace = (s: ListPlace): ListPlace => ({ row: s.row, col: s.col, top: s.top, find: s.find });
+
 const ROWS_CHUNK = 2000;
 const CELLS_CHUNK = 20_000;
 

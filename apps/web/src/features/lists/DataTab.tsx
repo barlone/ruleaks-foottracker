@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import clsx from 'clsx';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
-import { Check, ClipboardPaste, Copy, FileSearch, Lock, MoveHorizontal, Plus, Trash2 } from 'lucide-react';
+import { Check, ClipboardPaste, Copy, FileSearch, Gauge, Lock, MoveHorizontal, Plus, Trash2 } from 'lucide-react';
 import {
   LIST_MAX_CELL, LIST_MAX_ROWS, listCellCut, listCellFill, listCellInvalid, listCellQuery, listFillInk, listFillKey, listFillable,
+  LIST_PINDEX,
   LIST_TEXTLIST,
   newId,
   normalizeListCell,
@@ -26,6 +27,7 @@ import {
   COLUMN_MAX_W, COLUMN_MIN_W, cellText, columnTitle, columnTypeLabel, fitColumnWidth, pindexText, rowsLimitText, toClipboardTable, useColumnWidths, useListOps,
   type ListData, type ListPlace,
 } from './lists.ts';
+import { usePindex } from './usePindex.ts';
 
 // Вкладка «Данные»: таблица списка в духе Excel. Одна активная ячейка (стрелки, Tab, Enter), правка по двойному
 // щелчку / Enter / набору текста, Delete — очистить, Ctrl+C — значение ячейки, Ctrl+V — таблица из буфера обмена
@@ -68,6 +70,7 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
 }) {
   const ops = useListOps(list.id);
   const { columns, rows } = list;
+  const pindex = usePindex(list.id, editable && columns.some((c) => c.type === LIST_PINDEX) && columns.some((c) => c.type === 'tgids'));
   const [query, setQuery] = useState(place.find ?? '');
   const [sel, setSel] = useState<Cell | null>(place.row && place.col ? { row: place.row, col: place.col } : null);
   const [edit, setEdit] = useState<(Cell & { value: string }) | null>(null);
@@ -331,6 +334,22 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
     if (await copyText(cellText(typeOf(c.col), valueOf(c)))) toast(t('Скопировано'));
     else toast(t('Не удалось скопировать'), 'error');
   };
+  /** Telegram ID → PIndex: по пункту на каждую колонку PIndex списка (обычно она одна). */
+  const pindexItems = (c: Cell, tgid: string): CellMenuItem[] => {
+    const { state } = pindex;
+    if (!state || typeOf(c.col) !== 'tgids') return [];
+    const targets = columns.filter((x) => x.type === LIST_PINDEX);
+    return targets.map((to) => {
+      const why = to.locked ? t('колонка неизменяемая') : state.busy ? t('идёт расчёт') : !state.available ? t('нет воркера') : undefined;
+      return {
+        label: targets.length > 1 ? t('Рассчитать PIndex → «{title}»', { title: columnTitle(to) }) : t('Рассчитать PIndex'),
+        icon: Gauge,
+        hint: tgid ? why : undefined,
+        disabled: !tgid || !!why,
+        onSelect: () => void pindex.start({ rowId: c.row, tgColumnId: c.col, columnId: to.id }),
+      };
+    });
+  };
   const menuItems = (c: Cell): CellMenuItem[] => {
     const row = rows.find((r) => r.id === c.row);
     const column = columns.find((x) => x.id === c.col);
@@ -345,6 +364,7 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
             onSelect: () => onSearch(q, { row: c.row, col: c.col, top: visible[rowAt(boxRef.current?.scrollTop ?? 0)]?.row.id, find: query.trim() || undefined }),
           }]
         : []),
+      ...pindexItems(c, q?.value ?? ''),
     ];
   };
   const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
@@ -418,6 +438,19 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
           {query.trim() ? t('{n} из {total}', { n: visible.length, total: rows.length }) : tn(rows.length, '{n} строка|{n} строки|{n} строк')}
         </span>
         {ops.saving && <Spinner />}
+        {(pindex.starting || pindex.job) && (
+          <span className="flex items-center gap-2 font-mono text-xs text-dim">
+            <Spinner />
+            {!pindex.job
+              ? t('PIndex: запрос комментариев…')
+              : pindex.job.state === 'queued'
+                ? t('PIndex для ID {tgid}: ждёт воркера', { tgid: pindex.job.tgid })
+                : t('PIndex для ID {tgid}: {done} из {total}', { tgid: pindex.job.tgid, done: pindex.job.done, total: pindex.job.total })}
+            {pindex.job && (pindex.cancelling
+              ? <span className="text-mute">{t('отменяется…')}</span>
+              : <Button size="sm" variant="ghost" onClick={() => pindex.cancel(pindex.job!.id)}>{t('Отмена')}</Button>)}
+          </span>
+        )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {editable && marked.length > 0 && (
             <ConfirmButton
@@ -547,6 +580,7 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
                         if (inField(e.target)) return;
                         e.preventDefault();
                         setMenu({ ...cell, x: e.clientX, y: e.clientY });
+                        if (c.type === 'tgids') pindex.refresh();
                       }}
                       // Двойной щелчок в самом поле правки выделяет слово, а не начинает правку заново.
                       onDoubleClick={(e) => !inField(e.target) && startEdit(cell)}

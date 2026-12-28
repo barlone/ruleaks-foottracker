@@ -16,7 +16,8 @@ Related projects (separate repos, read them when integrating):
   (`/iamadmin`), binds one to a user (`/set_token`), `/webauth` login link, user notifications from the
   `bot_notifications` queue.
 - `D:\PyProjs\dsStalkerWorker` — headless Python worker for long tasks (`/worker/v1` client; see «Long tasks» →
-  workers). Its `executors/gateway.py` is a port of `adapters/http/gateway.ts` + `tasks/gatewayWork.ts` — keep in step.
+  workers). Its `executors/gateway.py` is a port of `adapters/http/gateway.ts` + `tasks/gatewayWork.ts` — keep in step;
+  `executors/pindex.py` answers the work of `tasks/pindexWork.ts`.
 - `D:\PyProjs\pyruleaks-bot` — the old Python Telegram bot. The site no longer reads its DB; still the reference for
   the search menu and gateway client (`app/api/endpoints.py`, `app/api/client.py`).
 - `D:\HtmlProjs\ruleaks-link` — landing page the visual style is taken from.
@@ -714,8 +715,8 @@ no connection at all does not (it is the user's network). Sessions survive. ARCH
 
 Hours-long operations live in a queue in the site DB, not in server memory (ARCHITECTURE.md §5.7): table `tasks`
 (migration `20261206180000_tasks`), port `TaskRepo` (`adapters/postgres/tasks.ts`; `adapters/memory/tasks.ts` without
-`[project-db]`), runner `apps/server/src/tasks/runner.ts` started from `index.ts` with the list of handlers. The only
-kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, site archives) are not tasks.
+`[project-db]`), runner `apps/server/src/tasks/runner.ts` started from `index.ts` with the list of handlers. Kinds:
+`list-search` and `pindex` (workers only); the short in-memory jobs (pages, Google, Email, site archives) are not tasks.
 
 - A task has `params` (fixed at start), `plan` (a snapshot of the work, may be megabytes — read once per pickup by
   `tasks.plan(id)`, never selected with the task, erased at the end) and `progress` (page counters = resume point).
@@ -740,9 +741,17 @@ kind so far is `list-search`; the short in-memory jobs (pages, Google, Email, si
   validate it; must be idempotent: the last step is repeated after a crash), `exec()` = the step done on the site,
   `capability` = what the executor must be able to do, `remote` = may go to workers. `stepTaskHandler(h)` adapts it
   to the runner's `TaskHandler` (`run(task, ctl)`), and the list of step handlers in `index.ts` feeds both
-  `startTasks` and `registerWorkerApi`. No migration for a new kind: `kind` is text. The only capability is
+  `startTasks` and `registerWorkerApi`. No migration for a new kind: `kind` is text. Capabilities are `pindex` (below) and
   `gateway` (`tasks/gatewayWork.ts`: `work = { calls, maxFails }`, `result = { outcomes }`, `context` = gateway URL,
   the owner's token, intervals) — its shapes are part of the worker protocol.
+- `pindex` (`search/pindex.ts`, work shapes `tasks/pindexWork.ts`, rules `@ft/shared` `pindex.ts` — a port of the
+  Delphi `TDM.CalculatePIndex`, tests `tests/pindex.test.ts`): PIndex of the Telegram ID in a list cell, started from
+  the cell menu (`features/lists/usePindex.ts`). `startPindex` itself fetches `comments.get` with the user's token (which
+  marks a tracked user's comments as seen, like the ordinary search) and puts the texts into `plan`; a worker with
+  capability `pindex` (its own `[pindex] api-url`) rates them by 10, the site adds the group-colour boost, sums and writes
+  the sum into the row's PIndex column (-3…3 is the class of one text, a user's PIndex has no limit). Any failed text fails the task, nothing is
+  written. The site cannot do this work: `startTasks` gets `pindexOnSite`, which only fails a task no worker took
+  within 60 s or a worker dropped — a worker-only kind needs such a handler, or the task blocks the owner's next one forever.
 - **External workers** (`[config] workers`; migration `20261206200000_workers`: table `workers`, `tasks.site_after`):
   `worker-api.ts` registers `POST /worker/v1/{pair,hello,claim,tasks/:id/result,tasks/:id/beat,release}` (Bearer
   `<worker id>.<secret>`, sha256 in the DB, timing-safe compare; requests with `Origin` / `Sec-Fetch-Site` / a
@@ -964,7 +973,7 @@ service worker only on a registered preview origin — attach the player port as
 
 «Списки» (sidebar hint «пакетные операции», `/lists`, `/lists/$id?tab=structure|data`): named tables of typed columns
 for batch work. `@ft/shared` `lists.ts` holds the schemas and the cell rules: a column type is an `ATTR_TYPES` key or
-an auxiliary one (`LIST_AUX_TYPES`: `text`, `textlist`, `flag`, `color`, `pindex` — «PIndex», -3…3 or empty, the cell colour follows the value: `PINDEX_COLORS`); a cell is always a string (a `textlist` cell
+an auxiliary one (`LIST_AUX_TYPES`: `text`, `textlist`, `flag`, `color`, `pindex` — «PIndex», a signed whole number (≤ 9 digits) or empty, the cell colour follows its range: `pindexColor`); a cell is always a string (a `textlist` cell
 is its unique items joined with `; ` — `textListItems` / `joinTextList`, a `;` inside an item becomes `,`; the grid
 shows one item per line, so row heights vary and `DataTab` windows rows by prefix sums; `'1'` for a flag, `#rrggbb`
 for a colour mark, empty ones are not stored — `normalizeListCell`, `applyListCells`, `rowsForColumns`,

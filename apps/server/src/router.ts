@@ -20,6 +20,7 @@ import { siteArchiveRouter } from './routers/siteArchive.ts';
 import { userStorageRouter } from './routers/userStorage.ts';
 import { listsRouter } from './routers/lists.ts';
 import { listSearchRouter } from './routers/listSearch.ts';
+import { pindexRouter } from './routers/pindex.ts';
 import { workersRouter } from './routers/workers.ts';
 import { publicLinkRouter } from './routers/publicLink.ts';
 import { adminRouter } from './routers/admin.ts';
@@ -46,6 +47,7 @@ export const appRouter = router({
   userStorage: userStorageRouter,
   lists: listsRouter,
   listSearch: listSearchRouter,
+  pindex: pindexRouter,
   workers: workersRouter,
   admin: adminRouter,
   publicLink: publicLinkRouter,

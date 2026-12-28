@@ -294,7 +294,7 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
                 {t('Переносить заливку ячеек')} <span className="font-mono text-xs text-mute">{plan.filled}</span>
               </label>
             )}
-            {plan.invalid > 0 && <WarnNote>{tn(plan.invalid, '{n} значение не подходит для PIndex (от -3 до 3) и не будет импортировано|{n} значения не подходят для PIndex (от -3 до 3) и не будут импортированы|{n} значений не подходят для PIndex (от -3 до 3) и не будут импортированы')}</WarnNote>}
+            {plan.invalid > 0 && <WarnNote>{tn(plan.invalid, '{n} значение не подходит для PIndex (нужно целое число) и не будет импортировано|{n} значения не подходят для PIndex (нужно целое число) и не будут импортированы|{n} значений не подходят для PIndex (нужно целое число) и не будут импортированы')}</WarnNote>}
             {plan.clashes.length > 0 && <WarnNote>{t('В одну колонку списка назначено несколько колонок файла — оставьте одну')}</WarnNote>}
             {tooManyRows && <WarnNote>{rowsLimitText()}</WarnNote>}
             {tooManyColumns && <WarnNote>{t('В списке не может быть больше {n} колонок', { n: LIST_MAX_COLUMNS })}</WarnNote>}

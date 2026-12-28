@@ -30,3 +30,4 @@ export * from './funstatTokens.ts';
 export * from './admin.ts';
 export * from './vkPeople.ts';
 export * from './trackings.ts';
+export * from './pindex.ts';

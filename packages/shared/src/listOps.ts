@@ -156,8 +156,8 @@ const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' })
 function sortValue(type: string, value: string | undefined): string | null {
   if (type === 'flag') return value ? '1' : '0';
   if (!value) return null;
-  // От 0 до 6: минус в тексте при сравнении теряется.
-  if (type === LIST_PINDEX) return String(Number(value) + 3);
+  // Со сдвигом в положительные: минус в тексте при сравнении теряется. Значение — не длиннее 9 цифр.
+  if (type === LIST_PINDEX) return String(Number(value) + 1_000_000_000);
   if (isListDateType(type)) return listDate(value)?.split('.').reverse().join('') ?? `я${value}`; // i18n-ignore
   return type === LIST_TEXTLIST || type === 'text' || type === 'color' ? value : cellKey(type, value);
 }

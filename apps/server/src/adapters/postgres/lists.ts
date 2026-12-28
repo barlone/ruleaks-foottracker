@@ -231,7 +231,7 @@ export class PgLists implements DataListRepo {
       for (const { id: columnId } of pindexedListColumns(before, columns)) {
         await c.query(
           `UPDATE list_rows r
-           SET cells = CASE WHEN x.v ~ '^[+-]?[0-3]$' THEN r.cells || jsonb_build_object($2::text, regexp_replace(x.v, '^\\+|^-(?=0)', '')) ELSE r.cells - $2::text END
+           SET cells = CASE WHEN x.v ~ '^[+-]?[0-9]{1,9}$' THEN r.cells || jsonb_build_object($2::text, x.v::int::text) ELSE r.cells - $2::text END
            FROM (SELECT id, translate(btrim(cells ->> $2::text, E' \\t\\n'), '−–', '--') AS v FROM list_rows WHERE list_id = $1 AND cells ? $2::text) x
            WHERE r.id = x.id AND r.list_id = $1`,
           [id, columnId],

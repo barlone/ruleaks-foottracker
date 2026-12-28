@@ -250,6 +250,6 @@ export function toClipboardTable(lines: string[][]): string {
 
 /** Отказ: строк стало бы больше предела. */
 /** Отказ: введённое не годится для колонки PIndex. */
-export const pindexText = (): string => t('PIndex — целое число от -3 до 3 или пусто');
+export const pindexText = (): string => t('PIndex — целое число, можно со знаком, или пусто');
 
 export const rowsLimitText = (): string => t('В списке не может быть больше {n} строк', { n: LIST_MAX_ROWS.toLocaleString(locale()) });

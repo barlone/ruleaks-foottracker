@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import {
-  PINDEX_COLORS, applyListCells, dedupeListRows, listCellFill, listCellInvalid, listFillInk, listFillKey, newId, normalizeListCell, rowsForColumns, sortListRows,
+  applyListCells, dedupeListRows, listCellFill, listCellInvalid, listFillInk, listFillKey, newId, normalizeListCell, rowsForColumns, sortListRows,
   type DataList, type ListColumn, type ListRow,
 } from '@ft/shared';
 import type { Deps } from '../src/ports.ts';
@@ -19,13 +19,17 @@ const col = (id: string, type: string, p: Partial<ListColumn> = {}): ListColumn 
 const row = (id: string, cells: Record<string, string>): ListRow => ({ id, cells });
 const F = listFillKey;
 
-test('PIndex values: -3…3 or nothing, colour follows the value', () => {
-  for (const [text, value] of [['2', '2'], ['+3', '3'], ['−1', '-1'], [' -2 ', '-2'], ['-0', '0'], ['5', ''], ['текст', ''], ['12', ''], ['', '']] as const) {
+test('PIndex values: a signed whole number or nothing, colour follows the range', () => {
+  for (const [text, value] of [['2', '2'], ['+3', '3'], ['−1', '-1'], [' -2 ', '-2'], ['-0', '0'], ['5', '5'], ['−1250', '-1250'], ['+007', '7'], ['текст', ''], ['1.5', ''], ['1234567890', ''], ['', '']] as const) {
     assert.equal(normalizeListCell('pindex', text), value, text);
     assert.equal(listCellInvalid('pindex', text), !!text.trim() && !value, text);
   }
   const p = col('p', 'pindex');
-  for (const v of ['-3', '-2', '-1', '0', '1', '2', '3']) assert.equal(listCellFill(row('r', { p: v }), p), PINDEX_COLORS[v]);
+  const colors: [string, string[]][] = [
+    ['#ff0000', ['-100000', '-500']], ['#c00000', ['-499', '-100']], ['#f4b6b6', ['-99', '-1']], ['#a9bccf', ['0']],
+    ['#c0dcc0', ['1', '99']], ['#008000', ['100', '499']], ['#00ff00', ['500', '100000']],
+  ];
+  for (const [color, values] of colors) for (const v of values) assert.equal(listCellFill(row('r', { p: v }), p), color, v);
   assert.equal(listCellFill(row('r', {}), p), undefined);
   assert.equal(listFillInk('#008000'), '#ffffff');
   assert.equal(listFillInk('#00ff00'), '#000000');
@@ -44,9 +48,9 @@ test('manual fill lives next to the value; PIndex, colour marks and unknown colu
 
 test('structure change: fills go with their column, text becoming PIndex keeps what fits', () => {
   const before = [col('a', 'text'), col('b', 'text')];
-  const rows = [row('1', { a: '+2', b: 'x', [F('a')]: '#ff0000', [F('b')]: '#00ff00' }), row('2', { a: 'много', b: 'y' })];
+  const rows = [row('1', { a: '+250', b: 'x', [F('a')]: '#ff0000', [F('b')]: '#00ff00' }), row('2', { a: 'много', b: 'y' })];
   assert.deepEqual(rowsForColumns(rows, before, [col('a', 'inns'), col('b', 'text')]), rows);
-  assert.deepEqual(rowsForColumns(rows, before, [col('a', 'pindex'), col('b', 'text')]).map((r) => r.cells), [{ a: '2', b: 'x', [F('b')]: '#00ff00' }, { b: 'y' }]);
+  assert.deepEqual(rowsForColumns(rows, before, [col('a', 'pindex'), col('b', 'text')]).map((r) => r.cells), [{ a: '250', b: 'x', [F('b')]: '#00ff00' }, { b: 'y' }]);
   assert.deepEqual(rowsForColumns(rows, before, [col('b', 'text')]).map((r) => r.cells), [{ b: 'x', [F('b')]: '#00ff00' }, { b: 'y' }]);
 });
 
@@ -55,6 +59,8 @@ test('sort and dedupe', () => {
   const rows = [row('a', { p: '1' }), row('b', { p: '-3' }), row('c', {}), row('d', { p: '-1' }), row('e', { p: '0' })];
   assert.deepEqual(sortListRows(rows, columns, { keys: [{ columnId: 'p', desc: false }] }), ['b', 'd', 'e', 'a', 'c']);
   assert.deepEqual(sortListRows(rows, columns, { keys: [{ columnId: 'p', desc: true }] }), ['a', 'e', 'd', 'b', 'c']);
+  const wide = ['-1000', '20', '-3', '1000', '3', '-20'].map((p) => row(p, { p }));
+  assert.deepEqual(sortListRows(wide, columns, { keys: [{ columnId: 'p', desc: false }] }), ['-1000', '-20', '-3', '3', '20', '1000']);
   const r = dedupeListRows([row('1', { k: 'x' }), row('2', { k: 'x', p: '-2', [F('k')]: '#ffff00' }), row('3', { k: 'x', p: '2' })], columns, { columnId: 'k', others: { p: { do: 'join', sep: ', ' } } });
   assert.deepEqual(r.rows.map((x) => x.cells), [{ k: 'x', p: '-2', [F('k')]: '#ffff00' }]);
 });

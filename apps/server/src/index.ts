@@ -22,6 +22,7 @@ import { stopWaczVerify } from './archive/verify.ts';
 import { stopWaczPdf } from './archive/waczPdf.ts';
 import { startPlayerServer } from './player-server.ts';
 import { listSearchSteps } from './search/listSearch.ts';
+import { pindexOnSite, pindexSteps } from './search/pindex.ts';
 import { stepTaskHandler } from './tasks/steps.ts';
 import { startTasks, stopTasks } from './tasks/runner.ts';
 import { startTrackingWatch, stopTrackingWatch } from './trackings/watch.ts';
@@ -108,8 +109,10 @@ registerArchiveFiles(app, deps);
 if (deps.siteArchive && appConfig.siteArchive.playerUrl) registerWaczRoute(app, deps);
 // Длительные задания: исполнитель подхватывает и незавершённые задания прошлого запуска.
 startActivity(deps.activity, (m) => app.log.warn(m));
-const steps = [listSearchSteps(deps)];
-startTasks(deps, steps.map(stepTaskHandler), (m) => app.log.info(m));
+const listSearch = listSearchSteps(deps);
+// pindex исполняют только воркеры; сервер сайта лишь завершает оставшееся без воркера (search/pindex.ts).
+const steps = [listSearch, pindexSteps(deps)];
+startTasks(deps, [stepTaskHandler(listSearch), pindexOnSite], (m) => app.log.info(m));
 // Новое в «Отслеживаниях» — раз в полчаса, с уведомлением через бота-компаньона.
 startTrackingWatch(deps, config.siteUrl, (m) => app.log.info(m));
 // Те же задания для внешних воркеров ([config] workers): на публичном адресе (transport = https) или только на

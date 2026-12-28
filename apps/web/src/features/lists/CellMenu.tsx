@@ -6,7 +6,7 @@ import type { LucideIcon } from 'lucide-react';
 export interface CellMenuItem {
   label: string;
   icon: LucideIcon;
-  /** Подсказка справа — сочетание клавиш. */
+  /** Подсказка справа — сочетание клавиш или почему пункт недоступен. */
   hint?: string;
   disabled?: boolean;
   onSelect: () => void;
@@ -43,9 +43,9 @@ export function CellMenu({ x, y, items, extra, onClose, onReturnFocus }: {
           }}
           className="z-[80] min-w-44 rounded-lg border border-line bg-panel p-1 shadow-glow-sm"
         >
-          {items.map(({ label, icon: Icon, hint, disabled, onSelect }) => (
+          {items.map(({ label, icon: Icon, hint, disabled, onSelect }, i) => (
             <DM.Item
-              key={label}
+              key={`${i}:${label}`}
               disabled={disabled}
               onSelect={onSelect}
               className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-mint/10 data-[disabled]:cursor-default data-[disabled]:opacity-40"

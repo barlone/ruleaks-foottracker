@@ -7,7 +7,7 @@ import { FIELD_TO_KIND, normalizeQuery, type SearchKindId } from './search.ts';
 // Списки («пакетные операции»): именованная таблица из одной или нескольких колонок. У колонки — тип: атрибут
 // (те же ключи, что у атрибутов досье, — ATTR_TYPES) или вспомогательный: текст без типа, текстовый список, флаг,
 // цветовая метка, PIndex. Значение ячейки — всегда строка: у флага '1' / '', у цветовой метки '#rrggbb' / '', у
-// текстового списка — его элементы через «; », у PIndex — число от -3 до 3. Заливка ячейки цветом хранится рядом со
+// текстового списка — его элементы через «; », у PIndex — целое число со знаком. Заливка ячейки цветом хранится рядом со
 // значением, в той же строке, под ключом listFillKey(id колонки).
 
 /** Вспомогательные типы колонок (не атрибуты). */
@@ -189,15 +189,24 @@ export function listSearchVariants(columns: readonly Pick<ListColumn, 'id' | 'ty
 
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
-/** Тип колонки PIndex: число от -3 до 3 или ничего; ячейка сама заливается цветом значения. */
+/** Тип колонки PIndex (пользователя, а не отдельного текста): целое со знаком или ничего; ячейка сама заливается цветом значения. */
 export const LIST_PINDEX = 'pindex';
 
-/** Цвета значений PIndex. */
-export const PINDEX_COLORS: Readonly<Record<string, string>> = {
-  '-3': '#ff0000', '-2': '#ff8080', '-1': '#ffbfff', 0: '#a6caf0', 1: '#c0dcc0', 2: '#008000', 3: '#00ff00',
-};
+/** Цвет значения PIndex: чем дальше от нуля, тем ярче; красные — отрицательные, зелёные — положительные. */
+export function pindexColor(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n)) return undefined;
+  if (n <= -500) return '#ff0000';
+  if (n <= -100) return '#c00000';
+  if (n < 0) return '#f4b6b6';
+  if (n === 0) return '#a9bccf';
+  if (n < 100) return '#c0dcc0';
+  if (n < 500) return '#008000';
+  return '#00ff00';
+}
 
-/** Палитра ручной заливки: цвета PIndex и несколько других. */
+/** Палитра ручной заливки. */
 export const LIST_FILL_COLORS = ['#ff0000', '#ff8080', '#ffbfff', '#a6caf0', '#c0dcc0', '#008000', '#00ff00', '#ffff00', '#ffff80', '#00ffff', '#a78bfa', '#94a3b8'] as const;
 
 const FILL_PREFIX = 'fill:';
@@ -217,7 +226,7 @@ export function listCellType(columns: readonly Pick<ListColumn, 'id' | 'type'>[]
 
 /** Каким цветом показать ячейку; undefined — без заливки. */
 export const listCellFill = (row: Pick<ListRow, 'cells'>, column: Pick<ListColumn, 'id' | 'type'>): string | undefined =>
-  column.type === LIST_PINDEX ? PINDEX_COLORS[row.cells[column.id] ?? ''] : listFillable(column.type) ? row.cells[listFillKey(column.id)] : undefined;
+  column.type === LIST_PINDEX ? pindexColor(row.cells[column.id]) : listFillable(column.type) ? row.cells[listFillKey(column.id)] : undefined;
 
 /** Цвет текста, читаемый на заливке (контраст по WCAG). */
 export function listFillInk(fill: string): '#000000' | '#ffffff' {
@@ -228,10 +237,10 @@ export function listFillInk(fill: string): '#000000' | '#ffffff' {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff';
 }
 
-/** «+2», «−1» (с настоящим минусом) → «2», «-1»; не PIndex — ''. */
+/** «+20», «−1» (с настоящим минусом), «007» → «20», «-1», «7»; не целое (или длиннее 9 цифр) — ''. То же правило — в SQL saveColumns (adapters/postgres/lists.ts). */
 function pindexValue(text: string): string {
   const v = text.trim().replace(/[−–]/g, '-');
-  return /^[+-]?[0-3]$/.test(v) ? v.replace(/^\+|^-(?=0)/, '') : '';
+  return /^[+-]?\d{1,9}$/.test(v) ? String(Number(v)) : '';
 }
 
 /** Текст есть, но для колонки этого типа он не годится (сейчас — только PIndex): записался бы как пустой. */
@@ -347,7 +356,7 @@ export function droppedListKeys(before: readonly ListColumn[], after: readonly L
 }
 
 /**
- * Строки после смены структуры: стираются droppedListKeys, а в колонках, ставших PIndex, — значения не от -3 до 3.
+ * Строки после смены структуры: стираются droppedListKeys, а в колонках, ставших PIndex, — всё, кроме целых чисел.
  * Смена между текстом и типами атрибутов значения не трогает.
  */
 export function rowsForColumns(rows: readonly ListRow[], before: readonly ListColumn[], after: readonly ListColumn[]): ListRow[] {

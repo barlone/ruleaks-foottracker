@@ -129,6 +129,13 @@ const en: Record<string, string> = {
   'Поиск по атрибуту': 'Search by attribute',
   'в список «{title}»': 'to the list “{title}”',
   'в список': 'to the list',
+  // Заливка ячеек и PIndex
+  'Залить цветом': 'Fill with colour',
+  'Без заливки': 'No fill',
+  'PIndex — целое число от -3 до 3 или пусто': 'PIndex is a whole number from -3 to 3, or empty',
+  'Не подходящие для PIndex значения пропущены.': 'Values that do not fit PIndex were skipped.',
+  'Переносить заливку ячеек': 'Keep cell fills',
+  '{n} значение не подходит для PIndex (от -3 до 3) и не будет импортировано|{n} значения не подходят для PIndex (от -3 до 3) и не будут импортированы|{n} значений не подходят для PIndex (от -3 до 3) и не будут импортированы': '{n} value does not fit PIndex (-3 to 3) and will not be imported|{n} values do not fit PIndex (-3 to 3) and will not be imported',
   // StructureTemplates.tsx
   'Шаблон структуры сохранён: «{title}»': 'Structure template saved: “{title}”',
   'Запомнить названия и типы колонок, без данных': 'Remember the column titles and types, without data',

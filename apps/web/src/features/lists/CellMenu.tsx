@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import * as DM from '@radix-ui/react-dropdown-menu';
+import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
 export interface CellMenuItem {
@@ -15,10 +16,12 @@ export interface CellMenuItem {
  * Контекстное меню ячейки в точке щелчка. Обычное выпадающее меню Radix с невидимой точкой вместо кнопки: клавиатура,
  * Esc, щелчок мимо и край экрана — его. Точка лежит в body: fixed внутри предка с transform считается не от окна.
  */
-export function CellMenu({ x, y, items, onClose, onReturnFocus }: {
+export function CellMenu({ x, y, items, extra, onClose, onReturnFocus }: {
   x: number;
   y: number;
   items: CellMenuItem[];
+  /** Под пунктами, за чертой (палитра заливки). */
+  extra?: ReactNode;
   onClose: () => void;
   /** Меню закрылось, а фокус никуда не ушёл — вернуть его таблице. */
   onReturnFocus: () => void;
@@ -52,6 +55,8 @@ export function CellMenu({ x, y, items, onClose, onReturnFocus }: {
               {hint && <span className="pl-4 font-mono text-[11px] text-mute">{hint}</span>}
             </DM.Item>
           ))}
+          {extra && <DM.Separator className="my-1 h-px bg-line-soft" />}
+          {extra}
         </DM.Content>
       </DM.Portal>
     </DM.Root>

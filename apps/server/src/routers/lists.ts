@@ -27,7 +27,7 @@ function present(ctx: Ctx, l: DataList) {
   return { ...l, shares: role === 'owner' ? l.shares : [], publicToken: role === 'owner' ? l.publicToken : null, role };
 }
 
-/** Значения для «неизменяемых» колонок: правка со страницы, открытой до того, как колонку сделали неизменяемой. */
+/** Значения для «неизменяемых» колонок (заливка — не значение, она разрешена): правка со страницы, открытой до того, как колонку сделали неизменяемой. */
 function refuseLocked(l: DataListHead, columnIds: Iterable<string>) {
   const locked = new Set(l.columns.filter((c) => c.locked).map((c) => c.id));
   if (!locked.size) return;

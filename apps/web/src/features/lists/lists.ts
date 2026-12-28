@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { LIST_MAX_ROWS, applyListCells, listColumnTypeLabel, type LeakField, type ListCellEdit, type ListColumn, type ListRow } from '@ft/shared';
+import { LIST_MAX_ROWS, LIST_PINDEX, applyListCells, listColumnTypeLabel, type LeakField, type ListCellEdit, type ListColumn, type ListRow } from '@ft/shared';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
 import { toast } from '../../lib/toast.ts';
@@ -67,7 +67,7 @@ const clampWidth = (px: number) => Math.round(Math.min(COLUMN_MAX_W, Math.max(CO
  * должно помещаться, если оно не слишком длинное.
  */
 export function columnWidth(c: Pick<ListColumn, 'type' | 'title'>): number {
-  if (c.type === 'flag' || c.type === 'color') return 104;
+  if (c.type === 'flag' || c.type === 'color' || c.type === LIST_PINDEX) return 104;
   const typed = c.type === 'text' || c.type === 'textlist' ? TYPE_WIDTHS[guessListField(c.title)] ?? 240 : TYPE_WIDTHS[c.type] ?? 176;
   const title = Math.min(260, columnTitle(c).length * 8.5 + 48);
   return clampWidth(Math.max(typed, title));
@@ -249,4 +249,7 @@ export function toClipboardTable(lines: string[][]): string {
 }
 
 /** Отказ: строк стало бы больше предела. */
+/** Отказ: введённое не годится для колонки PIndex. */
+export const pindexText = (): string => t('PIndex — целое число от -3 до 3 или пусто');
+
 export const rowsLimitText = (): string => t('В списке не может быть больше {n} строк', { n: LIST_MAX_ROWS.toLocaleString(locale()) });

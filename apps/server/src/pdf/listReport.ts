@@ -1,5 +1,5 @@
 import type { Content } from 'pdfmake/interfaces';
-import { LIST_TEXTLIST, attrDisplayValue, listColumnTitle, listPdfRows, textListItems, type DataList, type ListColumn, type PdfRequest } from '@ft/shared';
+import { LIST_TEXTLIST, attrDisplayValue, listCellFill, listFillInk, listColumnTitle, listPdfRows, textListItems, type DataList, type ListColumn, type ListRow, type PdfRequest } from '@ft/shared';
 import { breather } from '../breathe.ts';
 import type { Deps } from '../ports.ts';
 import { PAGE_WIDTH, rowsFit } from './fit.ts';
@@ -18,6 +18,13 @@ const NUMBER_WIDTH = 26;
 const MARK_WIDTH = 44;
 /** Поля между соседними колонками у lightHorizontalLines (8 + 8). */
 const CELL_GAP = 16;
+
+/** Ячейка с заливкой (ручной или по значению PIndex). */
+function filledCell(c: ListColumn, row: ListRow): Content {
+  const fill = listCellFill(row, c);
+  const content = cellOf(c, row.cells[c.id]);
+  return fill ? ({ ...(content as object), fillColor: fill, color: listFillInk(fill) } as Content) : content;
+}
 
 function cellOf(c: ListColumn, v: string | undefined): Content {
   if (!v) return { text: '' };
@@ -44,7 +51,7 @@ export async function listPdf(deps: Deps, list: DataList, req: PdfRequest) {
     const cells: Content[][] = [];
     for (const [n, row] of rows.entries()) {
       if (n % 200 === 0) await breathe();
-      cells.push([{ text: String(n + 1), color: '#888' }, ...columns.map((c) => cellOf(c, row.cells[c.id]))]);
+      cells.push([{ text: String(n + 1), color: '#888' }, ...columns.map((c) => filledCell(c, row))]);
     }
     // Ширина числом, а не '*': звёздочку pdfmake растягивает под самое длинное слово (почту, ссылку), и таблица уходит
     // за край листа; в колонке заданной ширины такое слово переносится.
@@ -67,7 +74,7 @@ export async function listPdf(deps: Deps, list: DataList, req: PdfRequest) {
   } else {
     for (const [n, row] of rows.entries()) {
       if (n % 200 === 0) await breathe();
-      const pairs = columns.flatMap((c, i) => (row.cells[c.id] ? [[{ text: titles[i]!, color: '#777', fontSize: 7.5 } as Content, cellOf(c, row.cells[c.id])]] : []));
+      const pairs = columns.flatMap((c, i) => (row.cells[c.id] ? [[{ text: titles[i]!, color: '#777', fontSize: 7.5 } as Content, filledCell(c, row)]] : []));
       body.push({ text: `№ ${n + 1}`, bold: true, fontSize: 8.5, margin: [0, 8, 0, 1] });
       // Пустую таблицу pdfmake не рисует (падает).
       if (pairs.length) body.push({ table: { widths: [130, '*'], body: pairs }, layout: 'ftPairs', fontSize: 8.5 });

@@ -1,4 +1,4 @@
-import { isUuid, normalizeListCell, retypedListColumns, type DataList, type DataListSummary, type ListCellEdit, type ListColumn, type ListRow, type Share, type Tag } from '@ft/shared';
+import { isUuid, normalizeListCell, droppedListKeys, listFillKey, listFillable, pindexedListColumns, type DataList, type DataListSummary, type ListCellEdit, type ListColumn, type ListRow, type Share, type Tag } from '@ft/shared';
 import { VersionConflict, type DataListHead, type DataListPatch, type DataListRepo, type DataListRewrite, type DataListStamp, type ListFilter, type Scope } from '../../ports.ts';
 import { json, likePattern, mustUuid, newObjectId, notFound, replaceTags, tagsFilterSql, tagsJsonSql, tx, type Db, type Q, type Tx, findPublicId, setVisibilitySql } from './db.ts';
 
@@ -76,15 +76,17 @@ async function bump(c: Tx, id: string): Promise<DataListStamp> {
 /** Ячейки в виде, в каком они хранятся: только колонки списка, значения приведены к типу, пустых нет. */
 function storedCells(cells: Record<string, string>, types: ReadonlyMap<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [columnId, value] of Object.entries(cells)) {
-    const type = types.get(columnId);
+  for (const [key, value] of Object.entries(cells)) {
+    const type = types.get(key);
     const v = type === undefined ? '' : normalizeListCell(type, value);
-    if (v) out[columnId] = v;
+    if (v) out[key] = v;
   }
   return out;
 }
 
-const columnTypes = (columns: readonly ListColumn[]) => new Map(columns.map((c) => [c.id, c.type]));
+/** Ключ строки (значение или заливка колонки) → тип, как listCellType; словарём — строк бывает сто тысяч. */
+const columnTypes = (columns: readonly ListColumn[]) =>
+  new Map(columns.flatMap((c) => [[c.id, c.type], ...(listFillable(c.type) ? [[listFillKey(c.id), 'color']] : [])] as [string, string][]));
 
 /**
  * Позиции для n новых строк перед строкой с номером at (нет или за концом — после последней): между соседями,
@@ -223,10 +225,18 @@ export class PgLists implements DataListRepo {
     await tx(this.db, async (c) => {
       const before = (await lock(c, id, version)).columns;
       await c.query(`UPDATE lists SET columns = $2::jsonb WHERE id = $1`, [id, json(columns)]);
-      // Значения удалённых колонок и колонок, сменивших тип на флаг / метку или с них, стираются (как rowsForColumns).
-      const kept = new Set(columns.map((x) => x.id));
-      const drop = [...before.filter((x) => !kept.has(x.id)), ...retypedListColumns(before, columns)].map((x) => x.id);
+      // Как rowsForColumns: ненужные ключи стираются, в колонках, ставших PIndex, остаются только его значения.
+      const drop = droppedListKeys(before, columns);
       if (drop.length) await c.query(`UPDATE list_rows SET cells = cells - $2::text[] WHERE list_id = $1 AND cells ?| $2::text[]`, [id, drop]);
+      for (const { id: columnId } of pindexedListColumns(before, columns)) {
+        await c.query(
+          `UPDATE list_rows r
+           SET cells = CASE WHEN x.v ~ '^[+-]?[0-3]$' THEN r.cells || jsonb_build_object($2::text, regexp_replace(x.v, '^\\+|^-(?=0)', '')) ELSE r.cells - $2::text END
+           FROM (SELECT id, translate(btrim(cells ->> $2::text, E' \\t\\n'), '−–', '--') AS v FROM list_rows WHERE list_id = $1 AND cells ? $2::text) x
+           WHERE r.id = x.id AND r.list_id = $1`,
+          [id, columnId],
+        );
+      }
       await bump(c, id);
     });
     return this.reload(id);

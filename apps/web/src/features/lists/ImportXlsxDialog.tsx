@@ -40,6 +40,8 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
   /** null — как угадано по первой строке листа. */
   const [header, setHeader] = useState<boolean | null>(null);
   /** null — сопоставление по умолчанию (по заголовкам). */
+  /** Переносить заливку ячеек. */
+  const [withFills, setWithFills] = useState(true);
   const [chosen, setChosen] = useState<ImportTarget[] | null>(null);
 
   /** Файл CSV и как его читать; null — книга Excel. */
@@ -59,7 +61,7 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
   // В неизменяемые колонки импорт не пишет.
   const open = useMemo(() => listOpenColumns(list.columns), [list.columns]);
   const targets = useMemo(() => chosen ?? defaultTargets(cols, open), [chosen, cols, open]);
-  const plan = useMemo(() => (sheet ? planImport(sheet, hasHeader, cols, targets, open) : null), [sheet, hasHeader, cols, targets, open]);
+  const plan = useMemo(() => (sheet ? planImport(sheet, hasHeader, cols, targets, open, withFills) : null), [sheet, hasHeader, cols, targets, open, withFills]);
 
   const onFile = async (file: File | undefined) => {
     setSheets(null);
@@ -278,6 +280,21 @@ export function ImportXlsxDialog({ list, onClose, onDone }: { list: ListData; on
               })}
             </div>
 
+            {plan.filled > 0 && (
+              <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={withFills}
+                  onChange={(e) => {
+                    setWithFills(e.target.checked);
+                    setMapping((n) => n + 1);
+                  }}
+                  className="accent-[var(--color-mint)]"
+                />
+                {t('Переносить заливку ячеек')} <span className="font-mono text-xs text-mute">{plan.filled}</span>
+              </label>
+            )}
+            {plan.invalid > 0 && <WarnNote>{tn(plan.invalid, '{n} значение не подходит для PIndex (от -3 до 3) и не будет импортировано|{n} значения не подходят для PIndex (от -3 до 3) и не будут импортированы|{n} значений не подходят для PIndex (от -3 до 3) и не будут импортированы')}</WarnNote>}
             {plan.clashes.length > 0 && <WarnNote>{t('В одну колонку списка назначено несколько колонок файла — оставьте одну')}</WarnNote>}
             {tooManyRows && <WarnNote>{rowsLimitText()}</WarnNote>}
             {tooManyColumns && <WarnNote>{t('В списке не может быть больше {n} колонок', { n: LIST_MAX_COLUMNS })}</WarnNote>}

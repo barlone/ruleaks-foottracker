@@ -964,11 +964,13 @@ service worker only on a registered preview origin — attach the player port as
 
 «Списки» (sidebar hint «пакетные операции», `/lists`, `/lists/$id?tab=structure|data`): named tables of typed columns
 for batch work. `@ft/shared` `lists.ts` holds the schemas and the cell rules: a column type is an `ATTR_TYPES` key or
-an auxiliary one (`LIST_AUX_TYPES`: `text`, `textlist`, `flag`, `color`); a cell is always a string (a `textlist` cell
+an auxiliary one (`LIST_AUX_TYPES`: `text`, `textlist`, `flag`, `color`, `pindex` — «PIndex», -3…3 or empty, the cell colour follows the value: `PINDEX_COLORS`); a cell is always a string (a `textlist` cell
 is its unique items joined with `; ` — `textListItems` / `joinTextList`, a `;` inside an item becomes `,`; the grid
 shows one item per line, so row heights vary and `DataTab` windows rows by prefix sums; `'1'` for a flag, `#rrggbb`
 for a colour mark, empty ones are not stored — `normalizeListCell`, `applyListCells`, `rowsForColumns`,
-`parseClipboardTable`). Access is like dossiers (`private | shared | public`), tags from the users' dictionaries.
+`parseClipboardTable`). A cell's manual fill is one more entry of the row's `cells` under `listFillKey(<column id>)` = `fill:<id>` (no migration; written by the same `setCells`,
+allowed in a `locked` column, impossible for `color` / `pindex` — `listFillable`), so code walking over `cells` must expect such keys (`listCellType`); what to show —
+`listCellFill`, text colour on it — `listFillInk` (grid, PDF, Excel). Test: `tests/list-fill.test.ts`. Access is like dossiers (`private | shared | public`), tags from the users' dictionaries.
 `routers/lists.ts`: properties and structure are versioned (`update`, `saveColumns`), row edits are not
 (`addRows` / `setCells` / `removeRows` answer only `{ version, updatedAt }` and do not raise the version — a running
 list search writes rows for hours and must not turn a tag or title edit into `VERSION_CONFLICT`; rights are checked on

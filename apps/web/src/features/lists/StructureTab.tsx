@@ -4,7 +4,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities';
 import clsx from 'clsx';
 import { ArrowRight, GripVertical, Lock, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_COLUMNS, newId, retypedListColumns, rowsForColumns, type ListColumn } from '@ft/shared';
+import { ATTR_TYPES, LIST_AUX_TYPES, LIST_MAX_COLUMNS, newId, rowsForColumns, type ListColumn } from '@ft/shared';
 import { Button, Empty, Input, WarnNote } from '../../components/ui.tsx';
 import { trpc } from '../../lib/trpc.ts';
 import { errorText } from '../../lib/errors.ts';
@@ -63,16 +63,19 @@ export function StructureTab({ list, editable, draft: saved, onDraft, onOpenData
   };
 
   /** Сколько строк заполнено в каждой колонке. */
-  const filled = useMemo(() => {
-    const n = new Map<string, number>();
-    for (const r of list.rows) for (const id of Object.keys(r.cells)) n.set(id, (n.get(id) ?? 0) + 1);
-    return n;
-  }, [list.rows]);
+  const filled = useMemo(() => countFilled(list.rows), [list.rows]);
 
-  // Что сотрётся при сохранении: значения удалённых колонок и колонок, сменивших тип на флаг / метку или с них.
-  const lost = draft
-    ? [...list.columns.filter((c) => !draft.some((x) => x.id === c.id)), ...retypedListColumns(list.columns, draft)].filter((c) => filled.get(c.id))
-    : [];
+  // Что сотрётся при сохранении: значения удалённых колонок, колонок, сменивших тип на флаг / метку или с них, и не
+  // подходящие колонкам, ставшим PIndex. Названия на это не влияют — на каждую букву строки не пересчитываются.
+  const shape = draft ? JSON.stringify(draft.map((c) => [c.id, c.type])) : '';
+  const lost = useMemo(() => {
+    if (!draft) return [];
+    const left = countFilled(rowsForColumns(list.rows, list.columns, draft));
+    return list.columns.flatMap((c) => {
+      const n = (filled.get(c.id) ?? 0) - (left.get(c.id) ?? 0);
+      return n > 0 ? [{ column: c, n }] : [];
+    });
+  }, [shape, list.rows, list.columns, filled]);
 
   const change = (id: string, patch: Partial<ListColumn>) => setDraft(columns.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   const add = () => {
@@ -130,7 +133,7 @@ export function StructureTab({ list, editable, draft: saved, onDraft, onOpenData
 
         {lost.length > 0 && (
           <WarnNote>
-            {t('При сохранении будут стёрты значения колонок: {names}', { names: lost.map((c) => `«${columnTitle(c)}» (${filled.get(c.id)})`).join(', ') })}
+            {t('При сохранении будут стёрты значения колонок: {names}', { names: lost.map(({ column, n }) => `«${columnTitle(column)}» (${n})`).join(', ') })}
           </WarnNote>
         )}
 
@@ -160,6 +163,13 @@ export function StructureTab({ list, editable, draft: saved, onDraft, onOpenData
       </div>
     </div>
   );
+}
+
+/** Ключ строки (id колонки) → сколько строк с ним. */
+function countFilled(rows: ListData['rows']): Map<string, number> {
+  const n = new Map<string, number>();
+  for (const r of rows) for (const id of Object.keys(r.cells)) n.set(id, (n.get(id) ?? 0) + 1);
+  return n;
 }
 
 function ColumnRow({

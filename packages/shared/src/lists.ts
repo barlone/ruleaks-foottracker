@@ -6,8 +6,9 @@ import { FIELD_TO_KIND, normalizeQuery, type SearchKindId } from './search.ts';
 
 // Списки («пакетные операции»): именованная таблица из одной или нескольких колонок. У колонки — тип: атрибут
 // (те же ключи, что у атрибутов досье, — ATTR_TYPES) или вспомогательный: текст без типа, текстовый список, флаг,
-// цветовая метка. Значение ячейки — всегда строка: у флага '1' / '', у цветовой метки '#rrggbb' / '', у текстового
-// списка — его элементы через «; ».
+// цветовая метка, PIndex. Значение ячейки — всегда строка: у флага '1' / '', у цветовой метки '#rrggbb' / '', у
+// текстового списка — его элементы через «; », у PIndex — число от -3 до 3. Заливка ячейки цветом хранится рядом со
+// значением, в той же строке, под ключом listFillKey(id колонки).
 
 /** Вспомогательные типы колонок (не атрибуты). */
 export const LIST_AUX_TYPES = [
@@ -15,6 +16,7 @@ export const LIST_AUX_TYPES = [
   { key: 'textlist', label: 'Текстовый список' },
   { key: 'flag', label: 'Флаг' },
   { key: 'color', label: 'Цветовая метка' },
+  { key: 'pindex', label: 'PIndex' },
 ] as const;
 
 export type ListAuxType = (typeof LIST_AUX_TYPES)[number]['key'];
@@ -45,7 +47,7 @@ export const ListColumn = z.object({
 
 export const ListRow = z.object({
   id: Id,
-  /** id колонки → значение; пустые значения не хранятся. */
+  /** id колонки → значение, listFillKey(id) → цвет заливки; пустые значения не хранятся. */
   cells: z.record(Id, z.string().max(LIST_MAX_CELL)),
 });
 
@@ -77,7 +79,7 @@ export type ListRow = z.infer<typeof ListRow>;
 export type DataList = z.infer<typeof DataList>;
 export type DataListSummary = z.infer<typeof DataListSummary>;
 
-/** Правка одной ячейки. */
+/** Правка одной ячейки; columnId = listFillKey(id колонки) — её заливки. */
 export const ListCellEdit = z.object({ rowId: Id, columnId: Id, value: z.string().max(LIST_MAX_CELL) });
 export type ListCellEdit = z.infer<typeof ListCellEdit>;
 
@@ -187,6 +189,54 @@ export function listSearchVariants(columns: readonly Pick<ListColumn, 'id' | 'ty
 
 const COLOR_RE = /^#[0-9a-f]{6}$/i;
 
+/** Тип колонки PIndex: число от -3 до 3 или ничего; ячейка сама заливается цветом значения. */
+export const LIST_PINDEX = 'pindex';
+
+/** Цвета значений PIndex. */
+export const PINDEX_COLORS: Readonly<Record<string, string>> = {
+  '-3': '#ff0000', '-2': '#ff8080', '-1': '#ffbfff', 0: '#a6caf0', 1: '#c0dcc0', 2: '#008000', 3: '#00ff00',
+};
+
+/** Палитра ручной заливки: цвета PIndex и несколько других. */
+export const LIST_FILL_COLORS = ['#ff0000', '#ff8080', '#ffbfff', '#a6caf0', '#c0dcc0', '#008000', '#00ff00', '#ffff00', '#ffff80', '#00ffff', '#a78bfa', '#94a3b8'] as const;
+
+const FILL_PREFIX = 'fill:';
+
+/** Ключ, под которым в строке лежит цвет заливки ячейки этой колонки. */
+export const listFillKey = (columnId: string): string => FILL_PREFIX + columnId;
+
+/** Можно ли залить ячейку вручную: у метки цвет — само значение, у PIndex он следует из значения. */
+export const listFillable = (type: string): boolean => type !== 'color' && type !== LIST_PINDEX;
+
+/** Тип значения под этим ключом строки: у id колонки — её тип, у заливки — цвет; undefined — такому ключу не место. */
+export function listCellType(columns: readonly Pick<ListColumn, 'id' | 'type'>[], key: string): string | undefined {
+  if (!key.startsWith(FILL_PREFIX)) return columns.find((c) => c.id === key)?.type;
+  const column = columns.find((c) => listFillKey(c.id) === key);
+  return column && listFillable(column.type) ? 'color' : undefined;
+}
+
+/** Каким цветом показать ячейку; undefined — без заливки. */
+export const listCellFill = (row: Pick<ListRow, 'cells'>, column: Pick<ListColumn, 'id' | 'type'>): string | undefined =>
+  column.type === LIST_PINDEX ? PINDEX_COLORS[row.cells[column.id] ?? ''] : listFillable(column.type) ? row.cells[listFillKey(column.id)] : undefined;
+
+/** Цвет текста, читаемый на заливке (контраст по WCAG). */
+export function listFillInk(fill: string): '#000000' | '#ffffff' {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const v = parseInt(fill.slice(i, i + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff';
+}
+
+/** «+2», «−1» (с настоящим минусом) → «2», «-1»; не PIndex — ''. */
+function pindexValue(text: string): string {
+  const v = text.trim().replace(/[−–]/g, '-');
+  return /^[+-]?[0-3]$/.test(v) ? v.replace(/^\+|^-(?=0)/, '') : '';
+}
+
+/** Текст есть, но для колонки этого типа он не годится (сейчас — только PIndex): записался бы как пустой. */
+export const listCellInvalid = (type: string, text: string): boolean => type === LIST_PINDEX && !!text.trim() && !pindexValue(text);
+
 /** Тип колонки «Текстовый список»: несколько уникальных текстовых значений в одной ячейке. */
 export const LIST_TEXTLIST = 'textlist';
 
@@ -232,6 +282,7 @@ export function joinTextList(items: readonly string[]): string {
 export function normalizeListCell(type: string, value: string): string {
   if (type === 'flag') return value === '1' ? '1' : '';
   if (type === 'color') return COLOR_RE.test(value) ? value.toLowerCase() : '';
+  if (type === LIST_PINDEX) return pindexValue(value);
   const text = value.replace(/\r\n?/g, '\n');
   if (type === LIST_TEXTLIST) return joinTextList(textListItems(text).map((v) => v.slice(0, LIST_MAX_CELL)));
   return text.trim().slice(0, LIST_MAX_CELL);
@@ -240,7 +291,7 @@ export function normalizeListCell(type: string, value: string): string {
 /** Не помещается ли значение в ячейку целиком: normalizeListCell отбросит часть текста. */
 export function listCellCut(type: string, value: string): boolean {
   // «;» и перевод строки между элементами списка превращаются в «; » — длиннее не больше чем вдвое.
-  if (type === 'flag' || type === 'color' || value.length * 2 <= LIST_MAX_CELL) return false;
+  if (type === 'flag' || type === 'color' || type === LIST_PINDEX || value.length * 2 <= LIST_MAX_CELL) return false;
   const text = value.replace(/\r\n?/g, '\n');
   return (type === LIST_TEXTLIST ? textListItems(text).join('; ') : text.trim()).length > LIST_MAX_CELL;
 }
@@ -258,11 +309,11 @@ export function parseListCell(type: string, text: string): string {
 export function applyListCells(row: ListRow, edits: readonly { columnId: string; value: string }[], columns: readonly ListColumn[]): ListRow {
   const cells = { ...row.cells };
   for (const e of edits) {
-    const col = columns.find((c) => c.id === e.columnId);
-    if (!col) continue;
-    const v = normalizeListCell(col.type, e.value);
-    if (v) cells[col.id] = v;
-    else delete cells[col.id];
+    const type = listCellType(columns, e.columnId);
+    if (type === undefined) continue;
+    const v = normalizeListCell(type, e.value);
+    if (v) cells[e.columnId] = v;
+    else delete cells[e.columnId];
   }
   return { ...row, cells };
 }
@@ -276,15 +327,37 @@ export function retypedListColumns(before: readonly ListColumn[], after: readonl
   return after.filter((c) => was.has(c.id) && was.get(c.id) !== c.type && (isMarkType(c.type) || isMarkType(was.get(c.id)!)));
 }
 
+/** Колонки, ставшие PIndex из текста или атрибута: подходящие значения остаются, прочие стираются. */
+export function pindexedListColumns(before: readonly ListColumn[], after: readonly ListColumn[]): ListColumn[] {
+  const was = new Map(before.map((c) => [c.id, c.type]));
+  return after.filter((c) => c.type === LIST_PINDEX && was.has(c.id) && was.get(c.id) !== LIST_PINDEX && !isMarkType(was.get(c.id)!));
+}
+
 /**
- * Строки после смены структуры: значения удалённых колонок убираются, значения колонок, сменивших тип на флаг /
- * метку или с них, сбрасываются. Смена между текстом и типами атрибутов значения не трогает.
+ * Ключи строк, которые при такой смене структуры стираются целиком: значения и заливка удалённых колонок, значения
+ * колонок, сменивших тип на флаг / метку или с них, и заливка колонок, у которых её больше не бывает.
+ */
+export function droppedListKeys(before: readonly ListColumn[], after: readonly ListColumn[]): string[] {
+  const kept = new Set(after.map((c) => c.id));
+  return [
+    ...before.filter((c) => !kept.has(c.id)).flatMap((c) => [c.id, listFillKey(c.id)]),
+    ...retypedListColumns(before, after).map((c) => c.id),
+    ...after.filter((c) => !listFillable(c.type) && before.some((b) => b.id === c.id && listFillable(b.type))).map((c) => listFillKey(c.id)),
+  ];
+}
+
+/**
+ * Строки после смены структуры: стираются droppedListKeys, а в колонках, ставших PIndex, — значения не от -3 до 3.
+ * Смена между текстом и типами атрибутов значения не трогает.
  */
 export function rowsForColumns(rows: readonly ListRow[], before: readonly ListColumn[], after: readonly ListColumn[]): ListRow[] {
-  const reset = new Set(retypedListColumns(before, after).map((c) => c.id));
-  const kept = new Set(after.map((c) => c.id));
-  if (!reset.size && before.every((c) => kept.has(c.id))) return [...rows];
-  return rows.map((r) => ({ ...r, cells: Object.fromEntries(Object.entries(r.cells).filter(([id]) => kept.has(id) && !reset.has(id))) }));
+  const dropped = new Set(droppedListKeys(before, after));
+  const pindexed = new Set(pindexedListColumns(before, after).map((c) => c.id));
+  if (!dropped.size && !pindexed.size) return [...rows];
+  return rows.map((r) => ({
+    ...r,
+    cells: Object.fromEntries(Object.entries(r.cells).map(([key, v]) => [key, dropped.has(key) ? '' : pindexed.has(key) ? pindexValue(v) : v]).filter(([, v]) => v)),
+  }));
 }
 
 /** Колонки шаблона структуры; тип, которого больше нет в справочнике, отбрасывается вместе с колонкой. */

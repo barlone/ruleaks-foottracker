@@ -1,5 +1,5 @@
 import {
-  Award, BookUser, Briefcase, Building, CalendarPlus, Cake, Car, CarFront, CreditCard, Cross, FileText, Flag, Globe, Hash, HardHat,
+  Award, BookUser, Briefcase, Building, CalendarPlus, Cake, Car, CarFront, CreditCard, Cross, FileText, Flag, Gauge, Globe, Hash, HardHat,
   IdCard, Image, Info, Link, List, Mail, MapPin, MapPinned, Medal, MessageCircle, Network, Palette, Phone, RectangleEllipsis,
   ScanLine, School, Send, Shield, ThumbsUp, Type, User, type LucideIcon,
 } from 'lucide-react';
@@ -55,6 +55,7 @@ export const ATTR_GLYPHS: Readonly<Record<string, LucideIcon>> = {
   textlist: List,
   flag: Flag,
   color: Palette,
+  pindex: Gauge,
 };
 
 /** Вид поиска по атрибутам → поле, чей глиф у него (Facebook ID поля нет — свой значок). */

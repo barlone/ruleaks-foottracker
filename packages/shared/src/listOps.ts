@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Id } from './domain.ts';
 import { attrValueKey } from './itemIdentity.ts';
 import { listDate } from './listSearch.ts';
-import { LIST_MAX_CELL, LIST_MAX_COLUMNS, LIST_TEXTLIST, listOpenColumns, textListItems, type ListColumn, type ListRow } from './lists.ts';
+import { LIST_MAX_CELL, LIST_MAX_COLUMNS, LIST_PINDEX, LIST_TEXTLIST, listFillKey, listOpenColumns, textListItems, type ListColumn, type ListRow } from './lists.ts';
 
 // Операции над списком (вкладка «Операции»). Расчёт — чистая функция: браузер показывает по ней, что получится,
 // сервер выполняет её же над строками из хранилища.
@@ -32,11 +32,12 @@ const isMark = (type: string) => type === 'flag' || type === 'color';
 /** Колонки, по которым можно дедуплицировать: у флага и метки повторы — норма. */
 export const listDedupeColumns = <C extends Pick<ListColumn, 'type'>>(columns: readonly C[]): C[] => columns.filter((c) => !isMark(c.type));
 
-/** Можно ли соединять значения колонки: флаг и метка — одно значение. */
-export const listJoinable = (type: string): boolean => !isMark(type);
+/** Можно ли соединять значения колонки: флаг, метка и PIndex — одно значение. */
+export const listJoinable = (type: string): boolean => !isMark(type) && type !== LIST_PINDEX;
 
 /** Значение в сравнимом виде: телефон, дата, документ в разной записи — одно значение, текст — без регистра и лишних пробелов. */
 function cellKey(type: string, value: string): string {
+  if (type === LIST_PINDEX) return value;
   if (type === LIST_TEXTLIST) return textListItems(value).map((v) => attrValueKey('text', v)).sort().join('\n');
   if (isListDateType(type)) return listDate(value) ?? attrValueKey('text', value);
   // Значение из одних знаков («—») в сравнимом виде пусто: сравнивается как текст.
@@ -68,7 +69,7 @@ export interface ListDedupeResult {
 /**
  * Дедупликация: из строк с одним значением колонки остаётся первая, на своём месте, остальные колонки сводятся по
  * op.others. Строки с пустым значением не трогаются: пустота — не повтор. В «неизменяемой» колонке остаётся значение
- * первой строки, даже пустое.
+ * первой строки, даже пустое. Заливка ячейки — первая по порядку строк.
  */
 export function dedupeListRows(rows: readonly ListRow[], columns: readonly ListColumn[], op: ListDedupe): ListDedupeResult {
   const res: ListDedupeResult = { rows: [...rows], changed: [], removed: [], groups: 0, cut: 0 };
@@ -116,6 +117,13 @@ export function dedupeListRows(rows: readonly ListRow[], columns: readonly ListC
         changed = true;
       }
     }
+    for (const c of columns) {
+      const key = listFillKey(c.id);
+      const fill = cells[key] ? undefined : group.find((r) => r.cells[key])?.cells[key];
+      if (!fill) continue;
+      cells[key] = fill;
+      changed = true;
+    }
     if (changed) merged.set(first.id, { ...first, cells });
   }
   if (!removed.size) return res;
@@ -148,6 +156,8 @@ const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' })
 function sortValue(type: string, value: string | undefined): string | null {
   if (type === 'flag') return value ? '1' : '0';
   if (!value) return null;
+  // От 0 до 6: минус в тексте при сравнении теряется.
+  if (type === LIST_PINDEX) return String(Number(value) + 3);
   if (isListDateType(type)) return listDate(value)?.split('.').reverse().join('') ?? `я${value}`; // i18n-ignore
   return type === LIST_TEXTLIST || type === 'text' || type === 'color' ? value : cellKey(type, value);
 }

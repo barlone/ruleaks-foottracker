@@ -1,4 +1,4 @@
-import { LIST_TEXTLIST, listColumnTitle, listColumnTypeLabel, textListItems, type DataList } from '@ft/shared';
+import { LIST_TEXTLIST, listCellFill, listFillInk, listColumnTitle, listColumnTypeLabel, textListItems, type DataList } from '@ft/shared';
 import { exportFileName } from '../export/build.ts';
 import { APP } from '../pdf/theme.ts';
 import { breather } from '../breathe.ts';
@@ -6,7 +6,7 @@ import { writeXlsx, type XCell, type XSheet, type XStyle } from './xlsx.ts';
 
 // Excel по списку («Списки»). Лист «Список» — таблица как на вкладке «Данные»: колонка списка = колонка листа,
 // шапка закреплена, автофильтр. Значения — текст (ИНН и телефоны не превращаются в числа, формулой значение стать
-// не может); флаг — «да»; цветовая метка — заливка ячейки этим цветом (в Excel по ней работает «фильтр по цвету»);
+// не может); флаг — «да»; заливка ячейки (ручная и у PIndex) — заливкой; цветовая метка — заливка ячейки этим цветом (в Excel по ней работает «фильтр по цвету»);
 // текстовый список — элементы с новой строки в одной ячейке (импорт читает их обратно).
 // Лист «О списке» — название, описание, теги, колонки с типами, когда изменён и когда сформирован файл.
 
@@ -43,13 +43,14 @@ export async function listXlsx(list: DataList, req: { timeZone: string }) {
     if (n % 200 === 0) await breathe();
     rows.push(columns.map((c, i) => {
       const v = r.cells[c.id] ?? '';
-      if (c.type === 'flag') return v ? cell('да', S.value) : null;
       // Метка — пустая ячейка с заливкой; значение в хранилище — '#rrggbb'.
       if (c.type === 'color') return v ? cell('', { fill: v.slice(1).toUpperCase() }) : null;
-      if (!v) return null;
-      const text = textOf(c.type, v);
+      const color = listCellFill(r, c);
+      const fill = color ? { fill: color.slice(1).toUpperCase(), color: listFillInk(color).slice(1) } : {};
+      if (!v) return color ? cell('', fill) : null;
+      const text = c.type === 'flag' ? 'да' : textOf(c.type, v);
       lengths[i] = Math.max(lengths[i]!, longest(text));
-      return cell(text, S.value);
+      return cell(text, { ...S.value, ...fill });
     }));
   }
   const data: XSheet = {

@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
 import { Check, ClipboardPaste, Copy, FileSearch, Lock, MoveHorizontal, Plus, Trash2 } from 'lucide-react';
 import {
-  LIST_MAX_CELL, LIST_MAX_ROWS, listCellCut, listCellQuery,
+  LIST_MAX_CELL, LIST_MAX_ROWS, listCellCut, listCellFill, listCellInvalid, listCellQuery, listFillInk, listFillKey, listFillable,
   LIST_TEXTLIST,
   newId,
   normalizeListCell,
@@ -16,13 +16,14 @@ import {
   type ListRow,
 } from '@ft/shared';
 import { CellMenu, type CellMenuItem } from './CellMenu.tsx';
+import { FillPalette } from './FillPalette.tsx';
 import { ColorMark } from '../../components/ColorMark.tsx';
 import { Button, Empty, Input, Spinner } from '../../components/ui.tsx';
 import { copyText } from '../../lib/clipboard.ts';
 import { toast } from '../../lib/toast.ts';
 import { t, tn } from '../../lib/i18n.ts';
 import {
-  COLUMN_MAX_W, COLUMN_MIN_W, cellText, columnTitle, columnTypeLabel, fitColumnWidth, rowsLimitText, toClipboardTable, useColumnWidths, useListOps,
+  COLUMN_MAX_W, COLUMN_MIN_W, cellText, columnTitle, columnTypeLabel, fitColumnWidth, pindexText, rowsLimitText, toClipboardTable, useColumnWidths, useListOps,
   type ListData, type ListPlace,
 } from './lists.ts';
 
@@ -174,6 +175,8 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
     if (!e) return;
     editRef.current = null;
     setEdit(null);
+    // Неподходящее для PIndex не стирает прежнее значение.
+    if (listCellInvalid(typeOf(e.col), e.value)) return toast(pindexText(), 'error');
     // На сервер — уже приведённое значение: длиннее предела он отказал бы, и пропала бы вся правка.
     const value = normalizeListCell(typeOf(e.col), e.value);
     if (value !== valueOf(e)) ops.setCells([{ rowId: e.row, columnId: e.col, value }]);
@@ -226,6 +229,8 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
     let cut = false;
     /** Значения попали на неизменяемые колонки — пропускаются. */
     let locked = false;
+    /** Не годится для колонки PIndex — тоже пропускается. */
+    let invalid = false;
     let long = 0;
     const width = Math.max(...table.map((line) => line.length));
     if (columns.slice(c0, c0 + width).every((c) => c.locked)) return lockedText();
@@ -236,6 +241,8 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
         const col = columns[c0 + j];
         if (col?.locked) {
           if (cell.trim()) locked = true;
+        } else if (col && listCellInvalid(col.type, cell)) {
+          invalid = true;
         } else if (col) {
           cells[col.id] = parseListCell(col.type, cell);
           if (listCellCut(col.type, cell)) long++;
@@ -250,7 +257,7 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
     ops.addRows(fresh);
     // Новые строки встают в конец списка; при включённом поиске по таблице их может быть не видно.
     const hidden = fresh.length && query.trim() ? ` ${tn(fresh.length, '{n} новая строка — в конце списка, поиск по таблице может её скрывать.|{n} новые строки — в конце списка, поиск по таблице может их скрывать.|{n} новых строк — в конце списка, поиск по таблице может их скрывать.')}` : '';
-    const note = (locked ? ` ${t('Значения неизменяемых колонок пропущены.')}` : '') + (cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '')
+    const note = (locked ? ` ${t('Значения неизменяемых колонок пропущены.')}` : '') + (invalid ? ` ${t('Не подходящие для PIndex значения пропущены.')}` : '') + (cut ? ` ${t('Значения правее последней колонки отброшены.')}` : '')
       + (long ? ` ${cutText(long)}` : '') + hidden;
     toast(tn(table.length, 'Вставлена {n} строка|Вставлены {n} строки|Вставлено {n} строк') + note);
   };
@@ -527,6 +534,7 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
                   const cell = { row: row.id, col: c.id };
                   const value = row.cells[c.id] ?? '';
                   const active = sel?.row === row.id && sel.col === c.id;
+                  const fill = listCellFill(row, c);
                   const text = c.type !== 'flag' && c.type !== 'color';
                   return (
                     <td
@@ -542,6 +550,7 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
                       }}
                       // Двойной щелчок в самом поле правки выделяет слово, а не начинает правку заново.
                       onDoubleClick={(e) => !inField(e.target) && startEdit(cell)}
+                      style={fill ? { background: fill, color: listFillInk(fill) } : undefined}
                       className={clsx(
                         'relative border-b border-r border-line-soft px-2.5',
                         active && 'outline outline-2 -outline-offset-2 outline-mint',
@@ -557,7 +566,7 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
                           onClick={() => toggleFlag(cell)}
                           className={clsx(
                             'mx-auto grid size-4 place-items-center rounded-sm border transition',
-                            value ? 'border-mint bg-mint text-mint-ink' : 'border-text/30',
+                            value ? 'border-mint bg-mint text-mint-ink' : fill ? 'border-current' : 'border-text/30',
                             editable && !c.locked && 'cursor-pointer hover:border-mint',
                           )}
                         >
@@ -635,6 +644,13 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
           x={menu.x}
           y={menu.y}
           items={menuItems(menu)}
+          extra={editable && listFillable(typeOf(menu.col)) && (
+            <FillPalette
+              value={rows.find((r) => r.id === menu.row)?.cells[listFillKey(menu.col)]}
+              onPick={(color) => ops.setCells([{ rowId: menu.row, columnId: listFillKey(menu.col), value: color ?? '' }])}
+              onClose={() => setMenu(null)}
+            />
+          )}
           onClose={() => setMenu(null)}
           onReturnFocus={focusBox}
         />

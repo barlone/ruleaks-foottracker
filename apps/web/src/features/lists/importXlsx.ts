@@ -1,4 +1,4 @@
-import { ATTR_TYPES, LEAK_FIELDS, LIST_AUX_TYPES, listCellCut, listColumnTitle, newId, parseListCell, type ListColumn } from '@ft/shared';
+import { ATTR_TYPES, LEAK_FIELDS, LIST_AUX_TYPES, listCellCut, listCellInvalid, listFillKey, listFillable, listColumnTitle, newId, parseListCell, type ListColumn } from '@ft/shared';
 import { t } from '../../lib/i18n.ts';
 import { columnTitle } from './lists.ts';
 import { colLetter, type XlsxSheet } from './xlsxRead.ts';
@@ -102,12 +102,16 @@ export interface ImportPlan {
   empty: number;
   /** Ячеек, текст которых длиннее предела ячейки списка и будет обрезан. */
   cut: number;
+  /** Значений, не подходящих колонке PIndex: не импортируются. */
+  invalid: number;
+  /** Ячеек с заливкой, которую можно перенести (withFills: false — тоже считаются, но не переносятся). */
+  filled: number;
   /** Колонки списка, в которые назначено больше одной колонки файла. */
   clashes: string[];
 }
 
 /** Что получится из листа при таком сопоставлении. */
-export function planImport(sheet: XlsxSheet, hasHeader: boolean, cols: FileColumn[], targets: ImportTarget[], listColumns: ListColumn[]): ImportPlan {
+export function planImport(sheet: XlsxSheet, hasHeader: boolean, cols: FileColumn[], targets: ImportTarget[], listColumns: ListColumn[], withFills = true): ImportPlan {
   const created: ImportPlan['created'] = [];
   const used = new Map<string, number>();
   /** Колонка файла → колонка списка (существующая или новая). */
@@ -130,8 +134,11 @@ export function planImport(sheet: XlsxSheet, hasHeader: boolean, cols: FileColum
   const rows: Record<string, string>[] = [];
   let empty = 0;
   let cut = 0;
+  let invalid = 0;
+  let filled = 0;
   for (let r = hasHeader ? 1 : 0; r < sheet.rows.length; r++) {
     const cells: Record<string, string> = {};
+    const fills: Record<string, string> = {};
     dest.forEach((column, i) => {
       if (!column) return;
       const text = sheet.rows[r]![cols[i]!.index] ?? '';
@@ -139,9 +146,15 @@ export function planImport(sheet: XlsxSheet, hasHeader: boolean, cols: FileColum
       const v = parseListCell(column.type, text) || (column.type === 'color' ? sheet.fills.get(`${r}:${cols[i]!.index}`) ?? '' : '');
       if (v) cells[column.id] = v;
       if (listCellCut(column.type, text)) cut++;
+      if (listCellInvalid(column.type, text)) invalid++;
+      // Белая заливка — обычный фон листа, а не цвет.
+      const fill = listFillable(column.type) ? sheet.fills.get(`${r}:${cols[i]!.index}`) : undefined;
+      if (fill && fill !== '#ffffff') fills[listFillKey(column.id)] = fill;
     });
-    if (Object.keys(cells).length) rows.push(cells);
-    else empty++;
+    if (Object.keys(cells).length) {
+      filled += Object.keys(fills).length;
+      rows.push(withFills ? { ...cells, ...fills } : cells);
+    } else empty++;
   }
-  return { created, rows, empty, cut, clashes: [...used].filter(([, n]) => n > 1).map(([id]) => id) };
+  return { created, rows, empty, cut, invalid, filled, clashes: [...used].filter(([, n]) => n > 1).map(([id]) => id) };
 }

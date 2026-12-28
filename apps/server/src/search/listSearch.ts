@@ -234,7 +234,7 @@ class ListSearchRun implements StepRun {
     const row = this.rows[this.v.done];
     if (!row) return null;
     const calls = row.queries.map(callOf);
-    return { seq: this.v.done, work: { calls, maxFails: MAX_FAILS_IN_ROW - this.fails } satisfies GatewayWork };
+    return { seq: this.v.done, total: this.rows.length, work: { calls, maxFails: MAX_FAILS_IN_ROW - this.fails } satisfies GatewayWork };
   }
 
   /** Шаг начинается на сервере сайта: время с конца прошлого шага — запись хода. */

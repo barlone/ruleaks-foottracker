@@ -737,7 +737,7 @@ Hours-long operations live in a queue in the site DB, not in server memory (ARCH
   neither lost nor sent twice; no message for a cancelled task, one shorter than two minutes, or in solo modes.
 - A kind is a `StepHandler` (`tasks/steps.ts`), so the site's runner and an external worker execute the same task:
   `open(task)` → `StepRun` (re-reads token, rights, plan; `context` = what the executor needs for the whole task),
-  `run.next()` → `{ seq, work }`, `run.apply(seq, result)` (fold, write, counters — the result is foreign data,
+  `run.next()` → `{ seq, total?, work }` (`total` = steps in the whole task, only for the percentage in the worker's window), `run.apply(seq, result)` (fold, write, counters — the result is foreign data,
   validate it; must be idempotent: the last step is repeated after a crash), `exec()` = the step done on the site,
   `capability` = what the executor must be able to do, `remote` = may go to workers. `stepTaskHandler(h)` adapts it
   to the runner's `TaskHandler` (`run(task, ctl)`), and the list of step handlers in `index.ts` feeds both

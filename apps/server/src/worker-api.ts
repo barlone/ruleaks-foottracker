@@ -15,8 +15,8 @@ import { isEntryIp, isWgPublicKey, peerIp, randomWorkerIp, WORKER_MTU, type WgPe
 //   pair                 { code, name, platform, version } → { workerId, secret, name, shared } — привязка по
 //                        одноразовому коду, который пользователь получил на сайте (workers.pair);
 //   hello                { version, platform, capabilities, slots } → { name, shared, beatMs } — воркер сообщает о себе;
-//   claim                { boot, free } → { jobs: [{ taskId, capability, context, unit: { seq, work } }] } — длинный
-//                        опрос: ждёт задания до ~25 с;
+//   claim                { boot, free } → { jobs: [{ taskId, capability, context, unit: { seq, total?, work } }] } — длинный
+//                        опрос: ждёт задания до ~25 с; total — сколько шагов в задании (для процента в окне воркера);
 //   tasks/<id>/result    { boot, seq, result } → { state: continue | done | cancel | lost, unit? } — результат шага,
 //                        в ответ — следующий шаг;
 //   tasks/<id>/beat      { boot } → { state } — продление аренды, пока шаг исполняется (и весть об отмене);

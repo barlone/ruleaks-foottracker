@@ -72,7 +72,11 @@ class PindexRun implements StepRun {
 
   next(): StepUnit | null {
     const texts = this.batch().map((x) => x.text);
-    return texts.length ? { seq: Math.floor(this.v.done / PINDEX_BATCH), work: { texts, maxFails: 1 } satisfies PindexWork } : null;
+    if (!texts.length) return null;
+    return {
+      seq: Math.floor(this.v.done / PINDEX_BATCH), total: Math.ceil(this.items.length / PINDEX_BATCH),
+      work: { texts, maxFails: 1 } satisfies PindexWork,
+    };
   }
 
   private failed(error: string): StepFailed {

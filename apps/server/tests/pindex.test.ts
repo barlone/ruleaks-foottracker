@@ -57,7 +57,7 @@ test('a worker rates the comments, the site writes the sum into the cell', async
   const job = await s.claim();
   assert.equal(job.capability, 'pindex');
   assert.deepEqual(job.context, {}, 'токен шлюза воркеру не нужен и не уходит');
-  assert.deepEqual(job.unit, { seq: 0, work: { texts: Array(3).fill('текст комментария'), maxFails: 1 } });
+  assert.deepEqual(job.unit, { seq: 0, total: 1, work: { texts: Array(3).fill('текст комментария'), maxFails: 1 } });
   assert.equal(await s.cell(), undefined);
   // красная: 1 + 2; зелёная: −1 − 1; обычная: модель не уверена.
   assert.equal((await s.remote.result(s.worker, 'boot-boot', job.taskId, 0, rated(1, -1, null))).state, 'done');
@@ -72,6 +72,8 @@ test('many comments go in steps; the sum is kept between them', async () => {
   const job = await s.claim();
   const next = await s.remote.result(s.worker, 'boot-boot', job.taskId, 0, rated(...Array(PINDEX_BATCH).fill(-1)));
   assert.equal(next.state, 'continue');
+  const units = [job.unit, next.state === 'continue' ? next.unit : undefined];
+  assert.deepEqual(units.map((u) => [u?.seq, u?.total]), [[0, 2], [1, 2]], 'воркер знает, сколько всего шагов');
   assert.equal(await s.cell(), undefined, 'промежуточная сумма не пишется');
   assert.equal((await s.remote.result(s.worker, 'boot-boot', job.taskId, 1, rated(-1))).state, 'done');
   assert.equal(await s.cell(), String(-(PINDEX_BATCH + 1)), 'сумма целиком, без предела');

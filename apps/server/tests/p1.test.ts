@@ -409,6 +409,7 @@ for (const mode of ['memory', 'postgres']) {
       const worker = { ...await d.workers.create({ id: newId(), ownerId: owner, name: 'test', secretHash: '0'.repeat(64), createdBy: owner }), capabilities: ['gateway'] };
       const jobs = await remote.claim(worker, 'test', 1, () => false);
       assert.equal(jobs[0]?.taskId, task.id);
+      assert.deepEqual([jobs[0]?.unit.seq, jobs[0]?.unit.total], [0, 1], 'шагов — сколько строк в плане');
       await d.lists.setShares(target.id, [], editor, shared.version, false);
       await assert.rejects(run.apply(0, { outcomes: [] }), /TASK_LOST/);
       assert.equal((await remote.result(worker, 'test', task.id, 0, { outcomes: [] })).state, 'done');

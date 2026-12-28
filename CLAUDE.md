@@ -716,7 +716,7 @@ no connection at all does not (it is the user's network). Sessions survive. ARCH
 Hours-long operations live in a queue in the site DB, not in server memory (ARCHITECTURE.md §5.7): table `tasks`
 (migration `20261206180000_tasks`), port `TaskRepo` (`adapters/postgres/tasks.ts`; `adapters/memory/tasks.ts` without
 `[project-db]`), runner `apps/server/src/tasks/runner.ts` started from `index.ts` with the list of handlers. Kinds:
-`list-search` and `pindex` (workers only); the short in-memory jobs (pages, Google, Email, site archives) are not tasks.
+`list-search`, `pindex` and `pindex-list` (workers only); the short in-memory jobs (pages, Google, Email, site archives) are not tasks.
 
 - A task has `params` (fixed at start), `plan` (a snapshot of the work, may be megabytes — read once per pickup by
   `tasks.plan(id)`, never selected with the task, erased at the end) and `progress` (page counters = resume point).
@@ -752,6 +752,11 @@ Hours-long operations live in a queue in the site DB, not in server memory (ARCH
   the sum into the row's PIndex column (-3…3 is the class of one text, a user's PIndex has no limit). Any failed text fails the task, nothing is
   written. The site cannot do this work: `startTasks` gets `pindexOnSite`, which only fails a task no worker took
   within 60 s or a worker dropped — a worker-only kind needs such a handler, or the task blocks the owner's next one forever.
+- `pindex-list` (`search/pindexList.ts`, tests `tests/pindex-list.test.ts`): the same for a whole list — operation «Расчет PIndex»
+  (`PindexOperation.tsx`, `usePindexList.ts`). `plan` = distinct Telegram IDs with their rows; the site fetches each user's
+  comments between steps and hands the worker empty steps (`texts: []`) while they load; steps are numbered by `progress.step`,
+  no `total`. A user that fails keeps the old cell, five failures in a row stop the task. Without a worker it is not failed but
+  goes back to the queue (`pindexListOnSite` → outcome `requeue`, `TaskRepo.requeue`) — a worker or site restart must not end it.
 - **External workers** (`[config] workers`; migration `20261206200000_workers`: table `workers`, `tasks.site_after`):
   `worker-api.ts` registers `POST /worker/v1/{pair,hello,claim,tasks/:id/result,tasks/:id/beat,release}` (Bearer
   `<worker id>.<secret>`, sha256 in the DB, timing-safe compare; requests with `Origin` / `Sec-Fetch-Site` / a
@@ -1029,7 +1034,8 @@ for the preview and by the server through `DataListRepo.rewriteRows` (one transa
 raised). So far «Дедупликация» (`lists.dedupe`, `dedupeListRows`, `DedupeOperation.tsx`): rows with one value of a column
 merge into the first; each other column takes the first non-empty value or joins the distinct ones with a separator —
 and «Сортировка» (`lists.sort`, `sortListRows`, `SortOperation.tsx`): columns by priority with a direction, saved as the
-rows' `position`; empty values last either way. Tests: `apps/server/tests/list-dedupe.test.ts`, `list-sort.test.ts`. A cell with line breaks is multi-line in the data grid (`cellLines`).
+rows' `position`; empty values last either way — and «Расчет PIndex», a long task instead of a rewrite (`pindex-list`, «Long tasks»);
+its entry is disabled with the reason until the list has both columns and a capable worker is online. Tests: `apps/server/tests/list-dedupe.test.ts`, `list-sort.test.ts`. A cell with line breaks is multi-line in the data grid (`cellLines`).
 ARCHITECTURE.md §7.4.
 
 ### Trackings

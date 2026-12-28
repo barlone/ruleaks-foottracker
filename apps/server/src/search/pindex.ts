@@ -1,4 +1,4 @@
-import { LIST_PINDEX, listCellQuery, newId, pindexScore, pindexTexts, type PindexJobView, type PindexText, type TgComment, type TgGroup } from '@ft/shared';
+import { LIST_PINDEX, newId, pindexCellId, pindexScore, pindexTexts, type PindexJobView, type PindexText, type TgComment, type TgGroup } from '@ft/shared';
 import { can } from '../authz.ts';
 import { appConfig } from '../config.ts';
 import { TaskBusy, TaskLost, type Deps, type Task } from '../ports.ts';
@@ -54,7 +54,7 @@ async function refusal(deps: Deps, userId: string, p: Params): Promise<string | 
   const to = list.columns.find((c) => c.id === p.columnId);
   if (from?.type !== 'tgids' || to?.type !== LIST_PINDEX || to.locked) return CELL_CHANGED;
   const row = await deps.lists.row(p.listId, p.rowId);
-  return row && listCellQuery(row, from)?.value === p.tgid ? null : CELL_CHANGED;
+  return row && pindexCellId(row, from.id) === p.tgid ? null : CELL_CHANGED;
 }
 
 class PindexRun implements StepRun {
@@ -151,17 +151,13 @@ export const pindexOnSite: TaskHandler = {
   run: async (task) => ({ state: 'failed', error: NO_WORKER, progress: task.progress }),
 };
 
-const workerOnline = (deps: Deps, userId: string) => deps.workers.online(userId, PINDEX_CAPABILITY, WORKER_ONLINE_MS);
+export const workerOnline = (deps: Deps, userId: string) => deps.workers.online(userId, PINDEX_CAPABILITY, WORKER_ONLINE_MS);
 
 /** Комментарии пользователя Telegram из шлюза. Ответ «забирает» новое у отслеживаемого, как и обычный поиск. */
-async function loadComments(deps: Deps, token: string, tgid: string) {
-  try {
-    const first = await deps.gateway.start(token, '/tgcmnts/v1/comments.get', { tgid });
-    const body = (await waitDone(deps.gateway, token, 'tgcmnts', first, COMMENTS_WAIT_MS)) as { job?: { comments?: TgComment[] | null; groups?: TgGroup[] | null; truncated?: unknown } } | null;
-    return { items: pindexTexts(body?.job?.comments ?? [], body?.job?.groups ?? []), truncated: body?.job?.truncated === true };
-  } catch (e) {
-    throw new PindexRefused(`PINDEX_COMMENTS: ${(e as Error).message}`);
-  }
+export async function loadComments(deps: Deps, token: string, tgid: string, timeoutMs: number) {
+  const first = await deps.gateway.start(token, '/tgcmnts/v1/comments.get', { tgid });
+  const body = (await waitDone(deps.gateway, token, 'tgcmnts', first, timeoutMs)) as { job?: { comments?: TgComment[] | null; groups?: TgGroup[] | null; truncated?: unknown } } | null;
+  return { items: pindexTexts(body?.job?.comments ?? [], body?.job?.groups ?? []), truncated: body?.job?.truncated === true };
 }
 
 export async function startPindex(deps: Deps, user: { id: string; tgId: string }, input: Omit<Params, 'tgid'>): Promise<PindexJobView> {
@@ -171,8 +167,8 @@ export async function startPindex(deps: Deps, user: { id: string; tgId: string }
   if (list.columns.find((c) => c.id === input.columnId)?.locked) throw new PindexRefused('LIST_COLUMN_LOCKED');
   const from = list.columns.find((c) => c.id === input.tgColumnId);
   const row = await deps.lists.row(input.listId, input.rowId);
-  const tgid = row && from?.type === 'tgids' ? listCellQuery(row, from)?.value : undefined;
-  if (!tgid || !/^\d{5,15}$/.test(tgid)) throw new PindexRefused('PINDEX_BAD_CELL');
+  const tgid = row && from?.type === 'tgids' ? pindexCellId(row, from.id) : '';
+  if (!tgid) throw new PindexRefused('PINDEX_BAD_CELL');
   const params: Params = { ...input, tgid };
   if (await refusal(deps, user.id, params)) throw new PindexRefused('PINDEX_BAD_CELL');
 
@@ -183,7 +179,9 @@ export async function startPindex(deps: Deps, user: { id: string; tgId: string }
   const token = await deps.bot.getApiToken(user.tgId);
   if (!token) throw new PindexRefused('NO_API_TOKEN');
 
-  const { items, truncated } = await loadComments(deps, token, tgid);
+  const { items, truncated } = await loadComments(deps, token, tgid, COMMENTS_WAIT_MS).catch((e: unknown) => {
+    throw new PindexRefused(`PINDEX_COMMENTS: ${(e as Error).message}`);
+  });
   // Нет комментариев — нет и оценки: ноль в ячейке читался бы как «нейтральный».
   if (!items.length) throw new PindexRefused('PINDEX_NO_COMMENTS');
   const progress: Progress = { ...ZERO, total: items.length, truncated };

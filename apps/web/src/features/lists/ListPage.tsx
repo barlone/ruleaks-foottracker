@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import clsx from 'clsx';
+import { LIST_PINDEX } from '@ft/shared';
 import { ArrowLeft, Columns3, Pencil, Rows3, Wand2 } from 'lucide-react';
 import { ChangedNote, MarkdownEditor, MarkdownView } from '../../components/Markdown.tsx';
 import { ObjectActions } from '../../components/ObjectActions.tsx';
@@ -17,6 +18,7 @@ import { DataTab } from './DataTab.tsx';
 import { ImportXlsxDialog } from './ImportXlsxDialog.tsx';
 import { OperationsTab } from './OperationsTab.tsx';
 import { useListQuery, useRowQueue } from './rowQueue.ts';
+import { usePindexListRefresh } from './usePindexList.ts';
 import { StructureTab } from './StructureTab.tsx';
 import { draftDirty, listPlace, type ListData, type ListDraft } from './lists.ts';
 
@@ -66,6 +68,8 @@ export function ListPage() {
   const [showDesc, setShowDesc] = useState(false);
   /** Несохранённая структура (StructureTab): живёт здесь, чтобы переключение вкладок её не теряло. */
   const [draft, setDraft] = useState<ListDraft | null>(null);
+
+  usePindexListRefresh(id, q.data?.rows.length ?? 0, !!q.data && q.data.role !== 'viewer' && q.data.columns.some((c) => c.type === LIST_PINDEX));
 
   if (q.isLoading) return <div className="grid h-64 place-items-center"><Spinner /></div>;
   if (q.error || !q.data) return <div className="p-6"><Empty>{errorText(q.error)}</Empty></div>;

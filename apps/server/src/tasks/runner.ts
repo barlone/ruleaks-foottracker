@@ -51,7 +51,9 @@ export interface TaskControl {
 /** Чем закончился обработчик: итог или остановка по signal. progress — ход на этот момент. */
 export type TaskOutcome =
   | { state: 'done' | 'failed'; error?: string | null; progress: unknown }
-  | { state: 'stopped'; progress: unknown };
+  | { state: 'stopped'; progress: unknown }
+  /** Сайт эту работу не умеет — обратно в очередь, ждать воркера; сам сайт заглянет в неё снова через delayMs. */
+  | { state: 'requeue'; delayMs: number };
 
 export interface TaskHandler {
   readonly kind: string;
@@ -237,6 +239,13 @@ export class Runner {
       // Не продлилась и эта аренда (база недоступна) — истечёт прежняя.
       await this.deps.tasks.beat(task.id, this.id, RETRY_MS).catch(() => {});
       this.log(`задание ${task.kind} ${task.id}: повтор после сбоя через ${RETRY_MS / 1000} с`);
+      return;
+    }
+
+    if (out.state === 'requeue') {
+      await this.deps.tasks.requeue(task.id, this.id, out.delayMs);
+      this.log(`задание ${task.kind} ${task.id}: ждёт воркера`);
+      queued.emit('queued');
       return;
     }
 

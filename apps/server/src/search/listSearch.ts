@@ -64,7 +64,7 @@ const ZERO: Progress = { total: 0, done: 0, lastRow: null, found: 0, written: 0,
 const progressOf = (task: Task): Progress => ({ ...ZERO, ...(task.progress as Partial<Progress> | null) });
 
 /** Имя воркера, который исполняет задание; null — его исполняет сервер сайта (или никто). */
-async function workerName(deps: Deps, task: Task): Promise<string | null> {
+export async function workerName(deps: Deps, task: Task): Promise<string | null> {
   const id = task.runner?.startsWith('worker:') ? task.runner.split(':')[1] : undefined;
   return id ? ((await deps.workers.get(id))?.name ?? null) : null;
 }

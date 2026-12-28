@@ -769,6 +769,11 @@ export interface TaskRepo {
    * отмены — отменяются). Возвращённое задание сайт может взять сразу.
    */
   release(runner: string): Promise<void>;
+  /**
+   * Исполнитель отдаёт задание обратно в очередь: сам он его работу не умеет. Сайт не возьмёт его siteDelayMs, воркер —
+   * сразу; attempts не обнуляется. С флагом отмены — отменяется.
+   */
+  requeue(id: string, runner: string, siteDelayMs: number): Promise<void>;
   /** Отмена владельцем: задание из очереди отменяется сразу (cancelled), идущему ставится флаг (requested). */
   cancel(id: string, ownerId: string): Promise<'cancelled' | 'requested' | null>;
   /** Убирает итог завершённого задания со страницы. */

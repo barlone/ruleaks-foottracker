@@ -51,3 +51,32 @@ export function listSearchNotification(lang: Lang, state: 'done' | 'failed', cou
   if (!siteUrl) return { text: `${text}\n${L.where}` };
   return { text, button: { text: L.open, url: `${siteUrl}/search?tab=list` } };
 }
+
+const PINDEX_LIST: Record<Lang, { done: string; failed: string; counts: (c: { total: number; done: number; written: number }) => string; where: string }> = {
+  ru: {
+    done: 'Расчёт PIndex по списку на сайте d.s. Stalker завершён.',
+    failed: 'Расчёт PIndex по списку на сайте d.s. Stalker остановлен из-за ошибки. Причина — на странице списка.',
+    counts: (c) => `Обработано Telegram ID: ${c.done} из ${c.total}.\nЗаполнено строк: ${c.written}.`,
+    where: 'Итог — на сайте: вкладка «Операции» списка.',
+  },
+  uk: {
+    done: 'Розрахунок PIndex за списком на сайті d.s. Stalker завершено.',
+    failed: 'Розрахунок PIndex за списком на сайті d.s. Stalker зупинено через помилку. Причина — на сторінці списку.',
+    counts: (c) => `Опрацьовано Telegram ID: ${c.done} із ${c.total}.\nЗаповнено рядків: ${c.written}.`,
+    where: 'Підсумок — на сайті: вкладка «Операції» списку.',
+  },
+  en: {
+    done: 'The PIndex calculation for a list on d.s. Stalker has finished.',
+    failed: 'The PIndex calculation for a list on d.s. Stalker stopped because of an error. The reason is on the list page.',
+    counts: (c) => `Telegram IDs processed: ${c.done} of ${c.total}.\nRows filled: ${c.written}.`,
+    where: 'See the result on the site: the «Operations» tab of the list.',
+  },
+};
+
+/** Итог операции «Расчёт PIndex»: только счётчики, без названия списка. */
+export function pindexListNotification(lang: Lang, state: 'done' | 'failed', counts: { total: number; done: number; written: number }, listId: string, siteUrl: string): BotNotification {
+  const L = PINDEX_LIST[lang] ?? PINDEX_LIST.ru;
+  const text = `${L[state]}\n${L.counts(counts)}`;
+  if (!siteUrl) return { text: `${text}\n${L.where}` };
+  return { text, button: { text: (LIST_SEARCH[lang] ?? LIST_SEARCH.ru).open, url: `${siteUrl}/lists/${listId}?tab=operations` } };
+}

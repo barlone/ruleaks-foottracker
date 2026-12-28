@@ -152,17 +152,26 @@ export class PgTasks implements TaskRepo {
     });
   }
 
-  async release(runner: string) {
+  release(runner: string) {
+    return this.back(runner, 0);
+  }
+
+  requeue(id: string, runner: string, siteDelayMs: number) {
+    return this.back(runner, siteDelayMs, id);
+  }
+
+  /** Задания исполнителя (id — только это) обратно в очередь; siteDelayMs — сколько их не берёт сам сайт. */
+  private async back(runner: string, siteDelayMs: number, id: string | null = null) {
     // Задание, которое владелец уже просил отменить, в очередь не возвращается.
     await this.db.query(
       `UPDATE tasks SET
          state = CASE WHEN cancel_requested THEN 'cancelled'::task_state ELSE 'queued'::task_state END,
          finished_at = CASE WHEN cancel_requested THEN now() ELSE finished_at END,
          plan = CASE WHEN cancel_requested THEN NULL ELSE plan END,
-         site_after = now(),
+         site_after = now() + $2::int * interval '1 millisecond',
          runner = NULL, lease_until = NULL
-       WHERE runner = $1 AND state = 'running'`,
-      [runner],
+       WHERE runner = $1 AND state = 'running' AND ($3::uuid IS NULL OR id = $3::uuid)`,
+      [runner, siteDelayMs, id],
     );
   }
 

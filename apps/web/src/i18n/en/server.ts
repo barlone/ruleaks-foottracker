@@ -217,6 +217,11 @@ const en: Record<string, string> = {
   'Колонку списка результатов, в которую пишет поиск, сделали неизменяемой — поиск списком остановлен': 'A column of the results list the search writes to was made read-only — the list search has stopped',
   'План поиска списком не найден — запустите поиск заново': 'The list search plan was not found — start the search again',
   'Задание остановлено: оно несколько раз подряд прерывалось сбоем сервера': 'The task was stopped: it was interrupted by a server failure several times in a row',
+  // Операция «Расчёт PIndex» (search/pindexList.ts)
+  'Колонки списка изменили — расчёт PIndex остановлен': 'The list columns have changed — the PIndex calculation has stopped',
+  'Расчёт PIndex остановлен: воркер не появился на связи за неделю': 'The PIndex calculation has stopped: no worker came online within a week',
+  'у аккаунта нет токена API': 'the account has no API token',
+  'ошибка на сервере': 'a server error',
   // Расчёт PIndex (search/pindex.ts) и ошибки воркера (executors/pindex.py)
   'Расчёт PIndex не выполнен: воркер занят другим заданием или пропал со связи': 'PIndex was not calculated: the worker is busy with another task or went offline',
   'Доступ изменился — расчёт PIndex остановлен': 'Access has changed — the PIndex calculation has stopped',

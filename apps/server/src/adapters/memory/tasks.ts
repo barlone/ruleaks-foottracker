@@ -112,13 +112,21 @@ export class MemoryTasks implements TaskRepo {
   }
 
   async release(runner: string) {
+    this.back(runner, 0);
+  }
+
+  async requeue(id: string, runner: string, siteDelayMs: number) {
+    this.back(runner, siteDelayMs, id);
+  }
+
+  private back(runner: string, siteDelayMs: number, id?: string) {
     for (const t of this.list) {
-      if (t.runner !== runner || t.state !== 'running') continue;
+      if (t.runner !== runner || t.state !== 'running' || (id !== undefined && t.id !== id)) continue;
       t.runner = null;
       // Задание, которое владелец уже просил отменить, в очередь не возвращается.
       if (!t.cancelRequested) {
         t.state = 'queued';
-        t.siteAfter = 0;
+        t.siteAfter = Date.now() + siteDelayMs;
         continue;
       }
       t.state = 'cancelled';

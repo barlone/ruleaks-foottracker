@@ -53,7 +53,8 @@ export const searchRoute = createRoute({
 export const tgSearchRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/search/telegram',
-  validateSearch: z.object({ mode: text, q: text, job: text }),
+  // list, row, col, top, find — место в списке, из ячейки которого пришли («Поиск в Telegram»), как у /search.
+  validateSearch: z.object({ mode: text, q: text, job: text, list: text, row: text, col: text, top: text, find: text }),
   component: TgSearchPage,
 });
 

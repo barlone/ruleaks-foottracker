@@ -182,7 +182,8 @@ export function ListPage() {
           onSearch={async (q, place) => {
             // Место запоминается и в самой записи истории: кнопка «Назад» браузера возвращает туда же, что и ссылка.
             await navigate({ search: { tab: 'data', ...place }, replace: true });
-            void navigate({ to: '/search', search: { kind: q.kind, q: q.value, list: id, ...place } });
+            if ('tgUser' in q) void navigate({ to: '/search/telegram', search: { mode: 'comments', q: q.tgUser, list: id, ...place } });
+            else void navigate({ to: '/search', search: { kind: q.kind, q: q.value, list: id, ...place } });
           }}
           onOpenStructure={() => void navigate({ search: { tab: 'structure' } })} />}
         {tab === 'operations' && <OperationsTab list={list} editable={editable} />}

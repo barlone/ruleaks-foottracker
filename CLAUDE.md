@@ -999,6 +999,7 @@ columns of another readable list; the slider button of a column opens `ColumnPro
 «Неизменяемая» = `ListColumn.locked` (optional key in the columns jsonb): its values are never written — by hand, paste, import, dedupe or a list
 search (`listOpenColumns`; `BAD_REQUEST LIST_COLUMN_LOCKED` in `setCells` / `addRows`), rows can still be deleted; any new writer of cells must respect it),
 `DataTab` (Excel-like grid: one active cell, keyboard, a right-click cell menu (`CellMenu.tsx`, a new action = an entry in `menuItems`;
+«Поиск в Telegram» of a Telegram ID column — `listCellTgUser`, ID or nick → `/search/telegram?mode=comments` with the same way back;
 «Поиск по атрибуту» — `listCellQuery` → `/search?kind&q&list=<id>&row&col&top&find`: `BackToList` and the browser's Back return to the same cell, first visible row
 and table filter, `ListPlace` in `lists.ts`), paste of a TSV table from the clipboard, windowed rows),
 `lists.ts` (`useListOps`: optimistic cache update + sequential requests), `rowQueue.ts` (the queue, one per list,

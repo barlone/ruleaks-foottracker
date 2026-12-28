@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import {
-  ListSearchRequest, bestLeakRow, dedupeListRows, fillListCells, listCellQuery, listMarkColumns, listResultColumns, newId,
+  ListSearchRequest, bestLeakRow, dedupeListRows, fillListCells, listCellQuery, listCellTgUser, listMarkColumns, listResultColumns, newId,
   type LeakCard, type LeakTuple, type ListColumn, type ListResultColumn,
 } from '@ft/shared';
 import type { Deps } from '../src/ports.ts';
@@ -85,6 +85,15 @@ test('search by one cell: kind by column type, nothing to search by gives an emp
   assert.equal(q('tgids', '@nick')!.value, '');
   assert.equal(q('phones', '')!.value, '');
   for (const type of ['text', 'textlist', 'flag', 'color', 'bdays']) assert.equal(q(type, '1'), null);
+});
+
+test('Telegram search by one cell: ID or nick, only in a Telegram ID column', () => {
+  const q = (type: string, value: string) => listCellTgUser({ id: 'r', cells: value ? { c: value } : {} }, { id: 'c', type } as ListColumn);
+  assert.equal(q('tgids', ' 1143789744 '), '1143789744');
+  assert.equal(q('tgids', '@nick_name'), '@nick_name');
+  assert.equal(q('tgids', 'https://t.me/nick_name'), '@nick_name');
+  for (const v of ['', '-1001234567890', 'Иван']) assert.equal(q('tgids', v), '', v);
+  assert.equal(q('phones', '79990000001'), null);
 });
 
 test('one row out of the finds; filled cells stay, text lists grow', () => {

@@ -4,7 +4,7 @@ import { trpc } from '../../lib/trpc.ts';
 import { t } from '../../lib/i18n.ts';
 import type { ListPlace } from '../lists/lists.ts';
 
-/** Возврат в список, из ячейки которого пришли по «Поиск по атрибуту»: к той же строке и на то же место таблицы. */
+/** Возврат в список, из ячейки которого пришли по «Поиск по атрибуту» или «Поиск в Telegram»: к той же строке и на то же место таблицы. */
 export function BackToList({ id, place }: { id: string; place: ListPlace }) {
   // Название — из перечня списков: сам список (до ста тысяч строк) ради него не загружается.
   const l = trpc.lists.list.useQuery({ scope: 'all' }, { select: (all) => all.find((x) => x.id === id)?.title, staleTime: 60_000 });

@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import clsx from 'clsx';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
-import { Check, ClipboardPaste, Copy, FileSearch, Gauge, Lock, MoveHorizontal, Plus, Trash2 } from 'lucide-react';
+import { Check, ClipboardPaste, Copy, FileSearch, Gauge, Lock, MoveHorizontal, Plus, Send, Trash2 } from 'lucide-react';
 import {
-  LIST_MAX_CELL, LIST_MAX_ROWS, listCellCut, listCellFill, listCellInvalid, listCellQuery, listFillInk, listFillKey, listFillable,
+  LIST_MAX_CELL, LIST_MAX_ROWS, listCellCut, listCellFill, listCellInvalid, listCellQuery, listCellTgUser, listFillInk, listFillKey, listFillable,
   LIST_PINDEX,
   LIST_TEXTLIST,
   newId,
@@ -63,8 +63,8 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
   canSearch?: boolean;
   /** Куда вернулись из поиска; читается один раз — при открытии вкладки. */
   place: ListPlace;
-  /** «Поиск по атрибуту» по ячейке; второй аргумент — место, куда потом возвращаться. Нет — нет и пункта меню (публичная страница). */
-  onSearch?: (q: { kind: string; value: string }, place: ListPlace) => void;
+  /** Поиск по ячейке — по атрибуту или в Telegram; второй аргумент — место, куда потом возвращаться. Нет — нет и пунктов меню (публичная страница). */
+  onSearch?: (q: { kind: string; value: string } | { tgUser: string }, place: ListPlace) => void;
   /** Нет — структуру здесь не показывают (публичная страница). */
   onOpenStructure?: () => void;
 }) {
@@ -354,6 +354,8 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
     const row = rows.find((r) => r.id === c.row);
     const column = columns.find((x) => x.id === c.col);
     const q = row && column ? listCellQuery(row, column) : null;
+    const tgUser = row && column ? listCellTgUser(row, column) : null;
+    const placeOf = (): ListPlace => ({ row: c.row, col: c.col, top: visible[rowAt(boxRef.current?.scrollTop ?? 0)]?.row.id, find: query.trim() || undefined });
     return [
       { label: t('Скопировать'), icon: Copy, hint: 'Ctrl+C', disabled: !valueOf(c), onSelect: () => void copyCell(c) },
       ...(q && onSearch
@@ -361,8 +363,11 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
             label: t('Поиск по атрибуту'),
             icon: FileSearch,
             disabled: !canSearch || !q.value,
-            onSelect: () => onSearch(q, { row: c.row, col: c.col, top: visible[rowAt(boxRef.current?.scrollTop ?? 0)]?.row.id, find: query.trim() || undefined }),
+            onSelect: () => onSearch(q, placeOf()),
           }]
+        : []),
+      ...(tgUser !== null && onSearch
+        ? [{ label: t('Поиск в Telegram'), icon: Send, disabled: !canSearch || !tgUser, onSelect: () => onSearch({ tgUser }, placeOf()) }]
         : []),
       ...pindexItems(c, q?.value ?? ''),
     ];

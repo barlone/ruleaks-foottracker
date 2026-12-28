@@ -6,7 +6,7 @@ import {
   LIST_MAX_CELL, LIST_PHONE_KINDS, LIST_SEARCH_KINDS, LIST_TEXTLIST, joinTextList, listOpenColumns, textListItems, listConditionColumns, listPhoneKind, listRowAdmitted, listSearchVariants, normalizeListCell, textListItemText,
   type ListColumn, type ListPhoneKind, type ListRow, type ListRowFilter, type ListSearchVariant,
 } from './lists.ts';
-import { LEAK_FIELDS, parseNameQuery, tgIdOf, type LeakCard, type LeakField, type LeakTuple, type SearchKindId } from './search.ts';
+import { LEAK_FIELDS, parseNameQuery, parseTgUser, tgIdOf, type LeakCard, type LeakField, type LeakTuple, type SearchKindId } from './search.ts';
 
 // «Поиск списком» (вкладка поиска по атрибутам): для каждой строки исходного списка делаются поиски по выбранным
 // вариантам, записи всех утечек сводятся в строки списка результатов. Здесь — общее для сервера и страницы:
@@ -335,6 +335,16 @@ export function listCellQuery(row: ListRow, column: Pick<ListColumn, 'id' | 'typ
   const kind = LIST_SEARCH_KINDS[column.type]!;
   const [q] = listRowQueries(row, [{ id: kind, kind, columns: [column.id], withBday: false, defaultOn: true }]);
   return { kind, value: q?.value ?? '' };
+}
+
+/**
+ * Поиск в Telegram по ячейке колонки Telegram ID: ID или, в отличие от listCellQuery, ник — их принимает тот раздел.
+ * null — колонка другого типа; '' — искать нечем (пусто, ID группы, не похоже на пользователя).
+ */
+export function listCellTgUser(row: ListRow, column: Pick<ListColumn, 'id' | 'type'>): string | null {
+  if (column.type !== 'tgids') return null;
+  const user = parseTgUser(row.cells[column.id] ?? '');
+  return user ? (user.kind === 'nik' ? `@${user.value}` : user.value) : '';
 }
 
 /** Строка исходного списка, отобранная в поиск: её id, номер в списке (с 1) и поиски по ней. */

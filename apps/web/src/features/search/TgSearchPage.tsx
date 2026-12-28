@@ -12,6 +12,8 @@ import { fmtUtc } from '../../lib/format.ts';
 import { currentLang, locale, t, tn, tx } from '../../lib/i18n.ts';
 import { TgPdfDialog } from './TgPdfDialog.tsx';
 import { AddToDossierDialog, type PendingPost, type PendingValue } from './AddToDossierDialog.tsx';
+import { BackToList } from './BackToList.tsx';
+import { listPlace, type ListPlace } from '../lists/lists.ts';
 import { JobStatus, ModeTabs, ResultBar, SearchLayout } from './common.tsx';
 import { useFormOfJob, useRunOnMount, useSearchJob } from './job.ts';
 import { CommentList, MonthActivity, MultiUserList, NamedUserList, WeekActivity } from './TgResults.tsx';
@@ -43,6 +45,9 @@ const MODE_ICONS: Record<TgModeId, LucideIcon> = {
   byname: UserSearch,
 };
 
+/** Место в списке, из которого пришли: ссылка «← в список …» переживает новый поиск и открытие истории. */
+const cameFrom = (s: ListPlace & { list?: string }) => ({ list: s.list, ...listPlace(s) });
+
 /** «Поиск в Telegram» — /tgsearch бота. */
 export function TgSearchPage() {
   const params = useSearch({ from: '/search/telegram' });
@@ -69,7 +74,7 @@ export function TgSearchPage() {
     if (start.isPending || !v.trim()) return; // двойной щелчок по кандидату не начинает два поиска
     setMode(m);
     setValue(v);
-    void navigate({ search: { mode: m, q: v } });
+    void navigate({ search: (prev) => ({ mode: m, q: v, ...cameFrom(prev) }) });
     start.mutate({ section: 'tg', mode: m, value: v.trim() }, {
       onSuccess: (j) => {
         started.current = j.id;
@@ -101,9 +106,10 @@ export function TgSearchPage() {
     <SearchLayout
       section="tg"
       title={t('Поиск в Telegram')}
+      titleExtra={params.list && <BackToList id={params.list} place={listPlace(params)} />}
       subtitle={t('Комментарии, реакции, ответы и активность пользователя в открытых группах и каналах.')}
       activeId={jobId}
-      onOpen={(id) => void navigate({ search: { job: id } })}
+      onOpen={(id) => void navigate({ search: (prev) => ({ ...cameFrom(prev), job: id }) })}
     >
       {/* Запрос в поле при переключении вида остаётся. */}
       <ModeTabs modes={TG_MODES} icons={MODE_ICONS} value={mode} onChange={setMode} compact />

@@ -1,3 +1,5 @@
+import { isServerFileUrl } from './publicLink.ts';
+
 // Ограничения на встроенные медиафайлы досье. Небольшая картинка лежит в самом элементе (data URL в jsonb), поэтому
 // её размер ограничен — иначе страница досье и экспорт раздуваются. Файл больше лимита уходит в хранилище сервера
 // ([userstorage] store-dir) в счёт квоты пользователя — тогда в элементе адрес /user-files/media/<досье>/<файл>;
@@ -46,7 +48,7 @@ export const isPdfMedia = (m: { url: string; format?: string }) => m.format === 
  * PDF, который открывает просмотрщик браузера, а картинкой не показать: встроенный (data URL) или лежащий в
  * хранилище сервера. У PDF с Гугл-диска в url миниатюра, а открывает его плеер Диска (embedUrl).
  */
-export const isLocalPdf = (m: { url: string; format?: string }) => isPdfUrl(m.url) || (m.format === 'pdf' && serverMediaRef(m.url) !== null);
+export const isLocalPdf = (m: { url: string; format?: string }) => isPdfUrl(m.url) || (m.format === 'pdf' && isServerFileUrl(m.url));
 
 /** Наибольшая длина внешнего адреса медиафайла. */
 export const MEDIA_URL_MAX = 2048;

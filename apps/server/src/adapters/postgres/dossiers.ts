@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Dossier, DossierItem, DossierSummary, Share, Tag } from '@ft/shared';
 import { DOSSIERS_SHOWN, isUuid } from '@ft/shared';
 import type { DossierAttr, DossierContent, DossierHead, DossierPatch, DossierRepo, ListFilter, Scope, UidMatch } from '../../ports.ts';
-import { inChunks, json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, mustUuid, newObjectId, notFound, reads, tx, type Db, type Tx } from './db.ts';
+import { inChunks, json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, mustUuid, newObjectId, notFound, reads, tx, type Db, type Tx, findPublicId, setVisibilitySql } from './db.ts';
 import { releaseSnapshots } from './searches.ts';
 
 // Досье в PostgreSQL: dossiers + dossier_items (тело элемента — jsonb data по типу), dossier_members,
@@ -140,20 +140,24 @@ export class PgDossiers implements DossierRepo {
     }));
   }
 
+  findPublic(token: string) {
+    return findPublicId(this.db, 'dossiers', token);
+  }
+
   async heads(ids: string[], opts: { noCovers?: boolean } = {}): Promise<DossierHead[]> {
     const uuids = [...new Set(ids.filter(isUuid))];
     if (!uuids.length) return [];
     const r = await this.db.query<{
-      id: string; owner_id: string; kind: Dossier['kind']; title: string; visibility: Dossier['visibility']; cover_url: string | null; shares: Share[];
+      id: string; owner_id: string; kind: Dossier['kind']; title: string; visibility: Dossier['visibility']; public_token: string | null; cover_url: string | null; shares: Share[];
     }>(
-      `SELECT d.id, d.owner_id, d.kind, d.title, d.visibility,
+      `SELECT d.id, d.owner_id, d.kind, d.title, d.visibility, d.public_token,
               ${opts.noCovers ? 'NULL::text' : `(SELECT i.data->>'url' FROM dossier_items i WHERE i.dossier_id = d.id AND i.media_id = d.cover_media_id LIMIT 1)`} AS cover_url,
               coalesce((SELECT jsonb_agg(jsonb_build_object('userId', s.user_id, 'displayName', u.display_name, 'role', s.role) ORDER BY s.created_at)
                         FROM dossier_shares s JOIN users u ON u.id = s.user_id WHERE s.dossier_id = d.id), '[]'::jsonb) AS shares
        FROM dossiers d WHERE d.id = ANY($1::uuid[]) AND d.deleted_at IS NULL`,
       [uuids],
     );
-    return r.rows.map((x) => ({ id: x.id, ownerId: x.owner_id, kind: x.kind, title: x.title, visibility: x.visibility, coverMediaUrl: x.cover_url, shares: x.shares }));
+    return r.rows.map((x) => ({ id: x.id, ownerId: x.owner_id, kind: x.kind, title: x.title, visibility: x.visibility, publicToken: x.public_token, coverMediaUrl: x.cover_url, shares: x.shares }));
   }
 
   async attrs(userId: string, key: string): Promise<DossierAttr[]> {
@@ -175,9 +179,9 @@ export class PgDossiers implements DossierRepo {
     const d = (
       await this.db.query<{
         id: string; uid: string; owner_id: string; kind: Dossier['kind']; title: string; summary_md: string; tags: Tag[];
-        visibility: Dossier['visibility']; cover_media_id: string | null; version: number; updated_at: Date;
+        visibility: Dossier['visibility']; public_token: string | null; cover_media_id: string | null; version: number; updated_at: Date;
       }>(
-        `SELECT id, uid, owner_id, kind, title, summary_md, ${tagsJsonSql('dossier', 'dossiers.id')} AS tags, visibility, cover_media_id, version, updated_at
+        `SELECT id, uid, owner_id, kind, title, summary_md, ${tagsJsonSql('dossier', 'dossiers.id')} AS tags, visibility, public_token, cover_media_id, version, updated_at
          FROM dossiers WHERE id = $1 AND deleted_at IS NULL`,
         [id],
       )
@@ -210,6 +214,7 @@ export class PgDossiers implements DossierRepo {
       summaryMd: d.summary_md,
       tags: d.tags,
       visibility: d.visibility,
+      publicToken: d.public_token,
       shares: shares.rows.map((s) => ({ userId: s.user_id, displayName: s.display_name, role: s.role })),
       memberIds: members.rows.map((m) => m.member_id),
       coverMediaUrl: typeof cover?.data.url === 'string' ? cover.data.url : null,
@@ -270,7 +275,7 @@ export class PgDossiers implements DossierRepo {
       };
       if (patch.title !== undefined) set('title', patch.title);
       if (patch.summaryMd !== undefined) set('summary_md', patch.summaryMd);
-      if (patch.visibility !== undefined) set('visibility', patch.visibility);
+      if (patch.visibility !== undefined) setVisibilitySql(patch.visibility, sets, vals);
       if (patch.coverMediaUrl !== undefined) {
         // Обложка — одно из изображений этого досье.
         const m = patch.coverMediaUrl

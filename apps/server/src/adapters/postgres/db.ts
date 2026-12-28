@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { isUuid } from '@ft/shared';
 import { VersionConflict } from '../../ports.ts';
+import { newPublicToken } from '../../public/token.ts';
 
 // Общие помощники PostgreSQL-хранилища (база ruleaksfoottracker, схема — packages/db/migrations).
 
@@ -120,6 +121,21 @@ export async function lockAndBump(c: Tx, table: 'dossiers' | 'investigations', i
 }
 
 /** Объекты с тегами: таблица связей — <kind>_tags, колонка объекта — <kind>_id. */
+/** Смена видимости в UPDATE: публичный режим выдаёт токен ссылки (включённый — оставляет прежний), остальные его стирают. */
+export function setVisibilitySql(visibility: string, sets: string[], vals: unknown[]) {
+  vals.push(visibility);
+  sets.push(`visibility = $${vals.length}`);
+  if (visibility !== 'public') return void sets.push('public_token = NULL');
+  vals.push(newPublicToken());
+  sets.push(`public_token = coalesce(public_token, $${vals.length})`);
+}
+
+/** Id живого объекта по токену публичной ссылки. */
+export async function findPublicId(q: Q, table: 'dossiers' | 'investigations' | 'lists', token: string): Promise<string | null> {
+  const r = await q.query<{ id: string }>(`SELECT id FROM ${table} WHERE public_token = $1 AND visibility = 'public' AND deleted_at IS NULL`, [token]);
+  return r.rows[0]?.id ?? null;
+}
+
 export type TaggedKind = 'dossier' | 'investigation' | 'list';
 
 /** Теги объекта как jsonb-массив Tag (в порядке position); obj — выражение с id досье/расследования. */

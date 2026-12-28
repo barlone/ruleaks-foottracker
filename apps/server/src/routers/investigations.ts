@@ -6,10 +6,10 @@ import {
 } from '@ft/shared';
 import { withEdgeSides } from '@ft/shared';
 import { badParentNodes, sameLevelEdges } from '@ft/shared';
-import { can, roleOf, type Action } from '../authz.ts';
+import { allows, can, roleOfInvestigation, type Action } from '../authz.ts';
 import { exportInvestigation } from '../export/build.ts';
 import { investigationPdf } from '../pdf/report.ts';
-import { activeProcedure, authedProcedure, exportProcedure, packageProcedure, publicProcedure, router, type Ctx } from '../trpc.ts';
+import { activeProcedure, authedProcedure, checkOpening, exportProcedure, packageProcedure, router, type Ctx } from '../trpc.ts';
 import { VersionConflict } from '../ports.ts';
 import { Base, checkBase } from './stamps.ts';
 import { TagIds, checkTagIds } from './tags.ts';
@@ -19,21 +19,22 @@ import { ShareTargetInput } from '@ft/shared';
 async function load(ctx: Ctx, id: string, action: Action): Promise<Investigation> {
   const inv = await ctx.deps.investigations.get(id);
   const uid = ctx.user?.id ?? null;
-  if (!inv || !can(uid, 'read', inv)) throw new TRPCError({ code: 'NOT_FOUND' });
-  if (!can(uid, action, inv)) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
+  const role = inv && roleOfInvestigation(uid, inv);
+  if (!inv || !allows(role, 'read')) throw new TRPCError({ code: 'NOT_FOUND' });
+  if (!allows(role, action)) throw new TRPCError({ code: 'FORBIDDEN', message: 'NO_RIGHTS' });
   return inv;
 }
 
-/** Публичное расследование не раскрывает список доступов и непубличные досье. */
+/** Список доступа и публичную ссылку видит только владелец; привязки к досье — только доступным для чтения. */
 async function present(ctx: Ctx, inv: Investigation) {
   const uid = ctx.user?.id ?? null;
-  const role = roleOf(uid, inv) ?? 'viewer';
-  // Без входа досье не видны вовсе — шапки не запрашиваем; иначе одной выборкой проверяем право чтения.
-  const dossierIds = uid ? inv.nodes.flatMap((n) => (n.dossierId ? [n.dossierId] : [])) : [];
+  const role = roleOfInvestigation(uid, inv) ?? 'viewer';
+  const dossierIds = inv.nodes.flatMap((n) => (n.dossierId ? [n.dossierId] : []));
   const readable = new Set((await ctx.deps.dossiers.heads(dossierIds, { noCovers: true })).filter((h) => can(uid, 'read', h)).map((h) => h.id));
   return {
     ...inv,
     shares: role === 'owner' ? inv.shares : [],
+    publicToken: role === 'owner' ? inv.publicToken : null,
     nodes: inv.nodes.map((n) => ({ ...n, dossierId: n.dossierId && readable.has(n.dossierId) ? n.dossierId : null })),
     role,
   };
@@ -65,8 +66,8 @@ export const investigationsRouter = router({
     }))
     .query(({ ctx, input: { scope, ...filter } }) => ctx.deps.investigations.list(ctx.user.id, scope, filter)),
 
-  /** Публичные расследования открываются и без входа. */
-  get: publicProcedure.input(z.object({ id: z.string() })).query(async ({ ctx, input }) => present(ctx, await load(ctx, input.id, 'read'))),
+  /** Публичные — любому вошедшему; без входа они открываются по ссылке (routers/publicLink.ts). */
+  get: authedProcedure.input(z.object({ id: z.string() })).query(async ({ ctx, input }) => present(ctx, await load(ctx, input.id, 'read'))),
 
   create: activeProcedure
     .input(z.object({ title: z.string().trim().min(1).max(256), descriptionMd: z.string().max(100_000).default('') }))
@@ -166,10 +167,11 @@ export const investigationsRouter = router({
     return present(ctx, await ctx.deps.investigations.removeHypothesis(input.id, input.hypothesisId));
   }),
 
-  setVisibility: activeProcedure
+  /** public — открыть по ссылке /p/<токен> без входа (public/view.ts); другое значение прежнюю ссылку гасит навсегда. */
+  setVisibility: authedProcedure
     .input(z.object({ id: z.string(), version: z.number().int(), visibility: InvestigationVisibility }))
     .mutation(async ({ ctx, input }) => {
-      await load(ctx, input.id, 'manage');
+      checkOpening(ctx.user, (await load(ctx, input.id, 'manage')).visibility, input.visibility);
       return present(ctx, await ctx.deps.investigations.update(input.id, input.version, { visibility: input.visibility }));
     }),
 

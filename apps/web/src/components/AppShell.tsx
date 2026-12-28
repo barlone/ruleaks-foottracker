@@ -117,6 +117,18 @@ function Shell() {
     if (theme) applyTheme(theme);
   }, [theme]);
 
+  // Публичная страница одинакова для всех, вошедших и нет: ни меню, ни правки — и сессию ждать незачем.
+  if (path.startsWith('/p/')) {
+    return (
+      <div className="bg-grid h-full">
+        <main className="relative z-10 h-full overflow-auto">
+          <Outlet />
+        </main>
+        <Toaster />
+      </div>
+    );
+  }
+
   if (me.isLoading) {
     return (
       <div className="grid h-full place-items-center">
@@ -125,22 +137,8 @@ function Shell() {
     );
   }
 
-  // Без сессии доступны только публичные расследования и страница входа по ссылке из бота.
-  if (!me.data) {
-    if (path === '/login') return <Outlet />;
-    if (/^\/investigations\/[^/]+$/.test(path)) {
-      return (
-        <div className="bg-grid flex h-full flex-col">
-          {!full && <TopBar />}
-          <main className="relative z-10 min-h-0 flex-1">
-            <Outlet />
-          </main>
-          <Toaster />
-        </div>
-      );
-    }
-    return <LoginPage />;
-  }
+  // Без сессии доступна только страница входа по ссылке из бота.
+  if (!me.data) return path === '/login' ? <Outlet /> : <LoginPage />;
 
   return (
     <div className="bg-grid flex h-full">
@@ -198,18 +196,6 @@ function GearInfoIcon({ size = 20 }: { size?: number }) {
       <circle cx="12" cy="8.4" r="0.6" fill="currentColor" stroke="none" />
       <path d="M12 11v5" />
     </svg>
-  );
-}
-
-function TopBar() {
-  const mode = trpc.auth.mode.useQuery();
-  return (
-    <header className="relative z-10 flex h-14 items-center justify-between border-b border-line px-5">
-      <Brand />
-      <Link to="/search">
-        <Button variant="primary" size="sm">{mode.data === 'internal' ? t('Войти через Telegram') : t('Войти')}</Button>
-      </Link>
-    </header>
   );
 }
 

@@ -1,6 +1,6 @@
 import { isUuid, normalizeListCell, retypedListColumns, type DataList, type DataListSummary, type ListCellEdit, type ListColumn, type ListRow, type Share, type Tag } from '@ft/shared';
 import { VersionConflict, type DataListHead, type DataListPatch, type DataListRepo, type DataListRewrite, type DataListStamp, type ListFilter, type Scope } from '../../ports.ts';
-import { json, likePattern, mustUuid, newObjectId, notFound, replaceTags, tagsFilterSql, tagsJsonSql, tx, type Db, type Q, type Tx } from './db.ts';
+import { json, likePattern, mustUuid, newObjectId, notFound, replaceTags, tagsFilterSql, tagsJsonSql, tx, type Db, type Q, type Tx, findPublicId, setVisibilitySql } from './db.ts';
 
 // Списки в PostgreSQL: lists (свойства и структура — колонки в jsonb), list_rows (строка = jsonb «id колонки →
 // значение», порядок — дробная position), list_shares, list_tags. Любая правка повышает lists.version; версию
@@ -16,19 +16,19 @@ const BATCH = 5000;
 const MIN_STEP = 1e-6;
 
 interface HeadRow {
-  id: string; owner_id: string; title: string; description_md: string; tags: Tag[]; visibility: DataList['visibility'];
+  id: string; owner_id: string; title: string; description_md: string; tags: Tag[]; visibility: DataList['visibility']; public_token: string | null;
   columns: ListColumn[]; version: number; updated_at: Date; row_count: number; shares: Share[];
 }
 
 const toHead = (x: HeadRow): DataListHead => ({
-  id: x.id, ownerId: x.owner_id, title: x.title, descriptionMd: x.description_md, tags: x.tags, visibility: x.visibility,
+  id: x.id, ownerId: x.owner_id, title: x.title, descriptionMd: x.description_md, tags: x.tags, visibility: x.visibility, publicToken: x.public_token,
   shares: x.shares, columns: x.columns, version: x.version, updatedAt: x.updated_at.toISOString(), rowCount: x.row_count,
 });
 
 async function selectHead(q: Q, id: string): Promise<DataListHead | null> {
   if (!isUuid(id)) return null;
   const r = await q.query<HeadRow>(
-    `SELECT l.id, l.owner_id, l.title, l.description_md, ${tagsJsonSql('list', 'l.id')} AS tags, l.visibility, l.columns,
+    `SELECT l.id, l.owner_id, l.title, l.description_md, ${tagsJsonSql('list', 'l.id')} AS tags, l.visibility, l.public_token, l.columns,
             l.version, l.updated_at, ${ROW_COUNT_SQL} AS row_count,
             coalesce((SELECT jsonb_agg(jsonb_build_object('userId', s.user_id, 'displayName', u.display_name, 'role', s.role) ORDER BY s.created_at)
                       FROM list_shares s JOIN users u ON u.id = s.user_id WHERE s.list_id = l.id), '[]'::jsonb) AS shares
@@ -167,6 +167,10 @@ export class PgLists implements DataListRepo {
     }));
   }
 
+  findPublic(token: string) {
+    return findPublicId(this.db, 'lists', token);
+  }
+
   head(id: string): Promise<DataListHead | null> {
     return selectHead(this.db, id);
   }
@@ -207,7 +211,7 @@ export class PgLists implements DataListRepo {
       };
       if (patch.title !== undefined) set('title', patch.title);
       if (patch.descriptionMd !== undefined) set('description_md', patch.descriptionMd);
-      if (patch.visibility !== undefined) set('visibility', patch.visibility);
+      if (patch.visibility !== undefined) setVisibilitySql(patch.visibility, sets, vals);
       if (sets.length) await c.query(`UPDATE lists SET ${sets.join(', ')} WHERE id = $1`, vals);
       if (patch.tagIds !== undefined) await replaceTags(c, 'list', id, patch.tagIds);
       await bump(c, id);

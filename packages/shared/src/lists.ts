@@ -49,7 +49,6 @@ export const ListRow = z.object({
   cells: z.record(Id, z.string().max(LIST_MAX_CELL)),
 });
 
-/** Списки, как досье, публичными не бывают: в них те же персональные данные. */
 export const DataList = z.object({
   id: Id,
   ownerId: Id,
@@ -57,6 +56,8 @@ export const DataList = z.object({
   descriptionMd: z.string().max(100_000),
   tags: z.array(Tag).max(50),
   visibility: DossierVisibility,
+  /** Токен публичной ссылки (как у досье). */
+  publicToken: z.string().nullable(),
   shares: z.array(Share),
   columns: z.array(ListColumn).max(LIST_MAX_COLUMNS),
   rows: z.array(ListRow).max(LIST_MAX_ROWS),

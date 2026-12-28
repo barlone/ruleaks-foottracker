@@ -205,8 +205,8 @@ export function ListPage() {
         onOpenChange={setSharing}
         visibility={list.visibility}
         shares={list.shares}
-        allowPublic={false}
-        onVisibility={(v) => v !== 'public' && setVisibility.mutate({ id, version: list.version, visibility: v })}
+        publicToken={list.publicToken}
+        onVisibility={(v) => setVisibility.mutate({ id, version: list.version, visibility: v })}
         onShare={(target, recipientId, role) => share.mutate({ id, target, recipientId, role })}
         onUnshare={(userId) => unshare.mutate({ id, userId })}
         error={share.error ? errorText(share.error) : null}

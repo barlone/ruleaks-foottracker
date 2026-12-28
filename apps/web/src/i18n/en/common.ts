@@ -55,6 +55,7 @@ const en: Record<string, string> = {
   'Пользователя с таким Telegram ID нет в системе (его заводит бот при выдаче токена)': 'No user with this Telegram ID in the system (the bot adds users when it issues a token)',
   'Укажите @username или Telegram ID (только цифры)': 'Enter a @username or a Telegram ID (digits only)',
   'Telegram @username или ID': 'Telegram @username or ID',
+  'Ссылка не работает: владелец закрыл публичный доступ или адрес скопирован не полностью': 'The link does not work: the owner has closed public access, or the address was not copied in full',
   'Нельзя поделиться с владельцем': 'You cannot share with the owner',
   'Такой тег уже есть в вашем словаре': 'This tag is already in your dictionary',
   'Можно ставить только теги из своего словаря': 'Only tags from your own dictionary can be used',

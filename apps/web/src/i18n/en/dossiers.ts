@@ -30,7 +30,12 @@ const en: Record<string, string> = {
   'Общее': 'Shared',
   'Видят исследователи из списка ниже — с правами чтения или правки.': 'Visible to the researchers listed below, with read or edit rights.',
   'Публичное': 'Public',
-  'Доступно по ссылке любому, даже без входа. Привязанные личные досье остаются скрытыми.': 'Anyone with the link can open it, even without signing in. Linked private dossiers stay hidden.',
+  'Связанные досье видны, только если они тоже публичные.': 'Linked dossiers are visible only if they are public too.',
+  'Досье из графа видны, только если они тоже публичные. Пользователи сайта видят расследование и в списке «Публичные».': 'Dossiers in the graph are visible only if they are public too. Site users also see the investigation in the “Public” list.',
+  'Откроет любой в интернете по ссылке, без входа: только просмотр и экспорт в PDF.': 'Anyone on the internet with the link can open it, without signing in: view and PDF export only.',
+  'Публичная ссылка': 'Public link',
+  'Чтобы закрыть доступ, выберите другой режим: эта ссылка перестанет работать, а при новом включении появится другая.': 'To close access, choose another mode: this link stops working, and turning it on again creates a different one.',
+  'Экспорт в PDF: первые {n} строк': 'PDF export: the first {n} rows',
   'Добавить': 'Add',
   'Ни с кем не поделено': 'Not shared with anyone',
 

@@ -9,8 +9,11 @@ export const Id = z.string().min(1).max(64);
 
 // ---------- Доступ ----------
 
-/** Досье: только private | shared. Публичными могут быть только расследования. */
-export const DossierVisibility = z.enum(['private', 'shared']);
+/**
+ * private — только владелец, shared — ещё и список доступа, public — вдобавок любой, у кого есть ссылка /p/<токен>
+ * (publicLink.ts): без входа, только просмотр. DossierVisibility — у досье и списков.
+ */
+export const DossierVisibility = z.enum(['private', 'shared', 'public']);
 export const InvestigationVisibility = z.enum(['private', 'shared', 'public']);
 export const ShareRole = z.enum(['viewer', 'editor']);
 
@@ -419,6 +422,8 @@ export const Dossier = z.object({
   summaryMd: z.string().max(100_000),
   tags: z.array(Tag).max(50),
   visibility: DossierVisibility,
+  /** Токен публичной ссылки; есть, только пока visibility = public. Виден одному владельцу. */
+  publicToken: z.string().nullable(),
   shares: z.array(Share),
   /** Для группы — досье участников. */
   memberIds: z.array(Id),
@@ -555,6 +560,8 @@ export const Investigation = z.object({
   descriptionMd: z.string().max(100_000),
   tags: z.array(Tag).max(50),
   visibility: InvestigationVisibility,
+  /** Токен публичной ссылки (как у досье). */
+  publicToken: z.string().nullable(),
   shares: z.array(Share),
   nodes: z.array(GraphNode),
   edges: z.array(GraphEdge),

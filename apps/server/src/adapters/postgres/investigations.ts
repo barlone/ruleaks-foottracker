@@ -1,7 +1,7 @@
 import type { Fact, GraphEdge, GraphNode, Hypothesis, Investigation, InvestigationSummary, Share, Tag } from '@ft/shared';
 import { isUuid } from '@ft/shared';
 import type { InvestigationContent, InvestigationPatch, InvestigationRepo, ListFilter, Scope, UidMatch } from '../../ports.ts';
-import { inChunks, iso, json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, newObjectId, notFound, reads, tx, wellFormed, type Db, type Tx } from './db.ts';
+import { inChunks, iso, json, likePattern, lockAndBump, replaceTags, tagsJsonSql, tagsFilterSql, newObjectId, notFound, reads, tx, wellFormed, type Db, type Tx, findPublicId, setVisibilitySql } from './db.ts';
 
 // Расследования в PostgreSQL: investigations, investigation_shares, graph_nodes, graph_edges (+ edge_facts),
 // facts (+ fact_nodes), hypotheses (+ hypothesis_evidence). Любая правка повышает investigations.version —
@@ -42,14 +42,18 @@ export class PgInvestigations implements InvestigationRepo {
     }));
   }
 
+  findPublic(token: string) {
+    return findPublicId(this.db, 'investigations', token);
+  }
+
   async get(id: string): Promise<Investigation | null> {
     if (!isUuid(id)) return null;
     const inv = (
       await this.db.query<{
         id: string; uid: string; owner_id: string; title: string; description_md: string; tags: Tag[];
-        visibility: Investigation['visibility']; version: number; updated_at: Date;
+        visibility: Investigation['visibility']; public_token: string | null; version: number; updated_at: Date;
       }>(
-        `SELECT id, uid, owner_id, title, description_md, ${tagsJsonSql('investigation', 'investigations.id')} AS tags, visibility, version, updated_at
+        `SELECT id, uid, owner_id, title, description_md, ${tagsJsonSql('investigation', 'investigations.id')} AS tags, visibility, public_token, version, updated_at
          FROM investigations WHERE id = $1 AND deleted_at IS NULL`,
         [id],
       )
@@ -100,6 +104,7 @@ export class PgInvestigations implements InvestigationRepo {
       descriptionMd: inv.description_md,
       tags: inv.tags,
       visibility: inv.visibility,
+      publicToken: inv.public_token,
       shares: shares.rows.map((s) => ({ userId: s.user_id, displayName: s.display_name, role: s.role })),
       nodes: nodes.rows.map((n) => ({
         id: n.id, type: n.type, label: n.label, dossierId: n.dossier_id, parentId: n.parent_id, props: n.props ?? {}, position: { x: n.x, y: n.y },
@@ -170,8 +175,7 @@ export class PgInvestigations implements InvestigationRepo {
       };
       if (patch.title !== undefined) set('title', patch.title);
       if (patch.descriptionMd !== undefined) set('description_md', patch.descriptionMd);
-      // Публичное расследование открывается по своему id (uuid v7: 74 случайных бита — не угадать).
-      if (patch.visibility !== undefined) set('visibility', patch.visibility);
+      if (patch.visibility !== undefined) setVisibilitySql(patch.visibility, sets, vals);
       if (sets.length) await c.query(`UPDATE investigations SET ${sets.join(', ')} WHERE id = $1`, vals);
       if (patch.tagIds !== undefined) await replaceTags(c, 'investigation', id, patch.tagIds);
     });

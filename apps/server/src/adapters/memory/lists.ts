@@ -1,5 +1,6 @@
 import { applyListCells, newId, rowsForColumns, type DataList, type DataListSummary, type ListCellEdit, type ListColumn, type ListRow, type Share } from '@ft/shared';
 import { roleOf } from '../../authz.ts';
+import { tokenFor } from '../../public/token.ts';
 import { VersionConflict, type DataListHead, type DataListPatch, type DataListRepo, type DataListRewrite, type DataListStamp, type ListFilter, type Scope } from '../../ports.ts';
 import type { MemoryTags } from './store.ts';
 
@@ -70,6 +71,10 @@ export class MemoryLists implements DataListRepo {
     return l ? this.out(l) : null;
   }
 
+  async findPublic(token: string) {
+    return [...this.map.values()].find((x) => x.visibility === 'public' && x.publicToken === token)?.id ?? null;
+  }
+
   async head(id: string): Promise<DataListHead | null> {
     const l = this.map.get(id);
     if (!l) return null;
@@ -79,7 +84,7 @@ export class MemoryLists implements DataListRepo {
 
   async create(input: Pick<DataList, 'ownerId' | 'title' | 'descriptionMd'> & { columns?: ListColumn[]; rows?: ListRow[] }) {
     const l: Stored = {
-      id: newId(), ownerId: input.ownerId, title: input.title, descriptionMd: input.descriptionMd, tagIds: [], visibility: 'private', shares: [],
+      id: newId(), ownerId: input.ownerId, title: input.title, descriptionMd: input.descriptionMd, tagIds: [], visibility: 'private', publicToken: null, shares: [],
       columns: clone(input.columns ?? []), rows: clone(input.rows ?? []), version: 1, updatedAt: now(),
     };
     this.map.set(l.id, l);
@@ -90,6 +95,7 @@ export class MemoryLists implements DataListRepo {
     const l = this.must(id);
     bump(l, version);
     Object.assign(l, clone(patch));
+    if (patch.visibility) l.publicToken = tokenFor(patch.visibility, l.publicToken);
     return this.out(l);
   }
 
@@ -188,7 +194,7 @@ function demoList(ownerId: string): Stored {
   return {
     id: newId(), ownerId, title: 'Пример: сотрудники ООО «Вектор-Энск»',
     descriptionMd: 'Демонстрационный список — все лица и номера вымышлены. Его можно править и удалить.',
-    tagIds: [], visibility: 'private', shares: [], columns,
+    tagIds: [], visibility: 'private', publicToken: null, shares: [], columns,
     rows: data.map((values) => ({
       id: newId(),
       cells: Object.fromEntries(values.flatMap((v, i) => (v ? [[columns[i]!.id, v]] : []))),

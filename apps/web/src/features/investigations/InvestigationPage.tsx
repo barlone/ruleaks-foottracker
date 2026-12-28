@@ -64,11 +64,9 @@ export function InvestigationPage() {
       <header className={clsx('border-b border-line bg-panel/60 pb-0 pl-6 pr-[30px] pt-2.5 backdrop-blur', full && 'hidden')}>
         {/* «Все расследования» и кнопки (экспорт, доступ, удаление) — одной строкой над заголовком. */}
         <div className="mb-2 flex items-center justify-between gap-4">
-          {me.data ? (
-            <Link to="/investigations" className="inline-flex items-center gap-1.5 font-mono text-xs text-mute hover:text-mint">
-              <ArrowLeft size={13} /> {t('все расследования')}
-            </Link>
-          ) : <span />}
+          <Link to="/investigations" className="inline-flex items-center gap-1.5 font-mono text-xs text-mute hover:text-mint">
+            <ArrowLeft size={13} /> {t('все расследования')}
+          </Link>
           <ObjectActions
             kind="investigation"
             size="sm"
@@ -76,9 +74,8 @@ export function InvestigationPage() {
             isOwner={inv.role === 'owner'}
             onShare={() => setSharing(true)}
             onDelete={() => remove.mutate({ id })}
-            // Публичное расследование без входа экспортировать нельзя.
-            onExportFile={me.data ? () => setExporting('file') : undefined}
-            onExportPdf={me.data ? () => setExporting('pdf') : undefined}
+            onExportFile={() => setExporting('file')}
+            onExportPdf={() => setExporting('pdf')}
           />
         </div>
         {/* Как в шапке досье: метки, название с карандашом, теги. */}
@@ -181,15 +178,13 @@ export function InvestigationPage() {
         onOpenChange={setSharing}
         visibility={inv.visibility}
         shares={inv.shares}
-        allowPublic
+        publicToken={inv.publicToken}
         onVisibility={(v) => setVisibility.mutate({ id, version: inv.version, visibility: v })}
         onShare={(target, recipientId, role) => share.mutate({ id, target, recipientId, role })}
         onUnshare={(userId) => unshare.mutate({ id, userId })}
         error={share.error ? errorText(share.error) : null}
       />
-      {me.data && (
-        <ExportDialog kind="investigation" format={exporting ?? 'file'} id={id} open={!!exporting} onOpenChange={(v) => !v && setExporting(null)} />
-      )}
+      <ExportDialog kind="investigation" format={exporting ?? 'file'} id={id} open={!!exporting} onOpenChange={(v) => !v && setExporting(null)} />
     </div>
   );
 }

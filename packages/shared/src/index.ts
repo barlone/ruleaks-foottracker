@@ -10,6 +10,7 @@ export * from './email.ts';
 export * from './attrTypes.ts';
 export * from './lists.ts';
 export * from './media.ts';
+export * from './publicLink.ts';
 export * from './highlight.ts';
 export * from './bareUrl.ts';
 export * from './graph.ts';

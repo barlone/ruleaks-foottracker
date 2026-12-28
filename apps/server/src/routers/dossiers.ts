@@ -12,7 +12,7 @@ import { can, roleOf, type Action } from '../authz.ts';
 import { exportDossier } from '../export/build.ts';
 import { dossierPdf } from '../pdf/report.ts';
 import { Conflict, VersionConflict } from '../ports.ts';
-import { activeProcedure, authedProcedure, exportProcedure, packageProcedure, router, type Ctx } from '../trpc.ts';
+import { activeProcedure, authedProcedure, checkOpening, exportProcedure, packageProcedure, router, type Ctx } from '../trpc.ts';
 import { Base, checkBase } from './stamps.ts';
 import { TagIds, checkTagIds } from './tags.ts';
 import { confirmedRecipient, notifyShared } from '../notify/share.ts';
@@ -36,10 +36,10 @@ async function load(ctx: Ctx, id: string, action: Action): Promise<Dossier> {
   return d;
 }
 
-/** Кому ещё открыто досье, видит только владелец — как в расследованиях и списках. */
+/** Кому ещё открыто досье и его публичную ссылку видит только владелец — как в расследованиях и списках. */
 const withRole = (ctx: Ctx, d: Dossier) => {
   const role = roleOf(ctx.user!.id, d)!;
-  return { ...d, items: hideWorkerPaths(d.items, ctx.user!.id), shares: role === 'owner' ? d.shares : [], role };
+  return { ...d, items: hideWorkerPaths(d.items, ctx.user!.id), shares: role === 'owner' ? d.shares : [], publicToken: role === 'owner' ? d.publicToken : null, role };
 };
 
 /**
@@ -360,10 +360,11 @@ export const dossiersRouter = router({
     return withRole(ctx, await ctx.deps.dossiers.reorderItems(input.id, input.orderedIds));
   }),
 
-  setVisibility: activeProcedure
+  /** public — открыть по ссылке /p/<токен> без входа (public/view.ts); другое значение прежнюю ссылку гасит навсегда. */
+  setVisibility: authedProcedure
     .input(z.object({ id: z.string(), version: z.number().int(), visibility: DossierVisibility }))
     .mutation(async ({ ctx, input }) => {
-      await load(ctx, input.id, 'manage');
+      checkOpening(ctx.user, (await load(ctx, input.id, 'manage')).visibility, input.visibility);
       return withRole(ctx, await ctx.deps.dossiers.update(input.id, input.version, { visibility: input.visibility }));
     }),
 

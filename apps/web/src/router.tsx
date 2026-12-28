@@ -164,8 +164,17 @@ export const adminRoute = createRoute({
   component: lazyRouteComponent(() => import('./features/admin/AdminPage.tsx'), 'AdminPage'),
 });
 
+// Публичная страница досье, расследования или списка: без входа и без меню сайта (AppShell). tab, focus, full — у
+// расследования, как на его обычной странице.
+export const publicRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/p/$token',
+  validateSearch: z.object({ tab: z.enum(['graph', 'facts', 'hypotheses']).optional().catch(undefined), focus: text, full: z.boolean().optional().catch(undefined) }),
+  component: lazyRouteComponent(() => import('./features/public/PublicPage.tsx'), 'PublicPage'),
+});
+
 const routeTree = rootRoute.addChildren([
-  indexRoute, loginRoute, searchRoute, tgSearchRoute, geoSearchRoute, pagesSearchRoute, emailSearchRoute, googleSearchRoute, vkSearchRoute, fuzzySearchRoute, dossiersRoute, dossierRoute, investigationsRoute, investigationRoute, listsRoute, listRoute, trackingsRoute, adminRoute,
+  indexRoute, loginRoute, searchRoute, tgSearchRoute, geoSearchRoute, pagesSearchRoute, emailSearchRoute, googleSearchRoute, vkSearchRoute, fuzzySearchRoute, dossiersRoute, dossierRoute, investigationsRoute, investigationRoute, listsRoute, listRoute, trackingsRoute, adminRoute, publicRoute,
 ]);
 
 // Значения из адреса роутер разбирает как JSON. Длинное целое (Gaia ID — 21 цифра, номер карты) стало бы числом

@@ -57,12 +57,13 @@ const inField = (el: EventTarget) => ['INPUT', 'TEXTAREA'].includes((el as HTMLE
 export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStructure }: {
   list: ListData;
   editable: boolean;
-  canSearch: boolean;
+  canSearch?: boolean;
   /** Куда вернулись из поиска; читается один раз — при открытии вкладки. */
   place: ListPlace;
-  /** «Поиск по атрибуту» по ячейке; второй аргумент — место, куда потом возвращаться. */
-  onSearch: (q: { kind: string; value: string }, place: ListPlace) => void;
-  onOpenStructure: () => void;
+  /** «Поиск по атрибуту» по ячейке; второй аргумент — место, куда потом возвращаться. Нет — нет и пункта меню (публичная страница). */
+  onSearch?: (q: { kind: string; value: string }, place: ListPlace) => void;
+  /** Нет — структуру здесь не показывают (публичная страница). */
+  onOpenStructure?: () => void;
 }) {
   const ops = useListOps(list.id);
   const { columns, rows } = list;
@@ -329,7 +330,7 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
     const q = row && column ? listCellQuery(row, column) : null;
     return [
       { label: t('Скопировать'), icon: Copy, hint: 'Ctrl+C', disabled: !valueOf(c), onSelect: () => void copyCell(c) },
-      ...(q
+      ...(q && onSearch
         ? [{
             label: t('Поиск по атрибуту'),
             icon: FileSearch,
@@ -396,7 +397,7 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
       <div className="py-5 pl-6 pr-[30px]">
         <Empty>
           <div>{t('У списка ещё нет колонок.')}</div>
-          <Button className="mt-4" onClick={onOpenStructure}>{t('Задать структуру')}</Button>
+          {onOpenStructure && <Button className="mt-4" onClick={onOpenStructure}>{t('Задать структуру')}</Button>}
         </Empty>
       </div>
     );

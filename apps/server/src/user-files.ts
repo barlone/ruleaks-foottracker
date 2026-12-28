@@ -1,6 +1,6 @@
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { SERVER_MEDIA_MAX_BYTES, SERVER_MEDIA_PATH, WACZ_ATTACH_MAX_BYTES, WACZ_UPLOAD_PATH } from '@ft/shared';
+import { PUBLIC_MEDIA_PATH, PublicToken, SERVER_MEDIA_MAX_BYTES, SERVER_MEDIA_PATH, WACZ_ATTACH_MAX_BYTES, WACZ_UPLOAD_PATH } from '@ft/shared';
 import { can } from './authz.ts';
 import { errorLine } from './alerting.ts';
 import { attachErrorCode, attachUploadedWacz, checkAttachPlace } from './archive/attach.ts';
@@ -18,6 +18,7 @@ import { loadAccess, sessionOf } from './trpc.ts';
 //    убираются.
 //  • POST /user-files/wacz/<досье>/<ссылка> — готовый WACZ, снятый другим сервисом, как архив ссылки досье
 //    (archive/attach.ts): в счёт квоты, до WACZ_ATTACH_MAX_BYTES; проверяется, что это WACZ. Ответ — { archiveId }.
+//  • GET /user-files/public/<токен>/<файл> — без входа, файл публичного досье по токену его ссылки.
 //  • GET /user-files/media/<досье>/<файл> — любому, кто может читать досье. Файл неизменяем: ETag = sha256, кэш в
 //    браузере без срока (private). Тип — тот, что определён при загрузке; ответ помечен CSP sandbox: открытый
 //    отдельной вкладкой файл не исполняет скриптов на origin сайта.
@@ -130,18 +131,30 @@ export function registerUserFiles(app: FastifyInstance, deps: Deps) {
     if (!userId) return reply.code(401).send();
     const [head] = await deps.dossiers.heads([req.params.dossierId], { noCovers: true });
     if (!head || !can(userId, 'read', head)) return reply.code(404).send();
-    const got = await openStoredMedia(deps, head.id, req.params.fileId);
+    return sendMedia(req, reply, head.id, req.params.fileId);
+  });
+
+  // Публичная страница досье (/p/<токен>): тот же файл без входа, пока ссылка открыта.
+  app.get<{ Params: { token: string; fileId: string } }>(`${PUBLIC_MEDIA_PATH}/:token/:fileId`, async (req, reply) => {
+    const token = PublicToken.safeParse(req.params.token);
+    const dossierId = token.success ? await deps.dossiers.findPublic(token.data) : null;
+    if (!dossierId) return reply.code(404).send();
+    return sendMedia(req, reply, dossierId, req.params.fileId);
+  });
+
+  async function sendMedia(req: FastifyRequest, reply: FastifyReply, dossierId: string, fileId: string) {
+    const got = await openStoredMedia(deps, dossierId, fileId);
     if (!got) return reply.code(404).send();
 
     const etag = `"${got.file.sha256}"`;
     reply
       .header('ETag', etag)
-      // Только этому пользователю: права на досье у другого могут быть иными.
+      // Не хранить: права на досье у другого пользователя могут быть иными, а публичную ссылку могут закрыть.
       .header('Cache-Control', 'private, no-store')
       .header('X-Content-Type-Options', 'nosniff')
       .header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
       .header('Content-Disposition', 'inline');
     if (req.headers['if-none-match'] === etag) return reply.code(304).send();
     return reply.header('Content-Type', got.mime).header('Content-Length', got.file.size).send(got.open());
-  });
+  }
 }

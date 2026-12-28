@@ -4,13 +4,13 @@ import { DossierVisibility, LIST_MAX_COLUMNS, LIST_MAX_ROWS, ListCellEdit, ListC
 import { can, roleOf, type Action } from '../authz.ts';
 import type { DataListHead } from '../ports.ts';
 import { listXlsx } from '../xlsx/listBook.ts';
-import { activeProcedure, authedProcedure, exportProcedure, router, type Ctx } from '../trpc.ts';
+import { activeProcedure, authedProcedure, checkOpening, exportProcedure, router, type Ctx } from '../trpc.ts';
 import { TagIds, checkTagIds } from './tags.ts';
 import { confirmedRecipient, notifyShared } from '../notify/share.ts';
 import { ShareTargetInput } from '@ft/shared';
 
 // Списки («пакетные операции»): именованные таблицы с типизированными колонками. Доступ — как у досье:
-// личный или общий (по списку доступа), публичных нет.
+// личный, общий (по списку доступа) или публичный (ещё и по ссылке, без входа — routers/publicLink.ts).
 
 /** Список без строк — права и структура; чужой недоступный список — NOT_FOUND. */
 async function loadHead(ctx: Ctx, id: string, action: Action): Promise<DataListHead> {
@@ -21,10 +21,10 @@ async function loadHead(ctx: Ctx, id: string, action: Action): Promise<DataListH
   return l;
 }
 
-/** Список доступа видит только владелец. */
+/** Список доступа и публичную ссылку видит только владелец. */
 function present(ctx: Ctx, l: DataList) {
   const role = roleOf(ctx.user?.id ?? null, l) ?? 'viewer';
-  return { ...l, shares: role === 'owner' ? l.shares : [], role };
+  return { ...l, shares: role === 'owner' ? l.shares : [], publicToken: role === 'owner' ? l.publicToken : null, role };
 }
 
 /** Значения для «неизменяемых» колонок: правка со страницы, открытой до того, как колонку сделали неизменяемой. */
@@ -137,10 +137,11 @@ export const listsRouter = router({
     return listXlsx(l, input);
   }),
 
-  setVisibility: activeProcedure
+  /** public — открыть по ссылке /p/<токен> без входа (public/view.ts); другое значение прежнюю ссылку гасит навсегда. */
+  setVisibility: authedProcedure
     .input(z.object({ id: z.string(), version: z.number().int(), visibility: DossierVisibility }))
     .mutation(async ({ ctx, input }) => {
-      await loadHead(ctx, input.id, 'manage');
+      checkOpening(ctx.user, (await loadHead(ctx, input.id, 'manage')).visibility, input.visibility);
       return present(ctx, await ctx.deps.lists.update(input.id, input.version, { visibility: input.visibility }));
     }),
 

@@ -8,7 +8,7 @@ import {
   ArrowLeft, Camera, ChevronDown, ChevronUp, ExternalLink, FileSearch, Link2, MailSearch, Maximize2, NotebookPen, Pencil, PenLine, Plus, X, ClipboardPaste,
 } from 'lucide-react';
 import {
-  ATTR_PAIRS, ATTR_TYPES, DOSSIER_MEDIA_MAX_BYTES, pairAllowed, LEAK_FIELDS, MEDIA_FILE_MAX_BYTES, attrCopyValue, attrDisplayValue, attrTypeLabel, dossierMediaBytes, FIELD_TO_KIND,
+  ATTR_PAIRS, ATTR_TYPES, DOSSIER_MEDIA_MAX_BYTES, pairAllowed, MEDIA_FILE_MAX_BYTES, attrCopyValue, attrDisplayValue, attrTypeLabel, dossierMediaBytes, FIELD_TO_KIND,
   POST_KIND_LABELS, findDuplicate, newId, type DossierItem, type LeakField, type SearchSection,
   MEDIA_ACCEPT, SERVER_MEDIA_MAX_BYTES, isLocalPdf, isPdfUrl, parseEmail, stripHighlight, type ArchiveFormat, type ArchiveTarget,
   itemStamp,
@@ -48,46 +48,12 @@ import { PHOTO_ALBUM, PLATFORM_LABELS, attrLabelOf, platformLabel } from './labe
 import { showOrder, type SaveOrder } from './order.ts';
 import { RelationsCard } from './RelationsCard.tsx';
 import { AttrGlyph } from '../../components/AttrGlyph.tsx';
+import { groupAttributes, orderAttributes, parentOf } from './attrOrder.ts';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
 import { attrGlyph } from '../../lib/attrGlyphs.ts';
 
 type Of<T extends DossierItem['type']> = Extract<DossierItem, { type: T }>;
 type NewItem = RouterInputs['dossiers']['addItem']['item'];
-
-/** Порядок атрибутов по важности; остальные поля — после ссылок в порядке LEAK_FIELDS, свои — перед «Прочим». */
-const ATTR_ORDER: string[] = ['names', 'bdays', 'inns', 'pasps', 'forpasps', 'snilss', 'phones', 'emails', 'addrs', 'weblinks'];
-const attrRank = (key: string) => {
-  if (key === 'infos') return 1000;
-  const i = ATTR_ORDER.indexOf(key);
-  if (i >= 0) return i;
-  const j = Object.keys(LEAK_FIELDS).indexOf(key);
-  return j >= 0 ? 100 + j : 900;
-};
-/** Стабильная сортировка: внутри одного типа атрибуты остаются в порядке добавления. */
-const sortAttributes = (list: Of<'attribute'>[]) => list.map((a, i) => ({ a, i })).sort((x, y) => attrRank(x.a.key) - attrRank(y.a.key) || x.i - y.i).map((x) => x.a);
-/**
- * Порядок показа атрибутов. Сервер отдаёт элементы по position; пока пользователь ничего не переставлял, позиции
- * атрибутов идут в порядке их создания — тогда действует порядок по важности. Перестановка мышкой записывает в
- * position новый порядок (reorderItems), и с этого момента он и показывается; новый атрибут встаёт в конец.
- */
-function orderAttributes(list: Of<'attribute'>[]): Of<'attribute'>[] {
-  const byCreated = [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.position - b.position);
-  const custom = list.some((a, i) => a.id !== byCreated[i]!.id);
-  return custom ? list : sortAttributes(list);
-}
-
-/** Подчинённый ли атрибут: родитель должен быть в списке (у удалённого родителя связь снята сервером, но на всякий случай). */
-const parentOf = (a: Of<'attribute'>, byId: Map<string, Of<'attribute'>>) => (a.parentId && byId.has(a.parentId) ? a.parentId : undefined);
-
-/** Связанные пары: подчинённые атрибуты идут сразу под родителем, в своём порядке. */
-function groupAttributes(ids: string[], byId: Map<string, Of<'attribute'>>): string[] {
-  const out: string[] = [];
-  for (const id of ids) {
-    if (parentOf(byId.get(id)!, byId)) continue;
-    out.push(id, ...ids.filter((x) => parentOf(byId.get(x)!, byId) === id));
-  }
-  return out;
-}
 
 export function DossierPage() {
   const { id } = useParams({ from: '/dossiers/$id' });
@@ -482,8 +448,8 @@ export function DossierPage() {
         onOpenChange={setSharing}
         visibility={d.visibility}
         shares={d.shares}
-        allowPublic={false}
-        onVisibility={(v) => v !== 'public' && setVisibility.mutate({ id, version: d.version, visibility: v })}
+        publicToken={d.publicToken}
+        onVisibility={(v) => setVisibility.mutate({ id, version: d.version, visibility: v })}
         onShare={(target, recipientId, role) => share.mutate({ id, target, recipientId, role })}
         onUnshare={(userId) => unshare.mutate({ id, userId })}
         error={share.error ? errorText(share.error) : null}

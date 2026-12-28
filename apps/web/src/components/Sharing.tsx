@@ -1,9 +1,9 @@
 import { errorText } from '../lib/errors.ts';
 import { trpc } from '../lib/trpc.ts';
 import { useState } from 'react';
-import { Globe, Lock, Users, X } from 'lucide-react';
-import { parseShareTarget, type Share } from '@ft/shared';
-import { Button, Dialog, Field, Input, Select, Tag } from './ui.tsx';
+import { ExternalLink, Globe, Lock, Users, X } from 'lucide-react';
+import { parseShareTarget, publicPath, type Share } from '@ft/shared';
+import { Button, CopyButton, Dialog, Field, Input, Select, Tag } from './ui.tsx';
 import { t } from '../lib/i18n.ts';
 
 export type Visibility = 'private' | 'shared' | 'public';
@@ -14,9 +14,16 @@ export function VisibilityTag({ v }: { v: Visibility }) {
   return <Tag tone="dim"><Lock size={11} /> {t('личное')}</Tag>;
 }
 
-/** Диалог доступа: общий для досье и расследований. Публичность — только у расследований. */
+/** Что ещё видно по публичной ссылке, кроме самого объекта. */
+const PUBLIC_NOTE = {
+  dossier: 'Связанные досье видны, только если они тоже публичные.',
+  investigation: 'Досье из графа видны, только если они тоже публичные. Пользователи сайта видят расследование и в списке «Публичные».',
+  list: '',
+} as const;
+
+/** Диалог доступа: общий для досье, расследований и списков. */
 export function ShareDialog({
-  id, kind, open, onOpenChange, visibility, shares, allowPublic, onVisibility, onShare, onUnshare, error,
+  id, kind, open, onOpenChange, visibility, shares, publicToken, onVisibility, onShare, onUnshare, error,
 }: {
   id: string;
   kind: 'list' | 'dossier' | 'investigation';
@@ -24,7 +31,8 @@ export function ShareDialog({
   onOpenChange: (v: boolean) => void;
   visibility: Visibility;
   shares: Share[];
-  allowPublic: boolean;
+  /** Токен публичной ссылки — есть, пока видимость public. */
+  publicToken: string | null;
   onVisibility: (v: Visibility) => void;
   /** target — @username или Telegram ID как ввёл пользователь (сервер разбирает parseShareTarget). */
   onShare: (target: string, recipientId: string, role: 'viewer' | 'editor') => void;
@@ -39,9 +47,10 @@ export function ShareDialog({
   const levels: { v: Visibility; icon: typeof Lock; title: string; text: string }[] = [
     { v: 'private', icon: Lock, title: t('Личное'), text: t('Видите только вы. Список доступа сохраняется, но не действует.') },
     { v: 'shared', icon: Users, title: t('Общее'), text: t('Видят исследователи из списка ниже — с правами чтения или правки.') },
-    ...(allowPublic
-      ? [{ v: 'public' as const, icon: Globe, title: t('Публичное'), text: t('Доступно по ссылке любому, даже без входа. Привязанные личные досье остаются скрытыми.') }]
-      : []),
+    {
+      v: 'public', icon: Globe, title: t('Публичное'),
+      text: [t('Откроет любой в интернете по ссылке, без входа: только просмотр и экспорт в PDF.'), PUBLIC_NOTE[kind] && t(PUBLIC_NOTE[kind])].filter(Boolean).join(' '),
+    },
   ];
   return (
     <Dialog open={open} onOpenChange={(value) => { lookup.reset(); setTarget(''); onOpenChange(value); }} title={t('Доступ')}>
@@ -53,7 +62,7 @@ export function ShareDialog({
               onClick={() => onVisibility(v)}
               className={`flex w-full cursor-pointer gap-3 rounded-xl border p-3 text-left transition ${visibility === v ? 'border-mint/60 bg-mint/10' : 'border-line-soft hover:border-line'}`}
             >
-              <Icon size={18} className={visibility === v ? 'text-mint' : 'text-mute'} />
+              <Icon size={18} className={`shrink-0 ${visibility === v ? 'text-mint' : 'text-mute'}`} />
               <span>
                 <span className="block text-sm font-semibold">{title}</span>
                 <span className="block text-xs text-dim">{text}</span>
@@ -61,6 +70,7 @@ export function ShareDialog({
             </button>
           ))}
         </div>
+        {visibility === 'public' && publicToken && <PublicLinkField url={`${window.location.origin}${publicPath(publicToken)}`} />}
         <form
           className="flex items-end gap-2"
           onSubmit={(e) => {
@@ -104,5 +114,19 @@ export function ShareDialog({
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/** Публичная ссылка: скопировать, открыть. Живёт, пока включён публичный режим. */
+function PublicLinkField({ url }: { url: string }) {
+  return (
+    <Field group label={t('Публичная ссылка')}>
+      <div className="flex items-center gap-3">
+        <Input readOnly value={url} onFocus={(e) => e.currentTarget.select()} aria-label={t('Публичная ссылка')} className="min-w-0 flex-1 font-mono text-xs!" />
+        <CopyButton value={url} title={t('Скопировать ссылку')} />
+        <a href={url} target="_blank" rel="noreferrer noopener" title={t('Открыть в новой вкладке')} className="text-mute transition hover:text-mint"><ExternalLink size={14} /></a>
+      </div>
+      <p className="mt-1.5 text-xs text-mute">{t('Чтобы закрыть доступ, выберите другой режим: эта ссылка перестанет работать, а при новом включении появится другая.')}</p>
+    </Field>
   );
 }

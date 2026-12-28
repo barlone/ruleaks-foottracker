@@ -194,9 +194,10 @@ Adding PostgreSQL storage means new repo adapters + a branch in `deps.ts`; route
   is reported as `NOT_FOUND`. When only the right to read plus title/cover is needed (group members, graph nodes,
   relations, export/PDF pre-checks), use `dossiers.heads(ids)` (`DossierHead`, one query) instead of a full `get()`
   per dossier; for the rights alone pass `{ noCovers: true }` — covers are data URLs, up to 1 MiB each. `shares` (who else has access) go only to the owner — `withRole` / `present` strip them for everyone else, in
-  dossiers, investigations and lists alike. Dossiers are only `private | shared` (never public — they hold leaked personal data);
-  investigations may be `public` and `investigations.get` is a public procedure — `present()` strips shares and links to
-  dossiers the viewer cannot read.
+  dossiers, investigations and lists alike. Dossiers,
+  investigations and lists are `private | shared | public`; `public` = anyone with the link `/p/<token>`, no login, view
+  and PDF only (see «Public links»). `roleOf()` ignores `public` on purpose: an id never grants access. Only
+  investigations are also listed and opened by id for signed-in users (`roleOfInvestigation`).
 - **Optimistic locking**: dossiers/investigations carry `version`; repos throw `VersionConflict` → tRPC `CONFLICT`.
   The graph editor saves the whole graph (`saveGraph`) debounced, with the version. When only the version grew (title,
   a fact) and the server's graph is the one the editor already knows (`sameGraph`), unsaved changes stay and go out with
@@ -209,6 +210,18 @@ Adding PostgreSQL storage means new repo adapters + a branch in `deps.ts`; route
   (summary, descriptions) keep the opened text in the draft state and show `ChangedNote` when it changed.
 - Page state belongs to one object: `defaultRemountDeps` in `router.tsx` remounts the page when the route *params*
   change (`/dossiers/A` → `/dossiers/B`), otherwise an open draft would be saved into the other object.
+
+### Public links
+
+`/p/<token>` (web `features/public/`, no app shell, same page for everyone) → `routers/publicLink.ts` (`get`,
+`exportPdf`, the only anonymous procedures over user data) → `public/view.ts`. The token (`public_token` column, CHECK: set
+exactly while `visibility = 'public'`) is issued and erased by the repos' `update` together with the visibility: closing
+kills the link for good, reopening makes another. It is returned to the owner only. `public/view.ts` is the one place that
+decides what leaves the site, for the page and the PDF alike: no owner / shares / uid, no search snapshots, no page
+archives, no HUMINT alias or note, other dossiers only if they are public and of the same owner (linked by their own
+token). A new field that must not be public has to be stripped there. Server-stored media: `GET /user-files/public/<token>/<file>`.
+`setVisibility` is an `authedProcedure`: closing works without access, opening does not (`checkOpening`).
+List PDF — `pdf/listReport.ts` (`listPdfRows` caps rows). Test: `tests/public-link.test.ts`. ARCHITECTURE.md §9.0.
 
 ### PostgreSQL store
 
@@ -955,7 +968,7 @@ an auxiliary one (`LIST_AUX_TYPES`: `text`, `textlist`, `flag`, `color`); a cell
 is its unique items joined with `; ` — `textListItems` / `joinTextList`, a `;` inside an item becomes `,`; the grid
 shows one item per line, so row heights vary and `DataTab` windows rows by prefix sums; `'1'` for a flag, `#rrggbb`
 for a colour mark, empty ones are not stored — `normalizeListCell`, `applyListCells`, `rowsForColumns`,
-`parseClipboardTable`). Access is like dossiers (`private | shared`, never public), tags from the users' dictionaries.
+`parseClipboardTable`). Access is like dossiers (`private | shared | public`), tags from the users' dictionaries.
 `routers/lists.ts`: properties and structure are versioned (`update`, `saveColumns`), row edits are not
 (`addRows` / `setCells` / `removeRows` answer only `{ version, updatedAt }` and do not raise the version — a running
 list search writes rows for hours and must not turn a tag or title edit into `VERSION_CONFLICT`; rights are checked on

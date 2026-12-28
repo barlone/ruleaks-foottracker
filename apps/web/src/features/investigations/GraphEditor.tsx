@@ -251,6 +251,8 @@ export function GraphEditor(props: {
   /** Редактор во весь экран (без меню сайта, шапки расследования и вкладок). */
   fullscreen: boolean;
   onFullscreen: (on: boolean) => void;
+  /** Публичная страница: досье узлов приходят вместе с ней (id → ссылка и обложка), внутренние запросы не идут. */
+  publicDossiers?: Record<string, { token: string; coverMediaUrl: string | null }>;
 }) {
   return (
     <ReactFlowProvider>
@@ -259,7 +261,7 @@ export function GraphEditor(props: {
   );
 }
 
-function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, facts, editable, focus, fullscreen, onFullscreen }: Parameters<typeof GraphEditor>[0]) {
+function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, facts, editable, focus, fullscreen, onFullscreen, publicDossiers }: Parameters<typeof GraphEditor>[0]) {
   const [nodes, setNodes, onNodesChange] = useNodesState<EntityNode>(toFlowNodes(srcNodes, facts, null));
   const [edges, setEdges, onEdgesChange] = useEdgesState<RelEdge>(toFlowEdges(srcEdges, srcNodes, null));
   // Уровень: id узла, внутри которого находимся (null — верхний). В ref — для эффектов и отложенных вызовов.
@@ -302,8 +304,12 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
   const coverKey = dossierIds.join(',');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const coverIds = useMemo(() => dossierIds, [coverKey]);
-  const covers = trpc.dossiers.covers.useQuery({ ids: coverIds }, { enabled: coverIds.length > 0, staleTime: 60_000, retry: false, placeholderData: (p) => p });
-  const coverMap = covers.data ?? NO_COVERS;
+  const covers = trpc.dossiers.covers.useQuery({ ids: coverIds }, { enabled: coverIds.length > 0 && !publicDossiers, staleTime: 60_000, retry: false, placeholderData: (p) => p });
+  const publicCovers = useMemo(
+    () => publicDossiers && Object.fromEntries(Object.entries(publicDossiers).flatMap(([id, d]) => (d.coverMediaUrl ? [[id, d.coverMediaUrl]] : []))),
+    [publicDossiers],
+  );
+  const coverMap = publicCovers ?? covers.data ?? NO_COVERS;
   // Своя картинка узла: неквадратная идёт через редактор обрезки.
   const [crop, setCrop] = useState<{ nodeId: string; image: HTMLImageElement } | null>(null);
   async function pickImage(nodeId: string, props: Record<string, string>, file: File | undefined) {
@@ -474,6 +480,11 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
 
   /** Параметры перехода в досье блока: по ним досье покажет возврат в это расследование, к этому блоку. */
   const backSearch = (nodeId: string) => ({ inv: investigationId, node: nodeId, invFull: fullscreen || undefined });
+  const openDossier = (dossierId: string, nodeId: string) => {
+    if (!publicDossiers) return void navigate({ to: '/dossiers/$id', params: { id: dossierId }, search: backSearch(nodeId) });
+    const token = publicDossiers[dossierId]?.token;
+    if (token) void navigate({ to: '/p/$token', params: { token } });
+  };
 
   /** Сменить уровень: показать узлы и связи нужного, остальное скрыть. Правкой графа это не считается. */
   function enter(next: string | null, fit = true) {
@@ -640,7 +651,7 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
         onNodeDragStart={() => { setHint(null); setMenu(null); }}
         onMoveStart={() => setMenu(null)}
         onBeforeDelete={onBeforeDelete}
-        onNodeDoubleClick={(_, n) => n.data.dossierId && navigate({ to: '/dossiers/$id', params: { id: n.data.dossierId }, search: backSearch(n.id) })}
+        onNodeDoubleClick={(_, n) => n.data.dossierId && openDossier(n.data.dossierId, n.id)}
         // Loose: боковые точки одного вида (source) соединяются между собой; что с чем можно — validConnection.
         connectionMode={ConnectionMode.Loose}
         isValidConnection={validConnection}
@@ -689,7 +700,7 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
               </MenuItem>
             )}
             {n.data.dossierId && (
-              <MenuItem icon={<FolderOpen size={13} />} onClick={() => void navigate({ to: '/dossiers/$id', params: { id: n.data.dossierId! }, search: backSearch(n.id) })}>{t('Открыть досье')}</MenuItem>
+              <MenuItem icon={<FolderOpen size={13} />} onClick={() => openDossier(n.data.dossierId!, n.id)}>{t('Открыть досье')}</MenuItem>
             )}
             {editable && !fromDossier && (
               <MenuItem
@@ -874,9 +885,15 @@ function Editor({ investigationId, version, nodes: srcNodes, edges: srcEdges, fa
                     </Select>
                   ) : null}
                   {selNode.data.dossierId && (
-                    <Link to="/dossiers/$id" params={{ id: selNode.data.dossierId }} search={backSearch(selNode.id)} className="mt-1.5 inline-flex items-center gap-1.5 text-sm text-mint hover:underline">
-                      <FolderOpen size={14} /> {t('открыть досье')}
-                    </Link>
+                    publicDossiers ? (
+                      <button type="button" onClick={() => openDossier(selNode.data.dossierId!, selNode.id)} className="mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-sm text-mint hover:underline">
+                        <FolderOpen size={14} /> {t('открыть досье')}
+                      </button>
+                    ) : (
+                      <Link to="/dossiers/$id" params={{ id: selNode.data.dossierId }} search={backSearch(selNode.id)} className="mt-1.5 inline-flex items-center gap-1.5 text-sm text-mint hover:underline">
+                        <FolderOpen size={14} /> {t('открыть досье')}
+                      </Link>
+                    )
                   )}
                 </Field>
               )}

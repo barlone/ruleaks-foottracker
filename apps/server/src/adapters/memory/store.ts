@@ -3,7 +3,8 @@ import {
   DEFAULT_TAG_COLOR, newId, normalizeTagText, resolveUserSettings, type Dossier, type DossierItem, type DossierRelation, type DossierSummary, type Investigation,
   type InvestigationSummary, type RelationType, type SearchJob, type SearchSection, type Share, type Tag, type User,
 } from '@ft/shared';
-import { roleOf } from '../../authz.ts';
+import { roleOf, roleOfInvestigation } from '../../authz.ts';
+import { tokenFor } from '../../public/token.ts';
 import {
   Conflict, DEFAULT_DISPLAY_NAME, TagExists, VersionConflict,
   type DossierContent, type DossierHead, type DossierPatch, type DossierRepo, type InvestigationContent, type InvestigationPatch, type InvestigationRepo,
@@ -227,7 +228,7 @@ export class MemoryDossiers implements DossierRepo {
   private map: Map<string, StoredDossier>;
 
   constructor(private tags: MemoryTags) {
-    this.map = new Map(seedDossiers.map(({ tags: texts, ...d }) => [d.id, { ...d, uid: newId(), tagIds: texts.map((x) => tags.ensure(d.ownerId, x)) }]));
+    this.map = new Map(seedDossiers.map(({ tags: texts, ...d }) => [d.id, { ...d, uid: newId(), publicToken: tokenFor(d.visibility, null), tagIds: texts.map((x) => tags.ensure(d.ownerId, x)) }]));
   }
 
   private out({ tagIds, ...d }: StoredDossier): Dossier {
@@ -260,10 +261,13 @@ export class MemoryDossiers implements DossierRepo {
     const d = this.map.get(id);
     return d ? this.out(d) : null;
   }
+  async findPublic(token: string) {
+    return [...this.map.values()].find((x) => x.visibility === 'public' && x.publicToken === token)?.id ?? null;
+  }
   async heads(ids: string[], opts: { noCovers?: boolean } = {}): Promise<DossierHead[]> {
     return [...new Set(ids)].flatMap((id) => {
       const d = this.map.get(id);
-      return d ? [{ id: d.id, ownerId: d.ownerId, kind: d.kind, title: d.title, visibility: d.visibility, shares: clone(d.shares), coverMediaUrl: opts.noCovers ? null : d.coverMediaUrl }] : [];
+      return d ? [{ id: d.id, ownerId: d.ownerId, kind: d.kind, title: d.title, visibility: d.visibility, publicToken: d.publicToken, shares: clone(d.shares), coverMediaUrl: opts.noCovers ? null : d.coverMediaUrl }] : [];
     });
   }
   async attrs(userId: string, key: string) {
@@ -274,7 +278,7 @@ export class MemoryDossiers implements DossierRepo {
   }
   async create({ uid, ...input }: Pick<Dossier, 'ownerId' | 'kind' | 'title' | 'summaryMd'> & { uid?: string }) {
     const d: StoredDossier = {
-      ...input, id: newId(), uid: uid ?? newId(), tagIds: [], visibility: 'private', shares: [], memberIds: [], coverMediaUrl: null,
+      ...input, id: newId(), uid: uid ?? newId(), tagIds: [], visibility: 'private', publicToken: null, shares: [], memberIds: [], coverMediaUrl: null,
       items: [], version: 1, updatedAt: now(),
     };
     this.map.set(d.id, d);
@@ -293,6 +297,7 @@ export class MemoryDossiers implements DossierRepo {
     const d = this.must(id);
     bump(d, version);
     Object.assign(d, patch);
+    if (patch.visibility) d.publicToken = tokenFor(patch.visibility, d.publicToken);
     // Как в PostgreSQL: обложка — только изображение этого досье.
     if (patch.coverMediaUrl && !d.items.some((i) => i.type === 'media' && i.url === patch.coverMediaUrl)) d.coverMediaUrl = null;
     return this.out(d);
@@ -351,7 +356,7 @@ export class MemoryInvestigations implements InvestigationRepo {
   private map: Map<string, StoredInvestigation>;
 
   constructor(private tags: MemoryTags) {
-    this.map = new Map(seedInvestigations.map(({ tags: texts, ...i }) => [i.id, { ...i, uid: newId(), tagIds: texts.map((x) => tags.ensure(i.ownerId, x)) }]));
+    this.map = new Map(seedInvestigations.map(({ tags: texts, ...i }) => [i.id, { ...i, uid: newId(), publicToken: tokenFor(i.visibility, null), tagIds: texts.map((x) => tags.ensure(i.ownerId, x)) }]));
   }
 
   private out({ tagIds, ...i }: StoredInvestigation): Investigation {
@@ -368,7 +373,7 @@ export class MemoryInvestigations implements InvestigationRepo {
     const ft = this.tags.filterTags(userId, filter.tagIds);
     return [...this.map.values()]
       .filter((i) => {
-        if (scope === 'all') return roleOf(userId, i) !== null;
+        if (scope === 'all') return roleOfInvestigation(userId, i) !== null;
         if (scope === 'mine') return i.ownerId === userId;
         if (scope === 'public') return i.visibility === 'public';
         return i.ownerId !== userId && i.visibility === 'shared' && i.shares.some((s) => s.userId === userId);
@@ -378,8 +383,11 @@ export class MemoryInvestigations implements InvestigationRepo {
       .sort((a, b) => a.title.localeCompare(b.title, 'ru'))
       .map((i) => ({
         id: i.id, ownerId: i.ownerId, title: i.title, tags: i.tags, visibility: i.visibility, updatedAt: i.updatedAt,
-        nodeCount: i.nodes.length, factCount: i.facts.length, role: roleOf(userId, i) ?? 'viewer',
+        nodeCount: i.nodes.length, factCount: i.facts.length, role: roleOfInvestigation(userId, i) ?? 'viewer',
       }));
+  }
+  async findPublic(token: string) {
+    return [...this.map.values()].find((x) => x.visibility === 'public' && x.publicToken === token)?.id ?? null;
   }
   async get(id: string) {
     const i = this.map.get(id);
@@ -387,7 +395,7 @@ export class MemoryInvestigations implements InvestigationRepo {
   }
   async create({ uid, ...input }: Pick<Investigation, 'ownerId' | 'title' | 'descriptionMd'> & { uid?: string }) {
     const i: StoredInvestigation = {
-      ...input, id: newId(), uid: uid ?? newId(), tagIds: [], visibility: 'private', shares: [], nodes: [], edges: [], facts: [],
+      ...input, id: newId(), uid: uid ?? newId(), tagIds: [], visibility: 'private', publicToken: null, shares: [], nodes: [], edges: [], facts: [],
       hypotheses: [], version: 1, updatedAt: now(),
     };
     this.map.set(i.id, i);
@@ -406,6 +414,7 @@ export class MemoryInvestigations implements InvestigationRepo {
     const i = this.must(id);
     bump(i, version);
     Object.assign(i, patch);
+    if (patch.visibility) i.publicToken = tokenFor(patch.visibility, i.publicToken);
     return this.out(i);
   }
   async saveGraph(id: string, version: number, nodes: Investigation['nodes'], edges: Investigation['edges']) {

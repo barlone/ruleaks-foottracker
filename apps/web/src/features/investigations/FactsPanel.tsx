@@ -16,7 +16,12 @@ import { NODE_STYLE } from './nodeStyle.ts';
 type Inv = RouterOutputs['investigations']['get'];
 
 /** Факты — хронология: каждый с источниками, оценкой и привязкой к объектам графа. */
-export function FactsPanel({ inv, editable }: { inv: Inv; editable: boolean }) {
+export function FactsPanel({ inv, editable, publicToken }: {
+  inv: Inv;
+  editable: boolean;
+  /** Публичная страница: объект открывается на ней же, а не на странице расследования. */
+  publicToken?: string;
+}) {
   const utils = trpc.useUtils();
   const opts = {
     onSuccess: (next: Inv) => utils.investigations.get.setData({ id: inv.id }, next),
@@ -75,11 +80,11 @@ export function FactsPanel({ inv, editable }: { inv: Inv; editable: boolean }) {
                       const n = nodeById.get(nid);
                       if (!n) return null;
                       const { icon: Icon, color } = NODE_STYLE[n.type];
-                      return (
-                        <Link key={nid} to="/investigations/$id" params={{ id: inv.id }} search={{ tab: 'graph', focus: nid }} className="inline-flex items-center gap-1 rounded-md border border-line-soft px-1.5 py-0.5 text-xs text-dim hover:border-line hover:text-text">
-                          <Icon size={11} style={{ color }} /> {titles.get(n.id)}
-                        </Link>
-                      );
+                      const cls = 'inline-flex items-center gap-1 rounded-md border border-line-soft px-1.5 py-0.5 text-xs text-dim hover:border-line hover:text-text';
+                      const label = <><Icon size={11} style={{ color }} /> {titles.get(n.id)}</>;
+                      return publicToken
+                        ? <Link key={nid} to="/p/$token" params={{ token: publicToken }} search={{ tab: 'graph', focus: nid }} className={cls}>{label}</Link>
+                        : <Link key={nid} to="/investigations/$id" params={{ id: inv.id }} search={{ tab: 'graph', focus: nid }} className={cls}>{label}</Link>;
                     })}
                   </div>
                 )}

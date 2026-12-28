@@ -10,7 +10,7 @@ import { inlineServerMedia } from '../archive/store.ts';
 import { nodeTitles } from '@ft/shared';
 import { can } from '../authz.ts';
 import { exportFileName } from '../export/build.ts';
-import type { Deps } from '../ports.ts';
+import type { Deps, DossierHead } from '../ports.ts';
 import { emojiRuns } from './emoji.ts';
 import { fits, rowsFit } from './fit.ts';
 import { graphSvg } from './graph.ts';
@@ -65,7 +65,13 @@ export class Report {
   private dateFmt: Intl.DateTimeFormat;
   private dateTimeFmt: Intl.DateTimeFormat;
 
-  constructor(private deps: Deps, readonly userId: string, readonly req: PdfRequest) {
+  /** readable — какие досье можно назвать в отчёте; по умолчанию — те, что пользователь может читать. */
+  constructor(
+    private deps: Deps,
+    readonly userId: string | null,
+    readonly req: PdfRequest,
+    readonly readable: (h: DossierHead) => boolean = (h) => can(userId, 'read', h),
+  ) {
     let tz = 'UTC';
     try {
       new Intl.DateTimeFormat('ru-RU', { timeZone: req.timeZone });
@@ -81,7 +87,7 @@ export class Report {
    */
   async readableIds(ids: Iterable<string>): Promise<string[]> {
     const fresh = [...new Set(ids)].filter((id) => !this.titles.has(id));
-    for (const h of await this.deps.dossiers.heads(fresh, { noCovers: true })) if (can(this.userId, 'read', h)) this.titles.set(h.id, h.title);
+    for (const h of await this.deps.dossiers.heads(fresh, { noCovers: true })) if (this.readable(h)) this.titles.set(h.id, h.title);
     return [...new Set(ids)].filter((id) => this.titles.has(id));
   }
 
@@ -392,13 +398,13 @@ export class Report {
    */
   async render(
     title: string,
-    kind: 'dossier' | 'investigation' | 'search' | 'attr' | 'geo',
+    kind: 'dossier' | 'investigation' | 'list' | 'search' | 'attr' | 'geo',
     body: Content[],
     extra: [string, Content][] = [],
     page: Pick<PdfJob, 'permissions' | 'landscape' | 'watermark'> = {},
   ): Promise<{ fileName: string; data: string }> {
     const { author, note, password } = this.req;
-    const label = { dossier: 'досье', investigation: 'расследование', search: 'поиск в Telegram', attr: 'поиск по атрибутам', geo: 'поиск по геоданным' }[kind];
+    const label = { dossier: 'досье', investigation: 'расследование', list: 'список', search: 'поиск в Telegram', attr: 'поиск по атрибутам', geo: 'поиск по геоданным' }[kind];
     const meta: Content = {
       table: {
         widths: [80, '*'],
@@ -406,7 +412,7 @@ export class Report {
           [{ text: 'Отчёт', style: 'th' }, { text: `${label} · ${APP}` }],
           ...extra.map(([k, v]) => [{ text: k, style: 'th' }, v]),
           ...(author ? [[{ text: 'Автор', style: 'th' }, { text: clean(author) }]] : []),
-          [{ text: 'Сформирован', style: 'th' }, { text: this.dateTime(new Date().toISOString()) }],
+          [{ text: 'Сформирован', style: 'th' }, { text: this.dateTime(new Date().toISOString()) + (this.req.timeZone === 'UTC' ? ' UTC' : '') }],
           ...(note ? [[{ text: 'Примечание', style: 'th' }, { text: clean(note) }]] : []),
         ],
       },
@@ -425,7 +431,7 @@ async function relatedDossiers(r: Report, deps: Deps, ids: Iterable<string>, exc
   const out: Dossier[] = [];
   for (const id of await r.readableIds([...ids].filter((id) => !exclude.has(id)))) {
     const d = await deps.dossiers.get(id);
-    if (d && can(r.userId, 'read', d)) {
+    if (d && r.readable(d)) {
       r.budget.include(d);
       out.push(d);
       r.sections.add(d.id);
@@ -434,8 +440,9 @@ async function relatedDossiers(r: Report, deps: Deps, ids: Iterable<string>, exc
   return out;
 }
 
-export async function dossierPdf(deps: Deps, userId: string, d: Dossier, req: PdfRequest) {
-  const r = new Report(deps, userId, req);
+/** readable — см. Report: публичной странице досье называет не пользователь, а ссылка (userId = null). */
+export async function dossierPdf(deps: Deps, userId: string | null, d: Dossier, req: PdfRequest, readable?: (h: DossierHead) => boolean) {
+  const r = new Report(deps, userId, req, readable);
   r.budget.include(d);
   r.titles.set(d.id, d.title);
   r.sections.add(d.id);
@@ -449,8 +456,8 @@ export async function dossierPdf(deps: Deps, userId: string, d: Dossier, req: Pd
   return r.render(d.title, 'dossier', body);
 }
 
-export async function investigationPdf(deps: Deps, userId: string, inv: Investigation, req: PdfRequest) {
-  const r = new Report(deps, userId, req);
+export async function investigationPdf(deps: Deps, userId: string | null, inv: Investigation, req: PdfRequest, readable?: (h: DossierHead) => boolean) {
+  const r = new Report(deps, userId, req, readable);
   r.budget.include(inv);
   r.investigationId = inv.id;
   // Названия досье узлов нужны в таблице объектов всегда (шапки), разделами — по опции (тогда полные досье).

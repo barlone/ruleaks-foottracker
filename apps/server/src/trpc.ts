@@ -124,6 +124,13 @@ export const activeProcedure = authedProcedure.use(({ ctx, next }) => {
   return next();
 });
 
+const OPENNESS = { private: 0, shared: 1, public: 2 } as const;
+
+/** Открыть объект шире может только пользователь с действующим доступом, закрыть — и без него (отзыв выданного). */
+export function checkOpening(user: User, from: keyof typeof OPENNESS, to: keyof typeof OPENNESS) {
+  if (OPENNESS[to] > OPENNESS[from] && !user.access.active) throw new TRPCError({ code: 'FORBIDDEN', message: 'SUBSCRIPTION_INACTIVE' });
+}
+
 /** Администратор сайта: users.admin; в соло-режимах — единственный пользователь. */
 export async function isAdmin(deps: Deps, userId: string): Promise<boolean> {
   return deps.soloUserId === userId || (await deps.users.isAdmin(userId));

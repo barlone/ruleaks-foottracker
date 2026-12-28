@@ -551,7 +551,7 @@ export type InvestigationContent = Pick<Investigation, 'title' | 'descriptionMd'
  * «Шапка» досье: всё, что нужно для проверки прав (can/roleOf) и для ссылки на него (название, обложка, вид),
  * без элементов, сводки и участников. Для списков участников, узлов графа и связей — вместо полного get().
  */
-export type DossierHead = Pick<Dossier, 'id' | 'ownerId' | 'kind' | 'title' | 'visibility' | 'shares' | 'coverMediaUrl'>;
+export type DossierHead = Pick<Dossier, 'id' | 'ownerId' | 'kind' | 'title' | 'visibility' | 'publicToken' | 'shares' | 'coverMediaUrl'>;
 
 /** Значение атрибута и досье, в котором оно записано. */
 export interface DossierAttr {
@@ -560,6 +560,8 @@ export interface DossierAttr {
 }
 
 export interface DossierRepo {
+  /** Id живого досье по токену публичной ссылки. */
+  findPublic(token: string): Promise<string | null>;
   list(userId: string, scope: Exclude<Scope, 'public'>, filter?: ListFilter): Promise<DossierSummary[]>;
   get(id: string): Promise<Dossier | null>;
   /**
@@ -589,6 +591,7 @@ export interface DossierRepo {
 }
 
 export interface InvestigationRepo {
+  findPublic(token: string): Promise<string | null>;
   list(userId: string, scope: Scope, filter?: ListFilter): Promise<InvestigationSummary[]>;
   get(id: string): Promise<Investigation | null>;
   create(i: Pick<Investigation, 'ownerId' | 'title' | 'descriptionMd'> & { uid?: string }): Promise<Investigation>;
@@ -633,6 +636,7 @@ export interface DataListRewrite {
  * тег) и отвечают только временем правки, без строк.
  */
 export interface DataListRepo {
+  findPublic(token: string): Promise<string | null>;
   list(userId: string, scope: Exclude<Scope, 'public'>, filter?: ListFilter): Promise<DataListSummary[]>;
   get(id: string): Promise<DataList | null>;
   head(id: string): Promise<DataListHead | null>;

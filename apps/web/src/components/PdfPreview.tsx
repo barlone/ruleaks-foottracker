@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { FileText } from 'lucide-react';
-import { serverMediaRef } from '@ft/shared';
+import { isServerFileUrl } from '@ft/shared';
 import { t } from '../lib/i18n.ts';
 
 // PDF в медиа досье. Файл лежит в элементе как data URL или, если он больше лимита встраивания, в хранилище сервера
@@ -58,7 +58,7 @@ async function fetchPdfBlobUrl(url: string, signal: AbortSignal): Promise<string
 export function PdfFrame({ url, title }: { url: string; title: string }) {
   const [src, setSrc] = useState<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!serverMediaRef(url)) {
+    if (!isServerFileUrl(url)) {
       const blob = pdfBlobUrl(url);
       setSrc(blob);
       return () => {

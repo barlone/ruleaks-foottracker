@@ -80,3 +80,32 @@ export function pindexListNotification(lang: Lang, state: 'done' | 'failed', cou
   if (!siteUrl) return { text: `${text}\n${L.where}` };
   return { text, button: { text: (LIST_SEARCH[lang] ?? LIST_SEARCH.ru).open, url: `${siteUrl}/lists/${listId}?tab=operations` } };
 }
+
+const LIST_FILL: Record<Lang, { done: string; failed: string; counts: (c: { total: number; done: number; filled: number }) => string; where: string }> = {
+  ru: {
+    done: 'Заливка списка по условию на сайте d.s. Stalker завершена.',
+    failed: 'Заливка списка по условию на сайте d.s. Stalker остановлена. Причина — на странице списка.',
+    counts: (c) => `Проверено Telegram ID: ${c.done} из ${c.total}.\nИзменён цвет ячеек: ${c.filled}.`,
+    where: 'Итог — на сайте: вкладка «Операции» списка.',
+  },
+  uk: {
+    done: 'Заливку списку за умовою на сайті d.s. Stalker завершено.',
+    failed: 'Заливку списку за умовою на сайті d.s. Stalker зупинено. Причина — на сторінці списку.',
+    counts: (c) => `Перевірено Telegram ID: ${c.done} із ${c.total}.\nЗмінено колір комірок: ${c.filled}.`,
+    where: 'Підсумок — на сайті: вкладка «Операції» списку.',
+  },
+  en: {
+    done: 'The conditional fill of a list on d.s. Stalker has finished.',
+    failed: 'The conditional fill of a list on d.s. Stalker has stopped. The reason is on the list page.',
+    counts: (c) => `Telegram IDs checked: ${c.done} of ${c.total}.\nCells recoloured: ${c.filled}.`,
+    where: 'See the result on the site: the «Operations» tab of the list.',
+  },
+};
+
+/** Итог заливки по особому условию: только счётчики, без названия списка. */
+export function listFillNotification(lang: Lang, state: 'done' | 'failed', counts: { total: number; done: number; filled: number }, listId: string, siteUrl: string): BotNotification {
+  const L = LIST_FILL[lang] ?? LIST_FILL.ru;
+  const text = `${L[state]}\n${L.counts(counts)}`;
+  if (!siteUrl) return { text: `${text}\n${L.where}` };
+  return { text, button: { text: (LIST_SEARCH[lang] ?? LIST_SEARCH.ru).open, url: `${siteUrl}/lists/${listId}?tab=operations` } };
+}

@@ -27,6 +27,7 @@ interface Body {
   job?: { id?: number | string; state?: string };
   ids?: (number | string)[];
   users?: { name: string; tgid: number }[];
+  groups?: { count: number }[];
   truncated?: boolean;
   trackings?: { tgid: number; created_at: string; frozen: boolean; notify_alias?: string; comments_taked_at: string; likes_taked_at: string }[];
   changes?: { tgid: number; comments_changed_at?: string; likes_changed_at?: string; user_attrs_changed_at?: string }[];
@@ -53,6 +54,7 @@ const LIMITS_TTL_MS = 10 * 60_000;
 /** Первый повтор /limits после сбоя. */
 const LIMITS_RETRY_MS = 60_000;
 const LIMITS_PATH = '/limits';
+const TG_SUMMARY_PATH = '/tgcmnts/v1/comments.summary';
 const TRACKINGS = '/tgcmnts/v1/trackings';
 
 /** Что клиенту нужно из /limits. */
@@ -329,6 +331,13 @@ export class HttpGateway implements SearchGateway {
   async tgUsersByName(token: string, name: string) {
     const body = await this.call(token, TG_BYNAME_PATH, { name });
     return { users: (body.users ?? []).map((u) => ({ id: String(u.tgid), name: u.name })), truncated: body.truncated === true };
+  }
+
+  async tgCommentCount(token: string, tgid: string): Promise<number> {
+    const body = await this.call(token, TG_SUMMARY_PATH, { tgid });
+    const counts = Array.isArray(body.groups) ? body.groups.map((g) => g.count) : null;
+    if (!counts?.every((n) => Number.isSafeInteger(n) && n >= 0)) throw new GatewayError('Неожиданный ответ API-сервера');
+    return counts.reduce((a, b) => a + b, 0);
   }
 
   async trackings(token: string): Promise<TgTracking[]> {

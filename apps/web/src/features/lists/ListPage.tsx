@@ -18,6 +18,7 @@ import { DataTab } from './DataTab.tsx';
 import { ImportXlsxDialog } from './ImportXlsxDialog.tsx';
 import { OperationsTab } from './OperationsTab.tsx';
 import { useListQuery, useRowQueue } from './rowQueue.ts';
+import { useListFillRefresh } from './useListFill.ts';
 import { usePindexListRefresh } from './usePindexList.ts';
 import { StructureTab } from './StructureTab.tsx';
 import { draftDirty, listPlace, type ListData, type ListDraft } from './lists.ts';
@@ -69,7 +70,12 @@ export function ListPage() {
   /** Несохранённая структура (StructureTab): живёт здесь, чтобы переключение вкладок её не теряло. */
   const [draft, setDraft] = useState<ListDraft | null>(null);
 
+  /** Отмеченные строки (чекбоксы «Данных»): живут здесь, их берёт операция «Заливка цветом по условию». */
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+
   usePindexListRefresh(id, q.data?.rows.length ?? 0, !!q.data && q.data.role !== 'viewer' && q.data.columns.some((c) => c.type === LIST_PINDEX));
+
+  useListFillRefresh(id, q.data?.rows.length ?? 0, !!q.data && q.data.role !== 'viewer' && q.data.columns.some((c) => c.type === 'tgids'));
 
   if (q.isLoading) return <div className="grid h-64 place-items-center"><Spinner /></div>;
   if (q.error || !q.data) return <div className="p-6"><Empty>{errorText(q.error)}</Empty></div>;
@@ -183,6 +189,8 @@ export function ListPage() {
           editable={editable}
           canSearch={!!me.data?.access.active}
           place={listPlace(search)}
+          checked={checked}
+          onChecked={setChecked}
           onSearch={async (q, place) => {
             // Место запоминается и в самой записи истории: кнопка «Назад» браузера возвращает туда же, что и ссылка.
             await navigate({ search: { tab: 'data', ...place }, replace: true });
@@ -190,7 +198,7 @@ export function ListPage() {
             else void navigate({ to: '/search', search: { kind: q.kind, q: q.value, list: id, ...place } });
           }}
           onOpenStructure={() => void navigate({ search: { tab: 'structure' } })} />}
-        {tab === 'operations' && <OperationsTab list={list} editable={editable} />}
+        {tab === 'operations' && <OperationsTab list={list} editable={editable} checked={checked} />}
       </div>
 
       {importing && (

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import {
-  applyListCells, dedupeListRows, listCellFill, listCellInvalid, listFillInk, listFillKey, newId, normalizeListCell, rowsForColumns, sortListRows,
+  applyListCells, dedupeListRows, fillListEdits, listFillSpecial, listCellFill, listCellInvalid, listFillInk, listFillKey, newId, normalizeListCell, rowsForColumns, sortListRows,
   type DataList, type ListColumn, type ListRow,
 } from '@ft/shared';
 import type { Deps } from '../src/ports.ts';
@@ -52,6 +52,15 @@ test('structure change: fills go with their column, text becoming PIndex keeps w
   assert.deepEqual(rowsForColumns(rows, before, [col('a', 'inns'), col('b', 'text')]), rows);
   assert.deepEqual(rowsForColumns(rows, before, [col('a', 'pindex'), col('b', 'text')]).map((r) => r.cells), [{ a: '250', b: 'x', [F('b')]: '#00ff00' }, { b: 'y' }]);
   assert.deepEqual(rowsForColumns(rows, before, [col('b', 'text')]).map((r) => r.cells), [{ b: 'x', [F('b')]: '#00ff00' }, { b: 'y' }]);
+});
+
+test('fill by condition: only cells whose colour changes are edited', () => {
+  const rows = [row('a', { k: 'x', [F('k')]: '#ffff00' }), row('b', { k: 'y' }), row('c', { [F('k')]: '#ff0000' })];
+  const edit = (rowId: string, value: string) => ({ rowId, columnId: F('k'), value });
+  assert.deepEqual(fillListEdits(rows, 'k', '#ffff00'), [edit('b', '#ffff00'), edit('c', '#ffff00')]);
+  assert.deepEqual(fillListEdits(rows, 'k', ''), [edit('a', ''), edit('c', '')]);
+  assert.equal(listFillSpecial('tgids').length, 1);
+  assert.deepEqual([listFillSpecial('phones'), listFillSpecial('constructor')], [[], []]);
 });
 
 test('sort and dedupe', () => {

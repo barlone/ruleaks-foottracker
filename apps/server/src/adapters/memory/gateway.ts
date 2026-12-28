@@ -82,6 +82,11 @@ export class MemoryGateway implements SearchGateway {
     return /multi/i.test(nik) ? [id(0), id(3), id(7)] : [id(0)];
   }
 
+  async tgCommentCount(_token: string, tgid: string): Promise<number> {
+    await sleep(200);
+    return fakeOneUser(tgid).comments.length;
+  }
+
   /** dev: имя с «none» — никого, с «many» — много и не все. */
   async tgUsersByName(_token: string, name: string) {
     await sleep(300);

@@ -94,6 +94,11 @@ export interface SearchGateway {
   tgIdsByNik(token: string, nik: string): Promise<string[]>;
   /** search_ids.byname: пользователи по отображаемому имени целиком (отвечает сразу). truncated — отданы не все. Отказ — GatewayError. */
   tgUsersByName(token: string, name: string): Promise<{ users: TgNameMatch[]; truncated: boolean }>;
+  /**
+   * comments.summary: сколько комментариев пользователя в базе, по всем группам (отвечает сразу, без текстов и без
+   * предела comments.get; просмотренными у отслеживаемого они не становятся). Отказ — GatewayError.
+   */
+  tgCommentCount(token: string, tgid: string): Promise<number>;
   // Отслеживания пользователей Telegram (/tgcmnts/v1/trackings.*) — свои у каждого токена. Отказ — GatewayError.
   trackings(token: string): Promise<TgTracking[]>;
   /**

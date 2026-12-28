@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import clsx from 'clsx';
-import { ArrowDownAZ, CopyMinus, Gauge } from 'lucide-react';
+import { ArrowDownAZ, CopyMinus, Gauge, PaintBucket } from 'lucide-react';
 import { pindexActive } from '@ft/shared';
 import { Empty, Spinner } from '../../components/ui.tsx';
 import { t } from '../../lib/i18n.ts';
 import { DedupeOperation } from './DedupeOperation.tsx';
+import { FillOperation } from './FillOperation.tsx';
 import { PindexOperation } from './PindexOperation.tsx';
 import { SortOperation } from './SortOperation.tsx';
 import { pindexUnavailable, usePindexListState } from './usePindexList.ts';
@@ -16,10 +17,16 @@ import type { ListData } from './lists.ts';
 const OPERATIONS = [
   { id: 'dedupe', label: 'Дедупликация', hint: 'убрать повторы значений в колонке', icon: CopyMinus, Settings: DedupeOperation },
   { id: 'sort', label: 'Сортировка', hint: 'расставить строки по значениям колонок', icon: ArrowDownAZ, Settings: SortOperation },
+  { id: 'fill', label: 'Заливка цветом по условию', hint: 'покрасить ячейки колонки или снять цвет', icon: PaintBucket, Settings: FillOperation },
   { id: 'pindex', label: 'Расчет PIndex', hint: 'оценить комментарии по Telegram ID', icon: Gauge, Settings: PindexOperation },
 ] as const;
 
-export function OperationsTab({ list, editable }: { list: ListData; editable: boolean }) {
+export function OperationsTab({ list, editable, checked }: {
+  list: ListData;
+  editable: boolean;
+  /** Строки, отмеченные чекбоксами на вкладке «Данные». */
+  checked: ReadonlySet<string>;
+}) {
   const [opId, setOpId] = useState<(typeof OPERATIONS)[number]['id']>('dedupe');
   // Расчёт PIndex доступен, если в списке есть нужные колонки, а на связи — воркер, который это умеет.
   const pindex = usePindexListState(editable, 15_000);
@@ -54,7 +61,7 @@ export function OperationsTab({ list, editable }: { list: ListData; editable: bo
       <div className="min-w-0 flex-1 overflow-auto py-5 pl-6 pr-[30px]">
         {!editable ? <Empty>{t('Операции меняют список — нужны права на его правку')}</Empty>
           : !list.rows.length ? <Empty>{t('Список пуст')}</Empty>
-          : <Settings list={list} />}
+          : <Settings list={list} checked={checked} />}
       </div>
     </div>
   );

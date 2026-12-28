@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Id } from './domain.ts';
 import { attrValueKey } from './itemIdentity.ts';
 import { listDate } from './listSearch.ts';
-import { LIST_MAX_CELL, LIST_MAX_COLUMNS, LIST_PINDEX, LIST_TEXTLIST, listFillKey, listOpenColumns, textListItems, type ListColumn, type ListRow } from './lists.ts';
+import { LIST_MAX_CELL, LIST_MAX_COLUMNS, LIST_PINDEX, LIST_TEXTLIST, listFillKey, listOpenColumns, textListItems, type ListCellEdit, type ListColumn, type ListRow } from './lists.ts';
 
 // Операции над списком (вкладка «Операции»). Расчёт — чистая функция: браузер показывает по ней, что получится,
 // сервер выполняет её же над строками из хранилища.
@@ -189,4 +189,57 @@ export function sortListRows(rows: readonly ListRow[], columns: readonly ListCol
       return a - b;
     })
     .map((i) => rows[i]!.id);
+}
+
+// ---------- Заливка цветом по условию ----------
+
+/** Особые условия заливки по типу колонки. Новое — запись здесь и его расчёт. */
+export const LIST_FILL_SPECIAL: Readonly<Record<string, readonly { id: string; label: string }[]>> = {
+  tgids: [{ id: 'funstat-comments', label: 'Большая разница количества комментариев с FunStat' }],
+};
+
+export const listFillSpecial = (type: string): readonly { id: string; label: string }[] => (Object.hasOwn(LIST_FILL_SPECIAL, type) ? LIST_FILL_SPECIAL[type]! : []);
+
+/**
+ * Заливка ячеек колонки у строк rows: color — '#rrggbb', '' — снять заливку. Правки — только там, где цвет меняется;
+ * выполняются обычной правкой ячеек (lists.setCells), в «неизменяемой» колонке тоже: значения не трогаются.
+ */
+export function fillListEdits(rows: readonly ListRow[], columnId: string, color: string): ListCellEdit[] {
+  const key = listFillKey(columnId);
+  return rows.filter((r) => (r.cells[key] ?? '') !== color).map((r) => ({ rowId: r.id, columnId: key, value: color }));
+}
+
+/**
+ * Большая ли разница между числом комментариев пользователя в нашей базе и в FunStat (в любую сторону). Порог растёт с
+ * нашим числом: до 10 — больше 5, до 100 — больше 20, до 1000 — больше 50, выше — больше 100.
+ */
+export function funstatGapBig(ours: number, funstat: number): boolean {
+  const limit = ours <= 10 ? 5 : ours <= 100 ? 20 : ours <= 1000 ? 50 : 100;
+  return Math.abs(ours - funstat) > limit;
+}
+
+/** Запуск заливки по особому условию: его расчёт — длительное задание сервера. color: '' — снять заливку. */
+export const ListFillRequest = z.object({
+  listId: Id,
+  columnId: Id,
+  color: z.union([z.literal(''), z.string().regex(/^#[0-9a-f]{6}$/i)]),
+  special: z.literal('funstat-comments'),
+});
+export type ListFillRequest = z.infer<typeof ListFillRequest>;
+
+export interface ListFillJobView {
+  id: string;
+  state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  listId: string;
+  listTitle: string;
+  color: string;
+  /** Разных Telegram ID всего и проверено. */
+  total: number;
+  done: number;
+  /** ID с большой разницей и ячеек, у которых изменился цвет. */
+  matched: number;
+  filled: number;
+  /** ID, чьи данные FunStat не отдаёт (пользователь их закрыл): пропущены, заливка не менялась. */
+  hidden: number;
+  error: string | null;
 }

@@ -716,7 +716,7 @@ no connection at all does not (it is the user's network). Sessions survive. ARCH
 Hours-long operations live in a queue in the site DB, not in server memory (ARCHITECTURE.md §5.7): table `tasks`
 (migration `20261206180000_tasks`), port `TaskRepo` (`adapters/postgres/tasks.ts`; `adapters/memory/tasks.ts` without
 `[project-db]`), runner `apps/server/src/tasks/runner.ts` started from `index.ts` with the list of handlers. Kinds:
-`list-search`, `pindex` and `pindex-list` (workers only); the short in-memory jobs (pages, Google, Email, site archives) are not tasks.
+`list-search`, `list-fill` (site only), `pindex` and `pindex-list` (workers only); the short in-memory jobs (pages, Google, Email, site archives) are not tasks.
 
 - A task has `params` (fixed at start), `plan` (a snapshot of the work, may be megabytes — read once per pickup by
   `tasks.plan(id)`, never selected with the task, erased at the end) and `progress` (page counters = resume point).
@@ -1035,7 +1035,12 @@ raised). So far «Дедупликация» (`lists.dedupe`, `dedupeListRows`, 
 merge into the first; each other column takes the first non-empty value or joins the distinct ones with a separator —
 and «Сортировка» (`lists.sort`, `sortListRows`, `SortOperation.tsx`): columns by priority with a direction, saved as the
 rows' `position`; empty values last either way — and «Расчет PIndex», a long task instead of a rewrite (`pindex-list`, «Long tasks»);
-its entry is disabled with the reason until the list has both columns and a capable worker is online. Tests: `apps/server/tests/list-dedupe.test.ts`, `list-sort.test.ts`. A cell with line breaks is multi-line in the data grid (`cellLines`).
+its entry is disabled with the reason until the list has both columns and a capable worker is online; «Заливка цветом по условию»
+(`FillOperation.tsx`, `fillListEdits` → ordinary `setCells`): checked / unchecked rows (`checked` lives in `ListPage`) or a special
+condition by column type (`LIST_FILL_SPECIAL`). The FunStat one («Большая разница количества комментариев с FunStat», Telegram ID columns) is a
+long task `list-fill` run by the site only (`search/listFill.ts`, `routers/listFill.ts`, `tests/list-fill-job.test.ts`): the gateway's `comments.summary`
+count (`SearchGateway.tgCommentCount`) against FunStat's `messages_count`, threshold `funstatGapBig`; no answer after three tries stops the
+task at that row, by the user's decision; only a user hidden in FunStat (403) is skipped and counted (`hidden`). Tests: `apps/server/tests/list-dedupe.test.ts`, `list-sort.test.ts`. A cell with line breaks is multi-line in the data grid (`cellLines`).
 ARCHITECTURE.md §7.4.
 
 ### Trackings

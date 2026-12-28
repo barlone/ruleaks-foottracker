@@ -57,7 +57,7 @@ const cutText = (n: number) => tn(n, '{n} ячейка обрезана до {ma
 /** Щелчок / клавиша пришли из поля ввода (правка ячейки, свой цвет метки), а не из самой таблицы. */
 const inField = (el: EventTarget) => ['INPUT', 'TEXTAREA'].includes((el as HTMLElement).tagName);
 
-export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStructure }: {
+export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStructure, ...props }: {
   list: ListData;
   editable: boolean;
   canSearch?: boolean;
@@ -65,6 +65,9 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
   place: ListPlace;
   /** Поиск по ячейке — по атрибуту или в Telegram; второй аргумент — место, куда потом возвращаться. Нет — нет и пунктов меню (публичная страница). */
   onSearch?: (q: { kind: string; value: string } | { tgUser: string }, place: ListPlace) => void;
+  /** Отмеченные строки — у страницы списка, чтобы пережить переключение вкладок; нет — своё состояние (публичная страница). */
+  checked?: ReadonlySet<string>;
+  onChecked?: (ids: ReadonlySet<string>) => void;
   /** Нет — структуру здесь не показывают (публичная страница). */
   onOpenStructure?: () => void;
 }) {
@@ -79,7 +82,9 @@ export function DataTab({ list, editable, canSearch, place, onSearch, onOpenStru
   editRef.current = edit;
   /** Открытое меню ячейки и точка щелчка. */
   const [menu, setMenu] = useState<(Cell & { x: number; y: number }) | null>(null);
-  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const [ownChecked, setOwnChecked] = useState<ReadonlySet<string>>(new Set());
+  const checked = props.checked ?? ownChecked;
+  const setChecked = props.onChecked ?? setOwnChecked;
   const boxRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [boxH, setBoxH] = useState(600);

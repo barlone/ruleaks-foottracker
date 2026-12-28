@@ -37,8 +37,9 @@ export function FillPalette({ value, onPick, onClose }: {
         {LIST_FILL_COLORS.map((c) => (
           <DM.Item key={c} onSelect={() => onPick(c)} aria-label={c} title={c} className={clsx(swatch, value === c && chosen)} style={{ background: c }} />
         ))}
+        {/* size-full: у поля цвета своя ширина (50px), inset-0 её не меняет — оно накрывало бы соседний крестик. */}
         <label title={t('Свой цвет')} className={clsx('relative size-6 cursor-pointer rounded-md border border-dashed border-text/40', own && chosen)} style={own ? { background: own } : undefined}>
-          <input ref={input} type="color" aria-label={t('Свой цвет')} value={own ?? '#2ee0ac'} onChange={(e) => setDraft(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0" />
+          <input ref={input} type="color" aria-label={t('Свой цвет')} value={own ?? '#2ee0ac'} onChange={(e) => setDraft(e.target.value)} className="absolute inset-0 size-full cursor-pointer opacity-0" />
         </label>
         <DM.Item onSelect={() => onPick(undefined)} disabled={!value} aria-label={t('Без заливки')} title={t('Без заливки')} className={clsx(swatch, 'grid place-items-center text-dim data-[disabled]:cursor-default data-[disabled]:opacity-40')}>
           <X size={12} />

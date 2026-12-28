@@ -12,6 +12,11 @@ function count(body: unknown): number {
   return body;
 }
 
+/** Только число сообщений, без памяти: для сравнения по списку (search/listFill.ts). Отказы — FunstatError. */
+export async function messagesCount(pool: FunstatPool, tgid: string): Promise<number> {
+  return count((await pool.get(`/api/v1/users/${tgid}/messages_count`)).body);
+}
+
 /** null — в пуле нет годных токенов. Отказы FunStat — FunstatError. */
 export function userCounts(ttlMs = TTL_MS, now = Date.now) {
   const cache = new TtlCache<FunstatUserCounts>(ttlMs, 4096, now);

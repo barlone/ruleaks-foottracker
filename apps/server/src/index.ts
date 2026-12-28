@@ -22,6 +22,7 @@ import { stopWaczVerify } from './archive/verify.ts';
 import { stopWaczPdf } from './archive/waczPdf.ts';
 import { startPlayerServer } from './player-server.ts';
 import { listSearchSteps } from './search/listSearch.ts';
+import { listFillTask } from './search/listFill.ts';
 import { pindexOnSite, pindexSteps } from './search/pindex.ts';
 import { pindexListOnSite, pindexListSteps } from './search/pindexList.ts';
 import { stepTaskHandler } from './tasks/steps.ts';
@@ -114,7 +115,7 @@ const listSearch = listSearchSteps(deps);
 // pindex и pindex-list исполняют только воркеры; сервер сайта завершает первый и возвращает в очередь второй, если они
 // остались без воркера (search/pindex.ts, search/pindexList.ts).
 const steps = [listSearch, pindexSteps(deps), pindexListSteps(deps)];
-startTasks(deps, [stepTaskHandler(listSearch), pindexOnSite, pindexListOnSite], (m) => app.log.info(m));
+startTasks(deps, [stepTaskHandler(listSearch), pindexOnSite, pindexListOnSite, listFillTask(deps)], (m) => app.log.info(m));
 // Новое в «Отслеживаниях» — раз в полчаса, с уведомлением через бота-компаньона.
 startTrackingWatch(deps, config.siteUrl, (m) => app.log.info(m));
 // Те же задания для внешних воркеров ([config] workers): на публичном адресе (transport = https) или только на

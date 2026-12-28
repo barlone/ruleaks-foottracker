@@ -1,14 +1,14 @@
-import { useMemo, useState } from 'react';
-import { Link } from '@tanstack/react-router';
-import { CheckCircle2, Gauge } from 'lucide-react';
+import { useMemo, useState, type ComponentProps } from 'react';
+import { Gauge } from 'lucide-react';
 import { pindexActive, pindexListPlan, type PindexListJobView } from '@ft/shared';
 import { GlyphSelect } from '../../components/GlyphSelect.tsx';
-import { Button, Card, Empty, Field, Spinner, WarnNote } from '../../components/ui.tsx';
+import { Button, Empty, Field, WarnNote } from '../../components/ui.tsx';
 import { attrGlyph } from '../../lib/attrGlyphs.ts';
 import { errorText } from '../../lib/errors.ts';
 import { locale, t, tx } from '../../lib/i18n.ts';
 import { toast } from '../../lib/toast.ts';
 import { trpc } from '../../lib/trpc.ts';
+import { ListJobCard } from './ListJobCard.tsx';
 import { columnTitle, type ListData } from './lists.ts';
 import { useRowQueue } from './rowQueue.ts';
 import { pindexSources, pindexTargets, pindexUnavailable, usePindexListState } from './usePindexList.ts';
@@ -113,15 +113,7 @@ export function PindexOperation({ list }: { list: ListData }) {
   );
 }
 
-function JobCard({ job, here, busy, cancelling, onCancel, onDismiss }: {
-  job: PindexListJobView;
-  /** Расчёт — по этому списку. */
-  here: boolean;
-  busy: boolean;
-  cancelling: boolean;
-  onCancel: () => void;
-  onDismiss: () => void;
-}) {
+function JobCard({ job, ...card }: Omit<ComponentProps<typeof ListJobCard>, 'job' | 'title' | 'icon' | 'percent' | 'stats' | 'children'> & { job: PindexListJobView }) {
   const active = pindexActive(job);
   const title = job.state === 'queued' ? t('Расчёт PIndex ждёт воркера')
     : active ? t('Идёт расчёт PIndex')
@@ -139,27 +131,7 @@ function JobCard({ job, here, busy, cancelling, onCancel, onDismiss }: {
     job.truncated ? t('комментарии получены не все: {n}', { n: num(job.truncated) }) : '',
   ].filter(Boolean).join(' · ');
   return (
-    <Card
-      editing={job.state === 'failed'}
-      title={<>{active ? <Spinner className="size-3" /> : job.state === 'done' ? <CheckCircle2 size={13} /> : <Gauge size={13} />} {title}</>}
-      actions={active ? (
-        <Button size="sm" variant="ghost" onClick={onCancel} disabled={busy || cancelling}>{cancelling ? t('отменяется…') : t('Отмена')}</Button>
-      ) : (
-        <Button size="sm" variant="ghost" onClick={onDismiss} disabled={busy}>{t('Скрыть')}</Button>
-      )}
-    >
-      {!here && (
-        <p className="mb-2 text-sm">
-          {t('Расчёт идёт по другому списку:')}{' '}
-          <Link to="/lists/$id" params={{ id: job.listId }} search={{ tab: 'operations' }} className="font-semibold hover:text-mint">{job.listTitle}</Link>
-        </p>
-      )}
-      {active && (
-        <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="mb-2 h-1.5 overflow-hidden rounded-full bg-line">
-          <div className="h-full bg-mint transition-[width]" style={{ width: `${percent}%` }} />
-        </div>
-      )}
-      <div className="font-mono text-xs text-dim">{stats}</div>
+    <ListJobCard {...card} job={job} title={title} icon={Gauge} percent={percent} stats={stats}>
       {job.state === 'running' && (
         <div className="mt-1 font-mono text-xs text-mute">
           {[
@@ -168,11 +140,10 @@ function JobCard({ job, here, busy, cancelling, onCancel, onDismiss }: {
           ].filter(Boolean).join(' · ')}
         </div>
       )}
-      {job.error ? <div className="mt-2 text-xs text-danger">{tx(job.error)}</div>
-        : job.lastError && <div className="mt-2 text-xs text-warn">{t('Последняя ошибка: {error}', { error: tx(job.lastError) })}</div>}
+      {!job.error && job.lastError && <div className="mt-2 text-xs text-warn">{t('Последняя ошибка: {error}', { error: tx(job.lastError) })}</div>}
       {!active && (job.errors > 0 || job.done < job.total) && (
         <div className="mt-2 text-xs text-dim">{t('Чтобы досчитать остальные строки, запустите расчёт ещё раз без пересчёта сохранённых значений.')}</div>
       )}
-    </Card>
+    </ListJobCard>
   );
 }

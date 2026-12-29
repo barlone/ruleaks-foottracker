@@ -32,6 +32,8 @@ export const config = {
   // тогда прежние имена.
   sessionCookie: appConfig.server.secureCookie ? '__Host-ft_sid' : 'ft_sid',
   loginCookie: appConfig.server.secureCookie ? '__Host-ft_login' : 'ft_login',
+  /** Сеанс гостя (guest/access.ts): к сессии пользователя отношения не имеет. */
+  guestCookie: appConfig.server.secureCookie ? '__Host-ft_guest' : 'ft_guest',
   /** Имена до префикса: у вошедших раньше они остались в браузере, при новом входе и выходе стираются. */
   legacyCookies: appConfig.server.secureCookie ? ['ft_sid', 'ft_login'] : [],
   sessionTtlMs: appConfig.server.sessionTtlMs,

@@ -1,6 +1,6 @@
 import type { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { PUBLIC_MEDIA_PATH, PublicToken, SERVER_MEDIA_MAX_BYTES, SERVER_MEDIA_PATH, WACZ_ATTACH_MAX_BYTES, WACZ_UPLOAD_PATH } from '@ft/shared';
+import { GUEST_MEDIA_PATH, GuestCode, PUBLIC_MEDIA_PATH, PublicToken, SERVER_MEDIA_MAX_BYTES, SERVER_MEDIA_PATH, WACZ_ATTACH_MAX_BYTES, WACZ_UPLOAD_PATH } from '@ft/shared';
 import { can } from './authz.ts';
 import { errorLine } from './alerting.ts';
 import { attachErrorCode, attachUploadedWacz, checkAttachPlace } from './archive/attach.ts';
@@ -8,6 +8,7 @@ import { SaveFailed } from './archive/save.ts';
 import { MediaRefused, StoreOff, openStoredMedia, storeEnabled, storeMedia, storeView } from './archive/store.ts';
 import { WaczRefused } from './archive/wacz.ts';
 import { StoreRefused, type Deps } from './ports.ts';
+import { guestAccess, guestObject } from './guest/access.ts';
 import { loadAccess, sessionOf } from './trpc.ts';
 
 // Медиафайлы досье в хранилище сервера ([userstorage] store-dir) — /user-files/ (Vite и nginx его проксируют):
@@ -19,6 +20,7 @@ import { loadAccess, sessionOf } from './trpc.ts';
 //  • POST /user-files/wacz/<досье>/<ссылка> — готовый WACZ, снятый другим сервисом, как архив ссылки досье
 //    (archive/attach.ts): в счёт квоты, до WACZ_ATTACH_MAX_BYTES; проверяется, что это WACZ. Ответ — { archiveId }.
 //  • GET /user-files/public/<токен>/<файл> — без входа, файл публичного досье по токену его ссылки.
+//  • GET /user-files/guest/<код>/<файл> — файл досье, открытого гостю: по его сеансу (guest/access.ts).
 //  • GET /user-files/media/<досье>/<файл> — любому, кто может читать досье. Файл неизменяем: ETag = sha256, кэш в
 //    браузере без срока (private). Тип — тот, что определён при загрузке; ответ помечен CSP sandbox: открытый
 //    отдельной вкладкой файл не исполняет скриптов на origin сайта.
@@ -140,6 +142,14 @@ export function registerUserFiles(app: FastifyInstance, deps: Deps) {
     const dossierId = token.success ? await deps.dossiers.findPublic(token.data) : null;
     if (!dossierId) return reply.code(404).send();
     return sendMedia(req, reply, dossierId, req.params.fileId);
+  });
+
+  // Страница гостя (/g/<код>): права — те же, что у самой страницы, на каждый файл заново.
+  app.get<{ Params: { code: string; fileId: string } }>(`${GUEST_MEDIA_PATH}/:code/:fileId`, async (req, reply) => {
+    const code = GuestCode.safeParse(req.params.code);
+    const access = code.success ? await guestAccess(deps, req, code.data) : null;
+    if (access?.kind !== 'dossier' || !(await guestObject(deps, access))) return reply.code(404).send();
+    return sendMedia(req, reply, access.objectId, req.params.fileId);
   });
 
   async function sendMedia(req: FastifyRequest, reply: FastifyReply, dossierId: string, fileId: string) {

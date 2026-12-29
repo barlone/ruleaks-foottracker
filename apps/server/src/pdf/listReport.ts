@@ -34,7 +34,7 @@ function cellOf(c: ListColumn, v: string | undefined): Content {
   return { text: clean(c.type === LIST_TEXTLIST ? textListItems(v).join('\n') : attrDisplayValue(c.type, v)) };
 }
 
-export async function listPdf(deps: Deps, list: DataList, req: PdfRequest) {
+export async function listPdf(deps: Deps, list: DataList, req: PdfRequest, watermark?: string) {
   const r = new Report(deps, null, req, () => false);
   r.budget.include(list.columns);
   const { columns } = list;
@@ -82,5 +82,5 @@ export async function listPdf(deps: Deps, list: DataList, req: PdfRequest) {
   }
   const total = list.rows.length;
   const extra: [string, Content][] = [['Строк', { text: rows.length < total ? `${total}; в отчёт вошли первые ${rows.length}` : String(total) }]];
-  return r.render(list.title, 'list', body, extra, { landscape });
+  return r.render(list.title, 'list', body, extra, { landscape, watermark });
 }

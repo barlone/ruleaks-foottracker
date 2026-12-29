@@ -441,7 +441,7 @@ async function relatedDossiers(r: Report, deps: Deps, ids: Iterable<string>, exc
 }
 
 /** readable — см. Report: публичной странице досье называет не пользователь, а ссылка (userId = null). */
-export async function dossierPdf(deps: Deps, userId: string | null, d: Dossier, req: PdfRequest, readable?: (h: DossierHead) => boolean) {
+export async function dossierPdf(deps: Deps, userId: string | null, d: Dossier, req: PdfRequest, readable?: (h: DossierHead) => boolean, watermark?: string) {
   const r = new Report(deps, userId, req, readable);
   r.budget.include(d);
   r.titles.set(d.id, d.title);
@@ -453,10 +453,10 @@ export async function dossierPdf(deps: Deps, userId: string | null, d: Dossier, 
   }
   const body = await r.dossier(d, true);
   for (const x of related) body.push(...(await r.dossier(x, false)));
-  return r.render(d.title, 'dossier', body);
+  return r.render(d.title, 'dossier', body, [], { watermark });
 }
 
-export async function investigationPdf(deps: Deps, userId: string | null, inv: Investigation, req: PdfRequest, readable?: (h: DossierHead) => boolean) {
+export async function investigationPdf(deps: Deps, userId: string | null, inv: Investigation, req: PdfRequest, readable?: (h: DossierHead) => boolean, watermark?: string) {
   const r = new Report(deps, userId, req, readable);
   r.budget.include(inv);
   r.investigationId = inv.id;
@@ -466,5 +466,5 @@ export async function investigationPdf(deps: Deps, userId: string | null, inv: I
   if (!req.options.related) await r.readableIds(nodeDossiers);
   const body = await r.investigation(inv);
   for (const x of related) body.push(...(await r.dossier(x, false)));
-  return r.render(inv.title, 'investigation', body);
+  return r.render(inv.title, 'investigation', body, [], { watermark });
 }

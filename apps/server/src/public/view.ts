@@ -1,5 +1,5 @@
 import {
-  publicMediaUrl, publicPath,
+  guestMediaUrl, publicMediaUrl, publicPath,
   type DataList, type Dossier, type DossierItem, type Investigation, type Source, type Tag,
 } from '@ft/shared';
 import { replaceLinks } from '../export/links.ts';
@@ -96,7 +96,7 @@ const linker = (heads: Map<string, DossierHead>) => (md: string) =>
 const cover = (h: DossierHead) => (h.coverMediaUrl ? publicMediaUrl(h.coverMediaUrl, h.publicToken!) : null);
 const card = (h: DossierHead) => ({ token: h.publicToken!, title: h.title, coverMediaUrl: cover(h) });
 
-async function dossierPage(deps: Deps, stored: Dossier, token: string) {
+async function dossierPage(deps: Deps, stored: Dossier, media: (url: string) => string) {
   const d = publicDossier(stored);
   const rels = stored.kind === 'person' ? await deps.relations.list(stored.id) : [];
   const otherOf = (r: (typeof rels)[number]) => (r.fromId === stored.id ? r.toId : r.fromId);
@@ -111,9 +111,9 @@ async function dossierPage(deps: Deps, stored: Dossier, token: string) {
       ...d,
       memberIds: [],
       summaryMd: md(d.summaryMd),
-      coverMediaUrl: d.coverMediaUrl && publicMediaUrl(d.coverMediaUrl, token),
+      coverMediaUrl: d.coverMediaUrl && media(d.coverMediaUrl),
       items: d.items.map((i): DossierItem =>
-        i.type === 'note' ? { ...i, markdown: md(i.markdown) } : i.type === 'media' ? { ...i, url: publicMediaUrl(i.url, token) } : i),
+        i.type === 'note' ? { ...i, markdown: md(i.markdown) } : i.type === 'media' ? { ...i, url: media(i.url) } : i),
     },
     members: d.memberIds.flatMap((id) => (heads.has(id) ? [card(heads.get(id)!)] : [])),
     relations: rels.flatMap((r) => {
@@ -152,8 +152,13 @@ async function listPage(deps: Deps, stored: DataList) {
 }
 
 /** Содержимое публичной страницы. */
-export function publicPage(deps: Deps, found: PublicObject, token: string) {
-  if (found.kind === 'dossier') return dossierPage(deps, found.obj, token);
+export const publicPage = (deps: Deps, found: PublicObject, token: string) => page(deps, found, (url) => publicMediaUrl(url, token));
+
+/** Страница гостя (guest/access.ts): то же урезанное содержимое, файлы — по коду гостевого доступа. */
+export const guestPage = (deps: Deps, found: PublicObject, code: string) => page(deps, found, (url) => guestMediaUrl(url, code));
+
+function page(deps: Deps, found: PublicObject, media: (url: string) => string) {
+  if (found.kind === 'dossier') return dossierPage(deps, found.obj, media);
   if (found.kind === 'investigation') return investigationPage(deps, found.obj);
   return listPage(deps, found.obj);
 }

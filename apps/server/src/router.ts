@@ -23,6 +23,7 @@ import { listSearchRouter } from './routers/listSearch.ts';
 import { listFillRouter } from './routers/listFill.ts';
 import { pindexRouter } from './routers/pindex.ts';
 import { workersRouter } from './routers/workers.ts';
+import { guestRouter, guestsRouter } from './routers/guests.ts';
 import { publicLinkRouter } from './routers/publicLink.ts';
 import { adminRouter } from './routers/admin.ts';
 
@@ -53,6 +54,8 @@ export const appRouter = router({
   workers: workersRouter,
   admin: adminRouter,
   publicLink: publicLinkRouter,
+  guests: guestsRouter,
+  guest: guestRouter,
 });
 
 /** Тип импортирует фронтенд (только тип — код сервера в бандл не попадает). */

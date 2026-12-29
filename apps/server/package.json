@@ -15,6 +15,7 @@
     "pages-email-update": "tsx src/tools/pages-email-update.ts",
     "announce-stop": "tsx src/tools/announce-stop.ts",
     "login-link": "tsx src/tools/login-link.ts",
+    "guest-link": "tsx src/tools/guest-link.ts",
     "google-login": "tsx src/tools/google-login.ts"
   },
   "dependencies": {

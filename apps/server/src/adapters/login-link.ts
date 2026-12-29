@@ -1,6 +1,7 @@
 import type { AuthGuard } from '../auth-guard.ts';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { z } from 'zod';
+import type { z } from 'zod';
+import { LoginLinkFields } from '@ft/shared';
 
 // Вход по ссылке из бота. Бот по команде пользователя собирает ссылку
 //   https://<сайт>/login?tg=<Telegram ID>&ts=<unix-секунды>&n=<случайная строка>&sig=<подпись>[&name=…][&nick=…]
@@ -10,14 +11,7 @@ import { z } from 'zod';
 //   tg \n ts \n n \n name \n nick
 // sig — base64url без «=». Ссылка одноразовая (n запоминается до истечения срока) и живёт login-link-ttl-sec.
 
-export const LoginLink = z.object({
-  tg: z.string().regex(/^\d{1,19}$/),
-  ts: z.string().regex(/^\d{1,12}$/),
-  n: z.string().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/),
-  sig: z.string().min(16).max(128).regex(/^[A-Za-z0-9_-]+$/),
-  name: z.string().trim().max(256).optional(),
-  nick: z.string().trim().max(64).regex(/^[A-Za-z0-9_]*$/).optional(),
-});
+export const LoginLink = LoginLinkFields;
 export type LoginLink = z.infer<typeof LoginLink>;
 
 export type LoginLinkFail = 'BAD_LINK' | 'LINK_EXPIRED' | 'LINK_USED';
@@ -51,8 +45,13 @@ export async function verifyLoginLink(guard: AuthGuard, secret: string, link: Lo
   const want = Buffer.from(signLoginLink(secret, link));
   const got = Buffer.from(link.sig);
   if (want.length !== got.length || !timingSafeEqual(want, got)) return { ok: false, code: 'BAD_LINK' };
-  const issued = Number(link.ts) * 1000;
+  return checkOnce(guard, link.tg + ':' + link.n, link.ts, ttlMs, now);
+}
+
+/** Срок и одноразовость ссылки, подпись которой уже проверена (общее со ссылкой гостя — guest/link.ts). */
+export async function checkOnce(guard: AuthGuard, key: string, ts: string, ttlMs: number, now: number): Promise<{ ok: true } | { ok: false; code: LoginLinkFail }> {
+  const issued = Number(ts) * 1000;
   if (issued > now + FUTURE_SKEW_MS || issued + ttlMs <= now) return { ok: false, code: 'LINK_EXPIRED' };
-  if (!await guard.consume('link', link.tg + ':' + link.n, issued + ttlMs)) return { ok: false, code: 'LINK_USED' };
+  if (!await guard.consume('link', key, issued + ttlMs)) return { ok: false, code: 'LINK_USED' };
   return { ok: true };
 }

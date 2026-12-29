@@ -9,8 +9,9 @@ import { publicProcedure, router, type Ctx } from '../trpc.ts';
 // Публичные страницы: без сессии, доступ — по токену ссылки (public/view.ts). Запросы анонимные, поэтому счёт мест —
 // по адресу клиента, а отчёт PDF во всём процессе строится один: очередь вёрстки общая с пользователями сайта.
 
-const pageSlots = new Slots(24, 8);
-const pdfSlots = new Slots(1, 1);
+// Места общие со страницами гостей (routers/guests.ts).
+export const pageSlots = new Slots(24, 8);
+export const pdfSlots = new Slots(1, 1);
 
 async function load(ctx: Ctx, token: string) {
   const found = await findPublic(ctx.deps, token);

@@ -117,8 +117,8 @@ function Shell() {
     if (theme) applyTheme(theme);
   }, [theme]);
 
-  // Публичная страница одинакова для всех, вошедших и нет: ни меню, ни правки — и сессию ждать незачем.
-  if (path.startsWith('/p/')) {
+  // Публичная страница и страница гостя: ни меню, ни правки, для вошедших тоже — и сессию ждать незачем.
+  if (/^\/[pg]\//.test(path)) {
     return (
       <div className="bg-grid h-full">
         <main className="relative z-10 h-full overflow-auto">

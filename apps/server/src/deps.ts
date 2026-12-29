@@ -45,6 +45,8 @@ import { PgArchiveStore } from './adapters/postgres/archiveStore.ts';
 import { MemoryArchiveStore } from './adapters/memory/archiveStore.ts';
 import { PgFunstatTokens } from './adapters/postgres/funstatTokens.ts';
 import { MemoryFunstatTokens } from './adapters/memory/funstatTokens.ts';
+import { PgGuests } from './adapters/postgres/guests.ts';
+import { MemoryGuests } from './adapters/memory/guests.ts';
 import { VkPool } from './vk/pool.ts';
 import { FunstatPool } from './funstat/pool.ts';
 import { PgActivity } from './adapters/postgres/activity.ts';
@@ -95,7 +97,7 @@ const drive = (cfg: AppConfig, store: Store) =>
   !cfg.siteArchive.enabled ? null
     : cfg.drive.clientId ? new HttpDriveStorage(cfg.drive, store.driveAccounts) : new DemoDriveStorage(store.driveAccounts, cfg.drive.folderName, DRIVE_CALLBACK_PATH);
 
-type Store = Pick<Deps, 'transientSearches' | 'uploads' | 'pairings' | 'authGuard' | 'close' | 'atomic' | 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'archiveStore' | 'lists' | 'tasks' | 'workers' | 'activity' | 'vkTokens' | 'funstatTokens'>;
+type Store = Pick<Deps, 'transientSearches' | 'uploads' | 'pairings' | 'authGuard' | 'close' | 'atomic' | 'users' | 'sessions' | 'searches' | 'dossiers' | 'investigations' | 'tags' | 'relations' | 'driveAccounts' | 'archiveStore' | 'lists' | 'tasks' | 'workers' | 'activity' | 'vkTokens' | 'funstatTokens' | 'guests'>;
 
 /** notifier — куда задания в памяти шлют уведомление об итоге (в базе оно пишется вместе с итогом). */
 export function memoryStore(notifier: Deps['notifier'], authGuard = localGuard()): Store {
@@ -119,6 +121,7 @@ export function memoryStore(notifier: Deps['notifier'], authGuard = localGuard()
     activity: null,
     vkTokens: new MemoryVkTokens(),
     funstatTokens: new MemoryFunstatTokens(),
+    guests: new MemoryGuests(),
   };
 }
 
@@ -195,6 +198,7 @@ async function openProjectStore(cfg: AppConfig, log: (msg: string) => void): Pro
     activity: new PgActivity(pool),
     vkTokens: new PgVkTokens(pool),
     funstatTokens: new PgFunstatTokens(pool),
+    guests: new PgGuests(pool),
   };
   return { store, userAccess: new PgUserAccess(pool), notifier: new PgNotifier(pool) };
 }

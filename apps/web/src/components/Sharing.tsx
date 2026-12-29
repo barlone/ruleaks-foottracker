@@ -1,4 +1,5 @@
-import { errorText } from '../lib/errors.ts';
+import { errorCode, errorText } from '../lib/errors.ts';
+import { GuestList, GuestOffer } from './Guests.tsx';
 import { trpc } from '../lib/trpc.ts';
 import { useState } from 'react';
 import { ExternalLink, Globe, Lock, Users, X } from 'lucide-react';
@@ -43,6 +44,10 @@ export function ShareDialog({
   const lookup = trpc.resolveRecipient.useMutation();
   const recipient = lookup.variables?.id === id && lookup.variables.target === target.trim() ? lookup.data : undefined;
   const bad = target.trim() !== '' && !parseShareTarget(target);
+  const guests = trpc.guests.list.useQuery({ kind, id }, { enabled: open });
+  // Такого Telegram ID на сайте нет — вместо отказа предлагается гостевой доступ (если он на сайте есть).
+  const typed = parseShareTarget(target);
+  const stranger = guests.data?.bot && typed?.kind === 'tgId' && errorCode(lookup.error) === 'USER_NOT_FOUND_TG_ID' ? typed.tgId : null;
   const [role, setRole] = useState<'viewer' | 'editor'>('viewer');
   const levels: { v: Visibility; icon: typeof Lock; title: string; text: string }[] = [
     { v: 'private', icon: Lock, title: t('Личное'), text: t('Видите только вы. Список доступа сохраняется, но не действует.') },
@@ -97,7 +102,8 @@ export function ShareDialog({
         {recipient && <p className="break-words text-sm" role="status">
           {t('Проверьте получателя')} <bdi>{recipient.displayName}</bdi> · Telegram ID …{recipient.suffix}
         </p>}
-        {lookup.error && <p className="text-xs text-danger">{errorText(lookup.error)}</p>}
+        {stranger && <GuestOffer key={stranger} kind={kind} id={id} tgId={stranger} onDone={() => { lookup.reset(); setTarget(''); }} />}
+        {lookup.error && !stranger && <p className="text-xs text-danger">{errorText(lookup.error)}</p>}
         {bad && <div className="font-mono text-xs text-danger">{t('Укажите @username или Telegram ID (только цифры)')}</div>}
         {!bad && error && <div className="font-mono text-xs text-danger">{error}</div>}
         <div className="space-y-1">
@@ -112,6 +118,7 @@ export function ShareDialog({
             </div>
           ))}
         </div>
+        <GuestList kind={kind} id={id} />
       </div>
     </Dialog>
   );

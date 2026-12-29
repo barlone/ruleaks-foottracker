@@ -11,16 +11,13 @@ export const publicPath = (token: string) => `/p/${token}`;
 
 /** Маршрут медиафайлов публичного досье из хранилища сервера: GET <путь>/<токен>/<файл>. */
 export const PUBLIC_MEDIA_PATH = '/user-files/public';
-const PUBLIC_MEDIA_RE = /^\/user-files\/public\/[\w-]{32,64}\/[\w-]{1,64}$/;
+export const PUBLIC_MEDIA_RE = /^\/user-files\/public\/[\w-]{32,64}\/[\w-]{1,64}$/;
 
 /** Адрес медиафайла для публичной страницы: файл хранилища сервера — через токен, остальные адреса — как есть. */
 export function publicMediaUrl(url: string, token: string): string {
   const ref = serverMediaRef(url);
   return ref ? `${PUBLIC_MEDIA_PATH}/${token}/${ref.fileId}` : url;
 }
-
-/** Файл отдаёт сервер сайта: из досье (serverMediaRef) или с публичной страницы. В элементах досье второй не хранится. */
-export const isServerFileUrl = (url: string) => serverMediaRef(url) !== null || PUBLIC_MEDIA_RE.test(url);
 
 /** Больше строк / ячеек списка в PDF не входит: дальше отчёт — сотни страниц и минуты вёрстки. */
 export const LIST_PDF_MAX_ROWS = 2000;

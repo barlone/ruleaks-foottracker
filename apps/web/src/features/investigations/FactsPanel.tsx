@@ -16,11 +16,11 @@ import { NODE_STYLE } from './nodeStyle.ts';
 type Inv = RouterOutputs['investigations']['get'];
 
 /** Факты — хронология: каждый с источниками, оценкой и привязкой к объектам графа. */
-export function FactsPanel({ inv, editable, publicToken }: {
+export function FactsPanel({ inv, editable, readerPage }: {
   inv: Inv;
   editable: boolean;
-  /** Публичная страница: объект открывается на ней же, а не на странице расследования. */
-  publicToken?: string;
+  /** Публичная страница или страница гостя: объект открывается на ней же, а не на странице расследования. */
+  readerPage?: boolean;
 }) {
   const utils = trpc.useUtils();
   const opts = {
@@ -82,8 +82,8 @@ export function FactsPanel({ inv, editable, publicToken }: {
                       const { icon: Icon, color } = NODE_STYLE[n.type];
                       const cls = 'inline-flex items-center gap-1 rounded-md border border-line-soft px-1.5 py-0.5 text-xs text-dim hover:border-line hover:text-text';
                       const label = <><Icon size={11} style={{ color }} /> {titles.get(n.id)}</>;
-                      return publicToken
-                        ? <Link key={nid} to="/p/$token" params={{ token: publicToken }} search={{ tab: 'graph', focus: nid }} className={cls}>{label}</Link>
+                      return readerPage
+                        ? <Link key={nid} to="." search={{ tab: 'graph', focus: nid }} className={cls}>{label}</Link>
                         : <Link key={nid} to="/investigations/$id" params={{ id: inv.id }} search={{ tab: 'graph', focus: nid }} className={cls}>{label}</Link>;
                     })}
                   </div>

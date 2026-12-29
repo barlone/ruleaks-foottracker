@@ -174,8 +174,19 @@ export const publicRoute = createRoute({
   component: lazyRouteComponent(() => import('./features/public/PublicPage.tsx'), 'PublicPage'),
 });
 
+// Страница гостя: объект открыт одному человеку по Telegram ID. tg…nick — одноразовые параметры от бота.
+export const guestRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/g/$code',
+  validateSearch: z.object({
+    tab: z.enum(['graph', 'facts', 'hypotheses']).optional().catch(undefined), focus: text, full: z.boolean().optional().catch(undefined),
+    tg: text, ts: text, n: text, sig: text, name: text, nick: text,
+  }),
+  component: lazyRouteComponent(() => import('./features/public/GuestPage.tsx'), 'GuestPage'),
+});
+
 const routeTree = rootRoute.addChildren([
-  indexRoute, loginRoute, searchRoute, tgSearchRoute, geoSearchRoute, pagesSearchRoute, emailSearchRoute, googleSearchRoute, vkSearchRoute, fuzzySearchRoute, dossiersRoute, dossierRoute, investigationsRoute, investigationRoute, listsRoute, listRoute, trackingsRoute, adminRoute, publicRoute,
+  indexRoute, loginRoute, searchRoute, tgSearchRoute, geoSearchRoute, pagesSearchRoute, emailSearchRoute, googleSearchRoute, vkSearchRoute, fuzzySearchRoute, dossiersRoute, dossierRoute, investigationsRoute, investigationRoute, listsRoute, listRoute, trackingsRoute, adminRoute, publicRoute, guestRoute,
 ]);
 
 // Значения из адреса роутер разбирает как JSON. Длинное целое (Gaia ID — 21 цифра, номер карты) стало бы числом

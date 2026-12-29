@@ -1,7 +1,7 @@
 // Порты (интерфейсы) сервера. Роутеры зависят только от них; реализации выбирает src/deps.ts
 // по флагам enabled в config.ini: adapters/memory (демо), adapters/postgres, adapters/http.
 // actorId — кто выполняет действие (created_by / granted_by в БД).
-import type { FunstatTokenView, LeakImageField, VkTokenView } from '@ft/shared';
+import type { FunstatTokenView, GuestGrant, GuestKind, LeakImageField, VkTokenView } from '@ft/shared';
 import type { FunstatCheck } from './funstat/request.ts';
 import type { FunstatPool } from './funstat/pool.ts';
 import type { VkCheck } from './vk/check.ts';
@@ -438,6 +438,24 @@ export interface SessionRepo {
   get(sid: string): Promise<{ userId: string } | null>;
   delete(sid: string): Promise<void>;
   deleteAllForUser(userId: string): Promise<void>;
+}
+
+/** Действующий гостевой доступ: что и кому открыто. */
+export interface GuestAccess { id: string; kind: GuestKind; objectId: string; tgId: string }
+
+/** Гостевой доступ к объекту по Telegram ID (таблицы guest_grants, guest_sessions). Прав не проверяет — это дело роутера. */
+export interface GuestRepo {
+  list(kind: GuestKind, objectId: string): Promise<GuestGrant[]>;
+  /** Новый доступ; у этого Telegram ID уже есть — меняется только срок, код остаётся прежним. */
+  grant(g: { kind: GuestKind; objectId: string; tgId: string; code: string; days: number }, actorId: string): Promise<GuestGrant>;
+  revoke(kind: GuestKind, objectId: string, id: string): Promise<void>;
+  /** Доступ с этим кодом, если он выдан этому Telegram ID и не истёк. */
+  byCode(code: string, tgId: string): Promise<GuestAccess | null>;
+  /** Сеанс браузера; sid — уже имеющийся (открывает ещё один объект) или null. Возвращает sid для cookie. */
+  openSession(sid: string | null, grantId: string, name: string | null, ttlMs: number): Promise<string>;
+  /** Доступ с этим кодом, если его открывает этот сеанс и не истекли ни сеанс, ни доступ. */
+  bySession(sid: string, code: string): Promise<GuestAccess | null>;
+  opened(grantId: string): Promise<void>;
 }
 
 /** Служебные поля задачи, которые не уходят в браузер. */
@@ -929,6 +947,7 @@ export interface Deps {
   workers: WorkerRepo;
   vkTokens: VkTokenRepo;
   funstatTokens: FunstatTokenRepo;
+  guests: GuestRepo;
 }
 
 /** Конфликт версий (оптимистичная блокировка) — роутер превращает в CONFLICT. */

@@ -215,7 +215,7 @@ Adding PostgreSQL storage means new repo adapters + a branch in `deps.ts`; route
 ### Public links
 
 `/p/<token>` (web `features/public/`, no app shell, same page for everyone) → `routers/publicLink.ts` (`get`,
-`exportPdf`, the only anonymous procedures over user data) → `public/view.ts`. The token (`public_token` column, CHECK: set
+`exportPdf`; with `guest.*` below the only procedures over user data without a login) → `public/view.ts`. The token (`public_token` column, CHECK: set
 exactly while `visibility = 'public'`) is issued and erased by the repos' `update` together with the visibility: closing
 kills the link for good, reopening makes another. It is returned to the owner only. `public/view.ts` is the one place that
 decides what leaves the site, for the page and the PDF alike: no owner / shares / uid, no search snapshots, no page
@@ -223,6 +223,19 @@ archives, no HUMINT alias or note, other dossiers only if they are public and of
 token). A new field that must not be public has to be stripped there. Server-stored media: `GET /user-files/public/<token>/<file>`.
 `setVisibility` is an `authedProcedure`: closing works without access, opening does not (`checkOpening`).
 List PDF — `pdf/listReport.ts` (`listPdfRows` caps rows). Test: `tests/public-link.test.ts`. ARCHITECTURE.md §9.0.
+
+### Guest access
+
+One person without an account, by Telegram ID (`routers/guests.ts`: `guests.*` for the owner, `guest.*` for the guest; rules in
+`guest/access.ts`, `guest/link.ts`; `GuestRepo`, migration `20261229120000_guest-access`). The owner hands over
+`t.me/<bot>?start=g_<code>`; dsStalker-bot checks the presser's ID in `guest_grants` and gives a signed one-time link
+`/g/<code>?…`; `guest.open` turns it into the cookie `__Host-ft_guest` (24 h, unrelated to user sessions). The signed string
+starts with `guest`, so it never passes as a login link — format shared with the bot (`loginlink.guest_link`), pinned by the same
+value in both test suites. Rights are re-read on every request. Content = `public/view.ts` (`guestPage`), so what must not
+leave the site is stripped in one place; the PDF carries a watermark with the guest's ID. Guests are never put into `users`. Web:
+`features/public/` (`ObjectPage` shared by `PublicPage` / `GuestPage`), `components/Guests.tsx` in the share dialog. Off unless
+`auth = internal` and `login-secret` is set. Without the bot: `npm run guest-link -- <code> <tgId>`. Test: `tests/guest-access.test.ts`.
+ARCHITECTURE.md §9.0.1.
 
 ### PostgreSQL store
 

@@ -239,6 +239,7 @@ const en: Record<string, string> = {
   'Расчёт PIndex не выполнен: воркер занят другим заданием или пропал со связи': 'PIndex was not calculated: the worker is busy with another task or went offline',
   'Доступ изменился — расчёт PIndex остановлен': 'Access has changed — the PIndex calculation has stopped',
   'Строку или колонки списка изменили — расчёт PIndex остановлен': 'The row or the list columns have changed — the PIndex calculation has stopped',
+  'Поиск удалён из истории — расчёт PIndex остановлен': 'The search was deleted from the history — the PIndex calculation has stopped',
   'План расчёта PIndex не найден — запустите расчёт заново': 'The PIndex calculation plan was not found — start it again',
   'Расчёт PIndex остановлен: {error}': 'The PIndex calculation has stopped: {error}',
   'воркер не оценил комментарий': 'the worker did not rate a comment',

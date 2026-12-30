@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { AtSign, CalendarDays, Clock, FileText, MessageSquare, Reply, ReplyAll, Send, SmilePlus, TextSearch, UserRound, UserSearch, type LucideIcon } from 'lucide-react';
+import { AtSign, CalendarDays, Clock, FileText, Gauge, MessageSquare, Reply, ReplyAll, Send, SmilePlus, TextSearch, UserRound, UserSearch, type LucideIcon } from 'lucide-react';
 import {
   TG_MODES, checkFulltext, findTgMode, fulltextHighlight, isTgGroupId, parseTgUser, TG_GROUP_ID_PROBLEM, tgNameProblem,
   type TgComment, type TgGroup, type TgModeId, type TgMonthActivity, type TgNamesResult, type TgNamesSource, type TgUser, type TgUserMsgs, type TgWeekActivity,
 } from '@ft/shared';
 import { Button, Card, Empty, Input, Spinner, Tag } from '../../components/ui.tsx';
+import { ActionsMenu, type MenuItem } from '../../components/ActionsMenu.tsx';
 import { trpc, type RouterOutputs } from '../../lib/trpc.ts';
 import { codeText, errorText } from '../../lib/errors.ts';
 import { fmtUtc } from '../../lib/format.ts';
@@ -18,6 +19,8 @@ import { JobStatus, ModeTabs, ResultBar, SearchLayout } from './common.tsx';
 import { useFormOfJob, useRunOnMount, useSearchJob } from './job.ts';
 import { CommentList, MonthActivity, MultiUserList, NamedUserList, WeekActivity } from './TgResults.tsx';
 import { ckey, commentToPost, commentsPeriod } from './tgPosts.ts';
+import { PindexProgress } from './PindexPanel.tsx';
+import { usePindexSearch } from './usePindexSearch.ts';
 import { TrackButton } from '../trackings/TrackButton.tsx';
 
 type Job = RouterOutputs['search']['job'];
@@ -231,6 +234,8 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
   const [users, setUsers] = useState<Map<string, string>>(new Map());
   const [dialog, setDialog] = useState(false);
   const [pdfOpen, setPdfOpen] = useState(false);
+  const access = trpc.auth.me.useQuery().data?.access.active;
+  const pindex = usePindexSearch(job?.id ?? '', job?.state === 'done' && job.kind === 'comments');
   useEffect(() => {
     setPosts(new Map());
     setUsers(new Map());
@@ -284,6 +289,8 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
     ...[...users.keys()].map((id) => ({ key: 'tgids', label: 'Telegram ID', value: id })),
   ];
 
+  /** Меню «⋯»: дополнительные действия над результатом. */
+  const actions: MenuItem[] = [];
   let body;
   /** Строка под итогом. */
   let note = job.kind === 'comments' && job.params.tgid ? <FunstatLine tgid={job.params.tgid} /> : undefined;
@@ -300,7 +307,11 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
       const [from, to] = period.map((iso) => fmtUtc(iso).split(' ')[0]!) as [string, string];
       summary += ` · ${from === to ? from : t('с {from} по {to}', { from, to })}`;
     }
-    body = <CommentList key={job.id} comments={comments} groups={(res.groups as TgGroup[] | undefined) ?? []} selected={new Set(posts.keys())} onToggle={(c) => toggleComment(c, (res.groups as TgGroup[]) ?? [])} />;
+    if (pindex.state && comments.length) {
+      const why = !access ? t('нет доступа') : pindex.state.busy ? t('идёт расчёт') : !pindex.state.available ? t('нет воркера') : undefined;
+      actions.push({ label: pindex.data ? t('Пересчитать PIndex') : t('Рассчитать PIndex'), icon: Gauge, hint: why, disabled: !!why, onSelect: pindex.start });
+    }
+    body = <CommentList key={job.id} pindex={pindex.data} comments={comments} groups={(res.groups as TgGroup[] | undefined) ?? []} selected={new Set(posts.keys())} onToggle={(c) => toggleComment(c, (res.groups as TgGroup[]) ?? [])} />;
   } else if (mode.result === 'multi') {
     const list = (res.users as TgUserMsgs[] | undefined) ?? [];
     const msgs = list.reduce((s, u) => s + (u.comments?.length ?? 0), 0);
@@ -369,12 +380,16 @@ const TgJobView = memo(function TgJobView({ job, loading, error, onRun }: { job:
         // Отслеживается пользователь, по которому шёл поиск; у полнотекстового и поиска по имени его нет.
         lead={job.params.tgid ? <TrackButton tgid={job.params.tgid} /> : undefined}
         extra={
-          <Button size="sm" onClick={() => setPdfOpen(true)} title={t('Отчёт по результату поиска в PDF')}>
-            <FileText size={15} /> PDF
-          </Button>
+          <>
+            <Button size="sm" onClick={() => setPdfOpen(true)} title={t('Отчёт по результату поиска в PDF')}>
+              <FileText size={15} /> PDF
+            </Button>
+            <ActionsMenu items={actions} onOpen={pindex.refresh} />
+          </>
         }
       />
       <TgPdfDialog jobId={job.id} total={total} unit={mode.result === 'users' ? 'users' : 'messages'} selected={mode.result === 'users' ? [...users.keys()] : [...posts.keys()]} open={pdfOpen} onOpenChange={setPdfOpen} />
+      {pindex.job && <PindexProgress job={pindex.job} cancelling={pindex.cancelling} onCancel={() => pindex.cancel(pindex.job!.id)} />}
       {body}
       <AddToDossierDialog
         open={dialog}

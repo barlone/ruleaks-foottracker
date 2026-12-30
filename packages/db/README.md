@@ -53,7 +53,7 @@ psql -h <host> -p <port> -U ruleaksfoottracker -d ruleaksfoottracker -f 002_init
   их и `users.admin` / `tester_level` ведёт бот `dsStalker-bot` (ARCHITECTURE.md §4.3).
 - `dossiers` (+ `dossier_members`, `dossier_items`, `dossier_shares`), `media` — досье; элементы — jsonb `data`
   по типу и `source` с оценкой источника; дробная `position` для перетаскивания.
-- `search_jobs` — история поиска и снимки ответов шлюза (`pinned` — прикреплён к досье, `hidden_at` — очищен из истории).
+- `search_jobs` — история поиска и снимки ответов шлюза (`pinned` — прикреплён к досье, `hidden_at` — очищен из истории, `pindex` — расчёт PIndex по найденным комментариям).
 - `investigations` (+ `investigation_shares`), `graph_nodes`, `graph_edges`, `facts` (+ `fact_nodes`, `edge_facts`),
   `hypotheses` (+ `hypothesis_evidence`).
 - `relation_texts`, `relation_types` (типы связей: предопределённые и свои), `dossier_relations` (связи между персонами).

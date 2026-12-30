@@ -9,7 +9,7 @@ import type { VkPool } from './vk/pool.ts';
 
 import type {
   Access, ArchiveChannelView, ArchiveFormat, ArchivePartStatus, WaczPdfLayout, ArchiveStoreSettings, ArchiveStoreUserRow, DataList, DataListSummary, ListCellEdit, ListColumn, ListRow, Dossier, DossierItem, DossierSummary, Fact, GraphEdge, GraphNode, Hypothesis,
-  Investigation, InvestigationSummary, DossierRelation, RelationType, SearchJob, SearchSection, Share, Tag, TgTracking, TgTrackingChange, User, UserSettings,
+  Investigation, InvestigationSummary, DossierRelation, RelationType, SearchJob, SearchPindex, SearchSection, Share, Tag, TgTracking, TgTrackingChange, User, UserSettings,
 } from '@ft/shared';
 
 // ---------- Вход и доступ пользователей ----------
@@ -476,6 +476,10 @@ export interface SearchRepo {
   get(id: string, userId: string): Promise<(SearchJob & SearchJobInternals & { savedResult: unknown }) | null>;
   /** Записать (или убрать — null) сохранённые для редактирования данные своего поиска. */
   setSaved(id: string, userId: string, data: unknown): Promise<void>;
+  /** Расчёт PIndex по комментариям своего поиска; null — не считали (или поиска нет). */
+  pindex(id: string, userId: string): Promise<SearchPindex | null>;
+  /** false — своего поиска с таким id нет. */
+  setPindex(id: string, userId: string, data: SearchPindex): Promise<boolean>;
   update(id: string, patch: Partial<SearchJob> & Partial<SearchJobInternals>): Promise<void>;
   listRecent(userId: string, section: SearchSection, limit: number): Promise<SearchJob[]>;
   /**
@@ -901,7 +905,9 @@ export interface WorkerRepo {
 export type WriteScope =
   | { kind: 'import'; ownerId: string; dossiers: string[]; investigations: string[] }
   | { kind: 'item'; id: string }
-  | { kind: 'lists'; ids: string[]; userId: string; enqueue?: boolean };
+  | { kind: 'lists'; ids: string[]; userId: string; enqueue?: boolean }
+  /** Свой поиск и задание, которое в него пишет. */
+  | { kind: 'search'; userId: string };
 
 export interface Deps {
   transientSearches?: import('./adapters/postgres/transient-searches.ts').TransientSearches;

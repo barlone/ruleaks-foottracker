@@ -192,18 +192,19 @@ const COLOR_RE = /^#[0-9a-f]{6}$/i;
 /** Тип колонки PIndex (пользователя, а не отдельного текста): целое со знаком или ничего; ячейка сама заливается цветом значения. */
 export const LIST_PINDEX = 'pindex';
 
+/** Цвета PIndex от самого отрицательного к самому положительному; они же — цвета оценок −3…3 одного текста. */
+const PINDEX_COLORS = ['#ff0000', '#c00000', '#f4b6b6', '#a9bccf', '#c0dcc0', '#008000', '#00ff00'] as const;
+
+/** Цвет оценки одного текста (−3…3). */
+export const pindexClassColor = (cls: number): string => PINDEX_COLORS[Math.min(3, Math.max(-3, cls)) + 3]!;
+
 /** Цвет значения PIndex: чем дальше от нуля, тем ярче; красные — отрицательные, зелёные — положительные. */
 export function pindexColor(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const n = Number(value);
   if (!Number.isInteger(n)) return undefined;
-  if (n <= -500) return '#ff0000';
-  if (n <= -100) return '#c00000';
-  if (n < 0) return '#f4b6b6';
-  if (n === 0) return '#a9bccf';
-  if (n < 100) return '#c0dcc0';
-  if (n < 500) return '#008000';
-  return '#00ff00';
+  const step = Math.abs(n) >= 500 ? 3 : Math.abs(n) >= 100 ? 2 : 1;
+  return pindexClassColor(Math.sign(n) * step);
 }
 
 /** Палитра ручной заливки. */

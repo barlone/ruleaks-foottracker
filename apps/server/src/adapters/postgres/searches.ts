@@ -1,4 +1,4 @@
-import type { LeakImageField, SearchJob, SearchSection } from '@ft/shared';
+import type { LeakImageField, SearchJob, SearchPindex, SearchSection } from '@ft/shared';
 import { isUuid } from '@ft/shared';
 import type { SearchJobInternals, SearchRepo } from '../../ports.ts';
 import { json, tx, type Db, type Tx } from './db.ts';
@@ -122,6 +122,18 @@ export class PgSearches implements SearchRepo {
     await this.db.query(`UPDATE search_jobs SET saved = $3::jsonb WHERE id = $1 AND user_id = $2`, [
       id, userId, data === null || data === undefined ? null : json(data),
     ]);
+  }
+
+  async pindex(id: string, userId: string) {
+    if (!isUuid(id)) return null;
+    const r = await this.db.query<{ pindex: SearchPindex | null }>('SELECT pindex FROM search_jobs WHERE id = $1 AND user_id = $2', [id, userId]);
+    return r.rows[0]?.pindex ?? null;
+  }
+
+  async setPindex(id: string, userId: string, data: SearchPindex) {
+    if (!isUuid(id)) return false;
+    const r = await this.db.query('UPDATE search_jobs SET pindex = $3::jsonb WHERE id = $1 AND user_id = $2', [id, userId, json(data)]);
+    return r.rowCount === 1;
   }
 
   async update(id: string, patch: Partial<SearchJob> & Partial<SearchJobInternals>) {

@@ -1,16 +1,9 @@
 import { createPortal } from 'react-dom';
 import * as DM from '@radix-ui/react-dropdown-menu';
 import type { ReactNode } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { MenuItems, type MenuItem } from '../../components/ActionsMenu.tsx';
 
-export interface CellMenuItem {
-  label: string;
-  icon: LucideIcon;
-  /** Подсказка справа — сочетание клавиш или почему пункт недоступен. */
-  hint?: string;
-  disabled?: boolean;
-  onSelect: () => void;
-}
+export type CellMenuItem = MenuItem;
 
 /**
  * Контекстное меню ячейки в точке щелчка. Обычное выпадающее меню Radix с невидимой точкой вместо кнопки: клавиатура,
@@ -43,18 +36,7 @@ export function CellMenu({ x, y, items, extra, onClose, onReturnFocus }: {
           }}
           className="z-[80] min-w-44 rounded-lg border border-line bg-panel p-1 shadow-glow-sm"
         >
-          {items.map(({ label, icon: Icon, hint, disabled, onSelect }, i) => (
-            <DM.Item
-              key={`${i}:${label}`}
-              disabled={disabled}
-              onSelect={onSelect}
-              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-mint/10 data-[disabled]:cursor-default data-[disabled]:opacity-40"
-            >
-              <Icon size={14} className="shrink-0 text-mint" aria-hidden />
-              <span className="flex-1">{label}</span>
-              {hint && <span className="pl-4 font-mono text-[11px] text-mute">{hint}</span>}
-            </DM.Item>
-          ))}
+          <MenuItems items={items} />
           {extra && <DM.Separator className="my-1 h-px bg-line-soft" />}
           {extra}
         </DM.Content>

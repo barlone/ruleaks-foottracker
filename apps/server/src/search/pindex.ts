@@ -35,7 +35,9 @@ const NO_RIGHTS = 'Доступ изменился — расчёт PIndex ос�
 const CELL_CHANGED = 'Строку или колонки списка изменили — расчёт PIndex остановлен';
 
 interface Params { listId: string; rowId: string; tgColumnId: string; columnId: string; tgid: string }
-type Progress = Pick<PindexJobView, 'total' | 'done' | 'rated' | 'sum' | 'truncated' | 'value'>;
+/** Ход расчёта любого вида: сколько текстов всего, обработано и оценено, сумма. */
+export type RatingProgress = Pick<PindexJobView, 'total' | 'done' | 'rated' | 'sum'>;
+type Progress = RatingProgress & Pick<PindexJobView, 'truncated' | 'value'>;
 
 const ZERO: Progress = { total: 0, done: 0, rated: 0, sum: 0, truncated: false, value: null };
 const progressOf = (task: Task): Progress => ({ ...ZERO, ...(task.progress as Partial<Progress> | null) });
@@ -57,16 +59,24 @@ async function refusal(deps: Deps, userId: string, p: Params): Promise<string | 
   return row && pindexCellId(row, from.id) === p.tgid ? null : CELL_CHANGED;
 }
 
-class PindexRun implements StepRun {
+/** Оценка готового набора текстов порциями: итог пишется один раз, когда оценены все. Куда — решает наследник. */
+export abstract class RatingRun<T extends PindexText, P extends RatingProgress> implements StepRun {
   readonly context = {};
 
-  constructor(private deps: Deps, private task: Task, private items: PindexText[], private v: Progress) {}
+  constructor(protected deps: Deps, protected task: Task, protected items: T[], protected v: P) {}
 
-  progress(): Progress {
+  /** Почему продолжать нельзя; null — можно. */
+  protected abstract refusal(deps: Deps): Promise<string | null>;
+  /** Оценка очередного текста — в ход. */
+  protected note(_next: P, _cls: number | null): void {}
+  /** Все тексты оценены: записать итог (повтор после сбоя пишет то же). */
+  protected abstract save(next: P): Promise<SaveEnd>;
+
+  progress(): P {
     return { ...this.v };
   }
 
-  private batch(): PindexText[] {
+  private batch(): T[] {
     return this.items.slice(this.v.done, this.v.done + PINDEX_BATCH);
   }
 
@@ -84,7 +94,7 @@ class PindexRun implements StepRun {
   }
 
   async authorize(): Promise<StepFailed | null> {
-    const why = await refusal(this.deps, this.task.ownerId, this.task.params as Params);
+    const why = await this.refusal(this.deps);
     return why ? this.failed(why) : null;
   }
 
@@ -98,32 +108,48 @@ class PindexRun implements StepRun {
       if (!res?.ok) return this.failed(`Расчёт PIndex остановлен: ${res ? res.error.slice(0, 300) : 'воркер не оценил комментарий'}`);
       next.sum += pindexScore(res.class, batch[i]!.boost);
       if (res.class !== null) next.rated++;
+      this.note(next, res.class);
     }
     next.done += batch.length;
     if (next.done >= this.items.length) {
-      const value = String(next.sum);
-      const end = await this.write(value);
+      const end = await this.save(next);
       if (end && end !== 'cancel') return this.failed(end.error);
-      if (!end) next.value = value;
     }
     this.v = next;
     return null;
   }
 
-  /** Итог — в ячейку; повтор после сбоя пишет то же значение. error — почему писать нельзя; cancel — владелец отменил расчёт (итогом задания это сделает tasks/remote.ts). */
-  private async write(value: string): Promise<{ error: string } | 'cancel' | null> {
+  /**
+   * Запись итога в транзакции tx. Задание могли перехватить или закончить, пока воркер молчал: писать он уже не вправе.
+   * Продление, а не hold: оно так же держит строку задания до конца транзакции, но видит и отмену.
+   */
+  protected async held(tx: Deps, write: () => Promise<void>): Promise<SaveEnd> {
+    const held = this.task.runner ? await tx.tasks.beat(this.task.id, this.task.runner, LEASE_MS) : 'lost';
+    if (held === 'lost') throw new TaskLost();
+    if (held === 'cancel') return held;
+    const error = await this.refusal(tx);
+    if (error) return { error };
+    await write();
+    return null;
+  }
+}
+
+/** error — почему писать нельзя; cancel — владелец отменил расчёт (итогом задания это сделает tasks/remote.ts). */
+export type SaveEnd = { error: string } | 'cancel' | null;
+
+/** Итог — в ячейку списка. */
+class CellRun extends RatingRun<PindexText, Progress> {
+  protected refusal(deps: Deps) {
+    return refusal(deps, this.task.ownerId, this.task.params as Params);
+  }
+
+  protected async save(next: Progress): Promise<SaveEnd> {
     const p = this.task.params as Params;
-    return this.deps.atomic({ kind: 'lists', ids: [p.listId], userId: this.task.ownerId }, async (tx) => {
-      // Задание могли перехватить или закончить, пока воркер молчал: писать в список он уже не вправе. Продление, а не
-      // hold: оно так же держит строку задания до конца транзакции, но видит и отмену.
-      const held = this.task.runner ? await tx.tasks.beat(this.task.id, this.task.runner, LEASE_MS) : 'lost';
-      if (held === 'lost') throw new TaskLost();
-      if (held === 'cancel') return held;
-      const error = await refusal(tx, this.task.ownerId, p);
-      if (error) return { error };
-      await tx.lists.setCells(p.listId, [{ rowId: p.rowId, columnId: p.columnId, value }]);
-      return null;
-    });
+    const value = String(next.sum);
+    const end = await this.deps.atomic({ kind: 'lists', ids: [p.listId], userId: this.task.ownerId }, (tx) =>
+      this.held(tx, () => tx.lists.setCells(p.listId, [{ rowId: p.rowId, columnId: p.columnId, value }]).then(() => {})));
+    if (!end) next.value = value;
+    return end;
   }
 }
 
@@ -137,7 +163,7 @@ export function pindexSteps(deps: Deps): StepHandler {
       const v = progressOf(task);
       const items = (await deps.tasks.plan(task.id)) as PindexText[] | null;
       if (!Array.isArray(items)) return { state: 'failed', error: 'План расчёта PIndex не найден — запустите расчёт заново', progress: v };
-      return new PindexRun(deps, task, items, v);
+      return new CellRun(deps, task, items, v);
     },
     exec: async () => {
       throw new Error('работу pindex исполняет только воркер');
@@ -146,10 +172,11 @@ export function pindexSteps(deps: Deps): StepHandler {
 }
 
 /** Обработчик сервера сайта: задание досталось ему — значит, воркера нет. */
-export const pindexOnSite: TaskHandler = {
-  kind: PINDEX_KIND,
+export const ratingOnSite = (kind: string): TaskHandler => ({
+  kind,
   run: async (task) => ({ state: 'failed', error: NO_WORKER, progress: task.progress }),
-};
+});
+export const pindexOnSite = ratingOnSite(PINDEX_KIND);
 
 export const workerOnline = (deps: Deps, userId: string) => deps.workers.online(userId, PINDEX_CAPABILITY, WORKER_ONLINE_MS);
 
@@ -158,6 +185,23 @@ export async function loadComments(deps: Deps, token: string, tgid: string, time
   const first = await deps.gateway.start(token, '/tgcmnts/v1/comments.get', { tgid });
   const body = (await waitDone(deps.gateway, token, 'tgcmnts', first, timeoutMs)) as { job?: { comments?: TgComment[] | null; groups?: TgGroup[] | null; truncated?: unknown } } | null;
   return { items: pindexTexts(body?.job?.comments ?? [], body?.job?.groups ?? []), truncated: body?.job?.truncated === true };
+}
+
+/** Быстрые отказы до всякой работы; от двух одновременных запусков защищает сама очередь (TaskBusy). */
+export async function checkStart(deps: Deps, userId: string, kind: string): Promise<void> {
+  const last = await deps.tasks.latest(userId, kind);
+  if (last && (last.state === 'queued' || last.state === 'running')) throw new PindexRefused('PINDEX_BUSY');
+  if (!appConfig.workers.enabled || !(await workerOnline(deps, userId))) throw new PindexRefused('PINDEX_NO_WORKER');
+}
+
+/** Задание — в очередь: воркеру — сразу, серверу сайта (ratingOnSite) — если за WORKER_WAIT_MS его никто не взял. */
+export async function queueRating(deps: Deps, t: Pick<Task, 'kind' | 'ownerId' | 'params' | 'progress'> & { plan: unknown }): Promise<Task> {
+  const task = await deps.tasks.create({ id: newId(), ...t, siteDelayMs: WORKER_WAIT_MS }).catch((e: unknown) => {
+    throw e instanceof TaskBusy ? new PindexRefused('PINDEX_BUSY') : e;
+  });
+  wakeTasks();
+  setTimeout(wakeTasks, WORKER_WAIT_MS + 500).unref();
+  return task;
 }
 
 export async function startPindex(deps: Deps, user: { id: string; tgId: string }, input: Omit<Params, 'tgid'>): Promise<PindexJobView> {
@@ -172,10 +216,7 @@ export async function startPindex(deps: Deps, user: { id: string; tgId: string }
   const params: Params = { ...input, tgid };
   if (await refusal(deps, user.id, params)) throw new PindexRefused('PINDEX_BAD_CELL');
 
-  // Быстрые отказы — до запроса к шлюзу; от двух одновременных запусков защищает сама очередь (TaskBusy).
-  const last = await deps.tasks.latest(user.id, PINDEX_KIND);
-  if (last && (last.state === 'queued' || last.state === 'running')) throw new PindexRefused('PINDEX_BUSY');
-  if (!appConfig.workers.enabled || !(await workerOnline(deps, user.id))) throw new PindexRefused('PINDEX_NO_WORKER');
+  await checkStart(deps, user.id, PINDEX_KIND);
   const token = await deps.bot.getApiToken(user.tgId);
   if (!token) throw new PindexRefused('NO_API_TOKEN');
 
@@ -185,14 +226,7 @@ export async function startPindex(deps: Deps, user: { id: string; tgId: string }
   // Нет комментариев — нет и оценки: ноль в ячейке читался бы как «нейтральный».
   if (!items.length) throw new PindexRefused('PINDEX_NO_COMMENTS');
   const progress: Progress = { ...ZERO, total: items.length, truncated };
-  const task = await deps.tasks.create({
-    id: newId(), kind: PINDEX_KIND, ownerId: user.id, params, plan: items, progress, siteDelayMs: WORKER_WAIT_MS,
-  }).catch((e: unknown) => {
-    throw e instanceof TaskBusy ? new PindexRefused('PINDEX_BUSY') : e;
-  });
-  wakeTasks();
-  setTimeout(wakeTasks, WORKER_WAIT_MS + 500).unref();
-  return view(task);
+  return view(await queueRating(deps, { kind: PINDEX_KIND, ownerId: user.id, params, plan: items, progress }));
 }
 
 /** Последний расчёт пользователя и есть ли сейчас кому считать; null — воркеры на сайте выключены. */
@@ -202,9 +236,9 @@ export async function currentPindex(deps: Deps, userId: string): Promise<{ avail
   return { available, job: task ? view(task) : null };
 }
 
-export async function cancelPindex(deps: Deps, userId: string, id: string): Promise<boolean> {
+export async function cancelPindex(deps: Deps, userId: string, id: string, kind = PINDEX_KIND): Promise<boolean> {
   const task = await deps.tasks.get(id);
-  if (task?.kind !== PINDEX_KIND) return false;
+  if (task?.kind !== kind) return false;
   const r = await deps.tasks.cancel(id, userId);
   if (r === 'requested') abortTask(id);
   return r !== null;

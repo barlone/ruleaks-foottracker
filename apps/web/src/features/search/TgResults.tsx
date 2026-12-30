@@ -2,10 +2,12 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import clsx from 'clsx';
 import { Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CornerDownRight, ExternalLink, MessagesSquare, Search as SearchIcon, User, X } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
-import { WEEK_DAYS, highlightParts, type FtHighlight, type TgComment, type TgGroup, type TgMonthActivity, type TgNamedUser, type TgUser, type TgUserMsgs, type TgWeekActivity } from '@ft/shared';
+import { WEEK_DAYS, highlightParts, type FtHighlight, type SearchPindex, type TgComment, type TgGroup, type TgMonthActivity, type TgNamedUser, type TgUser, type TgUserMsgs, type TgWeekActivity } from '@ft/shared';
 import { Card, CopyButton, Empty, Segmented, Tag } from '../../components/ui.tsx';
 import { fmtUtc } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
+import { PindexBadge, PindexPanel } from './PindexPanel.tsx';
+import { pindexMark, type PindexMark } from './pindexFilter.ts';
 import { ckey, foldText, newestFirst } from './tgPosts.ts';
 
 // Отрисовка ответов /tgcmnts/v1/*: комментарии одного пользователя, многих, счётчики активности.
@@ -147,7 +149,7 @@ function TextFilter({ value, onChange, found }: { value: string; onChange: (v: s
 }
 
 export function CommentList({
-  comments, groups, selected, onToggle, highlight, paginate = true,
+  comments, groups, selected, onToggle, highlight, paginate = true, pindex,
 }: {
   comments: TgComment[];
   groups: TgGroup[];
@@ -157,6 +159,8 @@ export function CommentList({
   highlight?: FtHighlight;
   /** Свои страницы по TG_PAGE_SIZE и порядок от свежих к старым; в многопользовательском списке страницы общие (MultiUserList). */
   paginate?: boolean;
+  /** Рассчитанный PIndex: над списком — панель с фильтром по оценкам, у комментариев — их оценки. */
+  pindex?: SearchPindex | null;
 }) {
   const byId = useMemo(() => new Map(groups.map((g) => [g.grp_id, g])), [groups]);
   const [picked, setGroup] = useState<number | null>(null);
@@ -171,16 +175,21 @@ export function CommentList({
   const [query, setQuery] = useState('');
   // Отложенное значение: набор в поле не ждёт перерисовки сотен сообщений.
   const needle = foldText(useDeferredValue(query)).trim();
+  const [marks, setMarks] = useState<Set<PindexMark>>(new Set());
+  const byMark = pindex && marks.size ? pindex : null;
   const filtered = useMemo(
-    () => (group || needle ? sorted.filter((c) => (!group || c.grp_id === group) && (!needle || foldText(c.text).includes(needle))) : sorted),
-    [sorted, group, needle],
+    () => (group || needle || byMark
+      ? sorted.filter((c) => (!group || c.grp_id === group) && (!needle || foldText(c.text).includes(needle)) && (!byMark || marks.has(pindexMark(byMark, c))))
+      : sorted),
+    [sorted, group, needle, byMark, marks],
   );
-  const paging = usePaging(paginate ? filtered.length : 0, `${group}:${needle}:${comments.length}:${comments[0]?.msg_id ?? ''}`);
+  const paging = usePaging(paginate ? filtered.length : 0, `${group}:${needle}:${byMark ? [...marks].join() : ''}:${comments.length}:${comments[0]?.msg_id ?? ''}`);
   const shown = paginate ? filtered.slice(paging.from, paging.to) : filtered;
 
   if (!comments.length) return <Empty>{t('Комментариев не найдено')}</Empty>;
   return (
     <div ref={paging.anchor} className="scroll-mt-16 space-y-3">
+      {pindex && <PindexPanel pindex={pindex} comments={comments} picked={marks} onChange={setMarks} />}
       <div className="flex flex-wrap gap-1.5">
         <button onClick={() => setGroup(null)} className={clsx('cursor-pointer rounded-md px-2 py-1 font-mono text-xs', !group ? 'bg-mint/15 text-mint' : 'text-dim hover:text-mint')}>
           {t('все')} · {comments.length}
@@ -191,11 +200,12 @@ export function CommentList({
           </button>
         ))}
       </div>
-      {paginate && <Pager {...paging} total={filtered.length} left={<TextFilter value={query} onChange={setQuery} found={needle ? filtered.length : null} />} />}
-      {!shown.length && <Empty>{t('Комментариев с таким текстом нет')}</Empty>}
+      {paginate && <Pager {...paging} total={filtered.length} left={<TextFilter value={query} onChange={setQuery} found={needle || byMark ? filtered.length : null} />} />}
+      {!shown.length && <Empty>{byMark ? t('Под выбранные фильтры не подошёл ни один комментарий') : t('Комментариев с таким текстом нет')}</Empty>}
       {shown.map((c) => {
         const g = byId.get(c.grp_id);
         const on = selected.has(ckey(c));
+        const mark = pindex ? pindexMark(pindex, c) : null;
         return (
           <article key={ckey(c)} className={clsx('group flex gap-3 rounded-xl border p-3 transition', on ? 'border-mint/50 bg-mint/5' : 'border-line-soft hover:border-line')}>
             <button
@@ -208,6 +218,7 @@ export function CommentList({
             <div className="min-w-0 flex-1">
               <div className="mb-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-mute">
                 <Tag tone="info">{g?.name ?? t('группа {id}', { id: c.grp_id })}</Tag>
+                {mark !== null && <PindexBadge mark={mark} />}
                 <span>
                   {fmtUtc(c.dt)} <span className="text-mute/70">(UTC)</span>
                 </span>

@@ -5,6 +5,7 @@ import { VersionConflict, type Deps, type WriteScope } from '../../ports.ts';
 // Не публикуем её при ошибке или конкурирующей записи. Ссылки на другие репозитории сохраняются.
 export async function memoryAtomic<T>(this: Deps, scope: WriteScope, work: (d: Deps) => Promise<T>): Promise<T> {
   const keys = scope.kind === 'lists' ? (scope.enqueue ? ['lists', 'tasks'] as const : ['lists'] as const)
+    : scope.kind === 'search' ? ['searches'] as const
     : scope.kind === 'item' ? ['dossiers', 'archiveStore'] as const
     : ['tags', 'dossiers', 'investigations', 'relations', 'searches', 'archiveStore'] as const;
   const staged = { ...this };

@@ -23,7 +23,8 @@ import { stopWaczPdf } from './archive/waczPdf.ts';
 import { startPlayerServer } from './player-server.ts';
 import { listSearchSteps } from './search/listSearch.ts';
 import { listFillTask } from './search/listFill.ts';
-import { pindexOnSite, pindexSteps } from './search/pindex.ts';
+import { pindexOnSite, pindexSteps, ratingOnSite } from './search/pindex.ts';
+import { PINDEX_SEARCH_KIND, pindexSearchSteps } from './search/pindexSearch.ts';
 import { pindexListOnSite, pindexListSteps } from './search/pindexList.ts';
 import { stepTaskHandler } from './tasks/steps.ts';
 import { startTasks, stopTasks } from './tasks/runner.ts';
@@ -112,10 +113,10 @@ if (deps.siteArchive && appConfig.siteArchive.playerUrl) registerWaczRoute(app, 
 // Длительные задания: исполнитель подхватывает и незавершённые задания прошлого запуска.
 startActivity(deps.activity, (m) => app.log.warn(m));
 const listSearch = listSearchSteps(deps);
-// pindex и pindex-list исполняют только воркеры; сервер сайта завершает первый и возвращает в очередь второй, если они
-// остались без воркера (search/pindex.ts, search/pindexList.ts).
-const steps = [listSearch, pindexSteps(deps), pindexListSteps(deps)];
-startTasks(deps, [stepTaskHandler(listSearch), pindexOnSite, pindexListOnSite, listFillTask(deps)], (m) => app.log.info(m));
+// pindex, pindex-search и pindex-list исполняют только воркеры; оставшиеся без воркера сервер сайта завершает, а
+// pindex-list возвращает в очередь (search/pindex.ts, search/pindexSearch.ts, search/pindexList.ts).
+const steps = [listSearch, pindexSteps(deps), pindexSearchSteps(deps), pindexListSteps(deps)];
+startTasks(deps, [stepTaskHandler(listSearch), pindexOnSite, ratingOnSite(PINDEX_SEARCH_KIND), pindexListOnSite, listFillTask(deps)], (m) => app.log.info(m));
 // Новое в «Отслеживаниях» — раз в полчаса, с уведомлением через бота-компаньона.
 startTrackingWatch(deps, config.siteUrl, (m) => app.log.info(m));
 // Те же задания для внешних воркеров ([config] workers): на публичном адресе (transport = https) или только на

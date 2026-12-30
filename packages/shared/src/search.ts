@@ -1003,6 +1003,8 @@ export interface TgComment {
   r2text: string;
   likes?: { emoji: string; at: string }[];
 }
+/** Ключ комментария: msg_id уникален только внутри группы. */
+export const tgCommentKey = (c: Pick<TgComment, 'grp_id' | 'msg_id'>) => `${c.grp_id}:${c.msg_id}`;
 export interface TgUser { id: number; names?: string[]; niks?: string[] }
 
 /**

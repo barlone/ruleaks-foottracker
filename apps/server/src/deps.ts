@@ -208,9 +208,11 @@ export function pgAtomic(pool: Db): Deps['atomic'] {
   return function <T>(this: Deps, scope: WriteScope, work: (d: Deps) => Promise<T>) {
     return tx(pool, async (c) => {
       const d = { ...this };
-      if (scope.kind === 'lists') {
-        await c.query('SELECT id FROM lists WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [scope.ids]);
-        d.lists = new PgLists(c);
+      if (scope.kind === 'lists' || scope.kind === 'search') {
+        if (scope.kind === 'lists') {
+          await c.query('SELECT id FROM lists WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [scope.ids]);
+          d.lists = new PgLists(c);
+        } else d.searches = new PgSearches(c);
         d.tasks = new PgTasks(c);
         d.users = new PgUsers(c);
         if (!d.soloUserId) {

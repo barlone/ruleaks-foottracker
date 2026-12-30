@@ -1,7 +1,7 @@
 import type { Content } from 'pdfmake/interfaces';
 import {
   TG_PDF_MAX, WEEK_DAYS, findTgMode, fulltextHighlight, highlightParts, tgTimeToIso,
-  type FtHighlight, type SearchJob, type TgComment, type TgGroup, type TgMonthActivity, type TgNamedUser, type TgNamesResult, type TgPdfRequest, type TgUserMsgs, type TgWeekActivity,
+  tgCommentKey, type FtHighlight, type SearchJob, type TgComment, type TgGroup, type TgMonthActivity, type TgNamedUser, type TgNamesResult, type TgPdfRequest, type TgUserMsgs, type TgWeekActivity,
 } from '@ft/shared';
 import type { Deps } from '../ports.ts';
 import { EMOJI_FONT, emojiRuns, hasEmoji, withEmoji } from './emoji.ts';
@@ -22,7 +22,7 @@ const HIGHLIGHT_BG = '#f2d27a';
 /** Цитата, на которую отвечали, — до 500 символов (на сайте она тоже сокращена). */
 const QUOTE_MAX = 500;
 const NAME_SOURCES: Record<TgNamedUser['in'][number], string> = { base: 'база', funstat: 'FunStat' };
-const ckey = (c: TgComment) => `${c.grp_id}:${c.msg_id}`;
+const ckey = tgCommentKey;
 
 class TgReport {
   private hl: FtHighlight | undefined;

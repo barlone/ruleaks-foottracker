@@ -1,9 +1,8 @@
-import { tgTimeToIso, type TgComment, type TgGroup, type TgUser } from '@ft/shared';
+import { tgCommentKey, tgTimeToIso, type TgComment, type TgGroup, type TgUser } from '@ft/shared';
 import { t } from '../../lib/i18n.ts';
 import type { PendingPost } from './AddToDossierDialog.tsx';
 
-/** Ключ комментария: msg_id уникален только внутри группы. */
-export const ckey = (c: TgComment) => `${c.grp_id}:${c.msg_id}`;
+export const ckey = tgCommentKey;
 
 /**
  * Сообщение из поиска → пост досье. reaction — режим «Реакции» (сообщения, на которые персона реагировала);

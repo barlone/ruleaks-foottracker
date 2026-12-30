@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Id } from './domain.ts';
 import type { ListRow } from './lists.ts';
 import { listCellQuery } from './listSearch.ts';
-import type { TgComment, TgGroup } from './search.ts';
+import { tgCommentKey, type TgComment, type TgGroup } from './search.ts';
 
 // PIndex пользователя Telegram — как в d.s.Stalker для Windows (TDM.CalculatePIndex): каждый комментарий получает класс
 // от модели (целое от -3 до 3), класс усиливается цветом группы, где он написан, оценки складываются — сумма и есть
@@ -29,7 +29,43 @@ export interface PindexText { text: string; boost: number }
 /** Что оценивать из ответа comments.get. Комментарии без текста (фото, стикеры) не оцениваются. */
 export function pindexTexts(comments: readonly Pick<TgComment, 'grp_id' | 'text'>[], groups: readonly Pick<TgGroup, 'grp_id' | 'color'>[]): PindexText[] {
   const boost = new Map(groups.map((g) => [g.grp_id, pindexGroupBoost(g.color)]));
-  return comments.filter((c) => typeof c.text === 'string' && c.text.trim()).map((c) => ({ text: c.text, boost: boost.get(c.grp_id) ?? 0 }));
+  return comments.filter(hasText).map((c) => ({ text: c.text, boost: boost.get(c.grp_id) ?? 0 }));
+}
+
+const hasText = (c: Pick<TgComment, 'text'>) => typeof c.text === 'string' && !!c.text.trim();
+
+// ---------- Расчёт по найденным комментариям (меню «⋯» результата поиска в Telegram) ----------
+
+/** Оценки, которые даёт модель одному тексту. */
+export const PINDEX_CLASSES = [-3, -2, -1, 0, 1, 2, 3] as const;
+
+/** Комментарий результата поиска в работе; key — tgCommentKey. */
+export interface PindexSearchText extends PindexText { key: string }
+
+export function pindexSearchTexts(comments: readonly TgComment[], groups: readonly TgGroup[]): PindexSearchText[] {
+  const keys = comments.filter(hasText).map(tgCommentKey);
+  return pindexTexts(comments, groups).map((x, i) => ({ ...x, key: keys[i]! }));
+}
+
+/** Готовый расчёт, хранится со снимком поиска. */
+export interface SearchPindex {
+  /** PIndex пользователя: сумма оценок с поправками групп. */
+  sum: number;
+  /** Комментариев с текстом и сколько из них модель оценила. */
+  total: number;
+  rated: number;
+  /** tgCommentKey → оценка текста моделью, −3…3, без поправки группы; нет ключа — нет оценки. */
+  marks: Record<string, number>;
+}
+
+export interface PindexSearchJobView {
+  id: string;
+  state: PindexJobView['state'];
+  /** Поиск, комментарии которого оцениваются. */
+  searchId: string;
+  total: number;
+  done: number;
+  error: string | null;
 }
 
 /** Расчёт PIndex для ячейки списка — для страницы. */

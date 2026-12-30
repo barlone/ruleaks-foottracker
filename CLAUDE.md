@@ -729,7 +729,7 @@ no connection at all does not (it is the user's network). Sessions survive. ARCH
 Hours-long operations live in a queue in the site DB, not in server memory (ARCHITECTURE.md §5.7): table `tasks`
 (migration `20261206180000_tasks`), port `TaskRepo` (`adapters/postgres/tasks.ts`; `adapters/memory/tasks.ts` without
 `[project-db]`), runner `apps/server/src/tasks/runner.ts` started from `index.ts` with the list of handlers. Kinds:
-`list-search`, `list-fill` (site only), `pindex` and `pindex-list` (workers only); the short in-memory jobs (pages, Google, Email, site archives) are not tasks.
+`list-search`, `list-fill` (site only), `pindex`, `pindex-search` and `pindex-list` (workers only); the short in-memory jobs (pages, Google, Email, site archives) are not tasks.
 
 - A task has `params` (fixed at start), `plan` (a snapshot of the work, may be megabytes — read once per pickup by
   `tasks.plan(id)`, never selected with the task, erased at the end) and `progress` (page counters = resume point).
@@ -765,6 +765,13 @@ Hours-long operations live in a queue in the site DB, not in server memory (ARCH
   the sum into the row's PIndex column (-3…3 is the class of one text, a user's PIndex has no limit). Any failed text fails the task, nothing is
   written. The site cannot do this work: `startTasks` gets `pindexOnSite`, which only fails a task no worker took
   within 60 s or a worker dropped — a worker-only kind needs such a handler, or the task blocks the owner's next one forever.
+- `pindex-search` (`search/pindexSearch.ts`, tests `tests/pindex-search.test.ts`): PIndex of a finished Telegram «Комментарии»
+  search, started from the «⋯» menu of its result bar (`components/ActionsMenu.tsx` — a new action = an entry in `actions` of
+  `TgJobView`; no entries, no button). Same steps as `pindex` (`RatingRun` in `search/pindex.ts`), but the texts come from the
+  snapshot, not from the gateway, and the class of every comment is kept: `search_jobs.pindex` (`SearchPindex`, migration
+  `20261230120000_search-pindex`; `marks` by `tgCommentKey`, −3…3 without the group boost, which counts only in `sum`; no key = not
+  rated). `pindex.searchMarks` feeds `PindexPanel` (counts + filter, several classes at once) and the badge on each comment.
+  Not exported (`.ftx`, PDF).
 - `pindex-list` (`search/pindexList.ts`, tests `tests/pindex-list.test.ts`): the same for a whole list — operation «Расчет PIndex»
   (`PindexOperation.tsx`, `usePindexList.ts`). `plan` = distinct Telegram IDs with their rows; the site fetches each user's
   comments between steps and hands the worker empty steps (`texts: []`) while they load; steps are numbered by `progress.step`,

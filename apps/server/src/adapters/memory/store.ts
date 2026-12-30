@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   DEFAULT_TAG_COLOR, newId, normalizeTagText, resolveUserSettings, type Dossier, type DossierItem, type DossierRelation, type DossierSummary, type Investigation,
-  type InvestigationSummary, type RelationType, type SearchJob, type SearchSection, type Share, type Tag, type User,
+  type InvestigationSummary, type RelationType, type SearchJob, type SearchPindex, type SearchSection, type Share, type Tag, type User,
 } from '@ft/shared';
 import { roleOf, roleOfInvestigation } from '../../authz.ts';
 import { tokenFor } from '../../public/token.ts';
@@ -93,7 +93,7 @@ export class MemorySessions implements SessionRepo {
 }
 
 /** hidden — снимок из файла импорта: в истории не показывается; savedResult — сохранённые для редактирования данные. */
-type StoredSearch = SearchJob & SearchJobInternals & { hidden?: boolean; savedResult?: unknown };
+type StoredSearch = SearchJob & SearchJobInternals & { hidden?: boolean; savedResult?: unknown; pindex?: SearchPindex };
 
 export class MemorySearches implements SearchRepo {
   private map = new Map<string, StoredSearch>();
@@ -116,7 +116,7 @@ export class MemorySearches implements SearchRepo {
   }
   async get(id: string, userId: string) {
     const s = this.map.get(id);
-    return s && s.userId === userId ? clone({ ...s, savedResult: s.savedResult ?? null, saved: s.savedResult != null || undefined }) : null;
+    return s && s.userId === userId ? clone({ ...s, pindex: undefined, savedResult: s.savedResult ?? null, saved: s.savedResult != null || undefined }) : null;
   }
   async permitsScans(jobId: string, userId: string, ids: string[], field: import('@ft/shared').LeakImageField = 'scans') {
     const job = this.map.get(jobId);
@@ -129,6 +129,16 @@ export class MemorySearches implements SearchRepo {
   async setSaved(id: string, userId: string, data: unknown) {
     const s = this.map.get(id);
     if (s && s.userId === userId) s.savedResult = data === null || data === undefined ? undefined : clone(data);
+  }
+  async pindex(id: string, userId: string) {
+    const s = this.map.get(id);
+    return s && s.userId === userId && s.pindex ? clone(s.pindex) : null;
+  }
+  async setPindex(id: string, userId: string, data: SearchPindex) {
+    const s = this.map.get(id);
+    if (!s || s.userId !== userId) return false;
+    s.pindex = clone(data);
+    return true;
   }
   async update(id: string, patch: Partial<StoredSearch>) {
     const s = this.map.get(id);
@@ -155,7 +165,7 @@ export class MemorySearches implements SearchRepo {
   }
 }
 
-function strip({ userId: _u, gatewayJobId: _g, gatewayService: _s, hidden: _h, savedResult, ...rest }: StoredSearch): SearchJob {
+function strip({ userId: _u, gatewayJobId: _g, gatewayService: _s, hidden: _h, pindex: _p, savedResult, ...rest }: StoredSearch): SearchJob {
   return savedResult != null ? { ...rest, saved: true } : rest;
 }
 
